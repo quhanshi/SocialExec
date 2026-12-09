@@ -1,9 +1,5 @@
 <!-- # ToMBench (ACL 2024) Official Repository -->
 
-<div style="text-align: center;">
-  <img src="figures/logo.png" alt="logo" width="500" height: auto;>
-</div>
-
 ## Hola! Welcome to the official repository for **ToMBench**! 🎉
 
 
@@ -24,22 +20,7 @@ ToMBench is a systematic, automated, and original bilingual Theory of Mind (ToM)
 Before using ToMBench, please note:
 **Use ToMBench for evaluation purposes only. Avoid using ToMBench data for training in any circumstance to prevent data contamination, which can lead to inflated performance.**
 
-## ToMBench Framework
-<div style="text-align: center;">
-  <img src="figures/introduction.png" alt="introduction" height: auto;>
-</div>
-
-
-## Topics in ToMBench
-<div style="text-align: center;">
-    <img src="figures/pie.png" alt="Topics in ToMBench" width="800" height: auto;>
-</div>
-
-## Statistics of ToMBench
-<div style="text-align: center;">
-    <img src="figures/statistics.png" alt="Image 2" width="550" height: auto;>
-</div>
-
+Upstream figures and benchmark materials are available in the [official ToMBench repository](https://github.com/zhchen18/ToMBench).
 
 ## Theory-of-Mind Tasks
 ToMBench covers 8 theory-of-mind tasks:
@@ -103,21 +84,6 @@ This category involves understanding that communication can convey meanings beyo
 4. **Involuntary Lies:** Understanding unintentional "lies."
 5. **Humor:** Understanding lies told as jokes.
 6. **Faux Pas:** Recognizing social faux pas.
-
-## Mapping between 8 tasks and 31 ATOMS abilities
-<div style="text-align: center;">
-  <img src="figures/atoms.png" alt="atoms"  height: auto;>
-</div>
-
-## Task-oriented ToM Performance of LLMs
-<div style="text-align: center;">
-  <img src="figures/task_results.png" alt="task"  height: auto;>
-</div>
-
-## Ability-oriented ToM Performance of LLMs
-<div style="text-align: center;">
-  <img src="figures/ability_results.png" alt="task"  height: auto;>
-</div>
 
 ### Enjoy using ToMBench and advancing your research in Theory of Mind! 🚀
 

@@ -14,7 +14,7 @@ from socialrsi.phase15.sources import SourceMismatch, load_snapshots
 
 
 @pytest.fixture(scope="module")
-def snapshots():
+def snapshots(historical_sources):
     return load_snapshots(ROOT)
 
 

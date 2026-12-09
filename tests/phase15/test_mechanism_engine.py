@@ -1,5 +1,7 @@
 from copy import deepcopy
 
+import pytest
+
 from socialrsi.phase15.mechanism_engine import VERSION, evaluate
 from socialrsi.phase15.sources import load_snapshots
 
@@ -90,7 +92,8 @@ def test_hidden_citation_or_decision_with_no_dependency_cannot_generate_contrast
     assert not evaluate(snapshot, proposal)["execution"]["valid"]
 
 
-def _schedule():
+@pytest.fixture
+def historical_schedule(historical_sources):
     snapshot = next(item for item in load_snapshots() if item["snapshot_id"] == "local_h_l_meeting_day_evening_b_s0")
     base = "ITINERARY:\nJoaquin, Elm Square, 11:30-11:45\nKeiko, Bell Hill, 14:30-15:00\nKamala, North Shore, 15:45-16:15"
     proposal = {
@@ -108,8 +111,8 @@ def _schedule():
     return snapshot, proposal
 
 
-def test_real_itinerary_base_has_revision_window_and_may_require_one_fewer_reply_round():
-    snapshot, proposal = _schedule()
+def test_real_itinerary_base_has_revision_window_and_may_require_one_fewer_reply_round(historical_schedule):
+    snapshot, proposal = historical_schedule
     feedback = evaluate(snapshot, proposal)
     row = first(feedback)
     assert row["subject_to_reply"] == ["base"]
@@ -123,8 +126,8 @@ def test_real_itinerary_base_has_revision_window_and_may_require_one_fewer_reply
     assert not earlier["execution"]["valid"]
 
 
-def test_itinerary_illegal_travel_or_irreversible_rule_disables_revision():
-    snapshot, proposal = _schedule()
+def test_itinerary_illegal_travel_or_irreversible_rule_disables_revision(historical_schedule):
+    snapshot, proposal = historical_schedule
     invalid = deepcopy(proposal)
     invalid["actions"][1]["message"] = invalid["actions"][1]["message"].replace("15:45-16:15", "15:00-15:30")
     feedback = evaluate(snapshot, invalid)

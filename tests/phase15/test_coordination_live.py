@@ -7,7 +7,7 @@ from socialrsi.phase15.replay_runtime import fingerprint, save_json
 from socialrsi.phase15.sources import SourceMismatch
 
 
-def test_four_distinct_historical_inputs():
+def test_four_distinct_historical_inputs(historical_sources):
     selected = snapshots(ROOT)
     assert len({snap["visible_sha256"] for snap in selected}) == 4
     assert {snap["observable"]["turn"] for snap in selected} == {2}

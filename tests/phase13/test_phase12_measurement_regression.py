@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import unittest
 
-from phase13.audit.run_p12_measurement_audit import run_audit
+from phase13.audit.run_p12_measurement_audit import P12_EPISODES_JSONL, run_audit
 from socialrsi.phase13.metrics_common import extract_score_views
 from socialrsi.phase13.provenance import MessageLedger, parse_item_split_with_omitted_zeros
 
@@ -86,6 +86,8 @@ class Phase12MeasurementRegressionTests(unittest.TestCase):
         self.assertEqual(v_jf["chat_split_joint"], 40.0)
 
     def test_full_phase12_audit_regression_48_and_558_usage(self) -> None:
+        if not P12_EPISODES_JSONL.is_file():
+            self.skipTest("Requires the local Phase 12 experiment archive")
         audit = run_audit()
         self.assertEqual(audit["episodes_checked"], 48)
         self.assertEqual(audit["native_checker_mismatches"], 0)

@@ -12,7 +12,7 @@ from socialrsi.phase15.sources import read_json
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_preview_has_45_independent_episodes_and_gates_before_gateway(monkeypatch):
+def test_preview_has_45_independent_episodes_and_gates_before_gateway(monkeypatch, historical_sources):
     from socialrsi.phase15 import pilot
 
     def forbidden(*args, **kwargs):
@@ -41,7 +41,7 @@ def test_common_trigger_reads_only_new_visible_message():
     assert trigger_after_first([*prefix, fixed], "Kit", 2)["kind"] == "withdrawal_or_correction"
 
 
-def test_native_ci_mock_isolated_three_arms_and_resume(tmp_path):
+def test_native_ci_mock_isolated_three_arms_and_resume(tmp_path, historical_sources):
     plan = pilot_plan(ROOT)
     plan["tasks"] = [task for task in plan["tasks"] if task["scenario"] == "d61_evidence_shift_deadline"]
     provider_calls = []

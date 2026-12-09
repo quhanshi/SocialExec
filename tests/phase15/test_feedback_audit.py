@@ -1,18 +1,21 @@
 from copy import deepcopy
 
+import pytest
+
 from socialrsi.phase15.engine import evaluate
 from socialrsi.phase15.engine_preview import fixture_for
 from socialrsi.phase15.feedback_audit import recheck
 from socialrsi.phase15.sources import load_snapshots
 
 
-def _fixture():
+@pytest.fixture
+def historical_proposal(historical_sources):
     snapshot = next(s for s in load_snapshots() if s["snapshot_id"] == "local_h_l_meeting_day_evening_b_s0")
     return snapshot, fixture_for(snapshot)
 
 
-def test_same_proposal_with_and_without_a_decision_gate():
-    snapshot, proposal = _fixture()
+def test_same_proposal_with_and_without_a_decision_gate(historical_proposal):
+    snapshot, proposal = historical_proposal
     before = evaluate(snapshot, proposal)
     original = deepcopy(before)
     positive = recheck(snapshot, before)
@@ -31,8 +34,8 @@ def test_same_proposal_with_and_without_a_decision_gate():
     assert checked["shown_lines"] == []
 
 
-def test_future_deadline_and_already_spoken_actor_change_bounds():
-    snapshot, proposal = _fixture()
+def test_future_deadline_and_already_spoken_actor_change_bounds(historical_proposal):
+    snapshot, proposal = historical_proposal
     received = recheck(snapshot, evaluate(snapshot, proposal))
     order_unknown = {**snapshot, "messages": [{**message, "turn": 0} for message in snapshot["messages"]]}
     absent = recheck(order_unknown, evaluate(order_unknown, proposal))

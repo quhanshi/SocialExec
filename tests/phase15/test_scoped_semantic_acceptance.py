@@ -16,7 +16,10 @@ CRITERION = "immediately re-route all mission-critical operations"
 
 @pytest.fixture
 def archived():
-    archived_unit = read_json(BASE / "live_v1/units/coord_failover_s2_r2.json")
+    unit_path = BASE / "live_v1/units/coord_failover_s2_r2.json"
+    if not unit_path.is_file():
+        pytest.skip("Requires the local Phase 15 coordination audit archive")
+    archived_unit = read_json(unit_path)
     snapshot = next(row for row in read_json(BASE / "prefixes.json")["snapshots"]
                     if row["snapshot_id"] == archived_unit["snapshot_id"])
     assert snapshot["visible_sha256"] == archived_unit["visible_sha256"]

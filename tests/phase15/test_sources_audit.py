@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
-def snapshots():
+def snapshots(historical_sources):
     return load_snapshots(ROOT)
 
 
@@ -89,7 +89,7 @@ def test_raw_digest_and_exact_source_are_validated(snapshots):
         sources.build(altered, "local_preview")
 
 
-def test_historical_audit_recomputes_native_results(monkeypatch):
+def test_historical_audit_recomputes_native_results(monkeypatch, historical_sources):
     from socialrsi.phase3.ci_bridge import ensure_ci_on_path
 
     ensure_ci_on_path(ROOT)

@@ -113,35 +113,35 @@ API Base URL、Key 与模型 ID 从工作区根目录的本地忽略文件 `llm.
 
 ---
 
+## 本地论文与实验数据
+
+论文 PDF、上游原始数据、完整模型响应、运行日志和 ZIP 交付包保存在本地。仓库保留实验报告引用的图表、汇总指标和数据清单。
+
+- SimpleToM 和 ToMBench 数据分别通过下方的 `download_data.py` 和 `download_tombench.py` 获取。Avalon 数据从 `data/MANIFEST.json` 记录的官方仓库与版本取得，并放在 `external/Avalon-ToM-Bench/data/`。
+- Phase 9 复现需要将 `yashwanthys/sotopia-tom` 的 `gold` 数据导出至 `phase9/data/sotopia_tom_raw/gold.jsonl`。论文可按需使用 `scripts/download_papers.py` 下载到 `references/`。
+- 历史结果重算和审计需要将存档的原始记录放回对应目录，例如 `results/raw/`、`metrics/phase*/` 或 `phase*/runs/`。依赖历史存档的专项测试会在缺少存档时跳过。
+
 ## 完整实验复现命令
 
 以下命令均在项目根目录 `d:\Work\5\SocialRSI` 下通过 `uv run --no-sync` 执行。
 
-### 第一步：运行单元测试
+### 第一步：获取数据、运行测试和基准审计
 
 ```powershell
-uv run --no-sync pytest -v
-```
-
-> 最新复测结果（2026-12-01）：`14 passed in 2.48s`（注：Windows 下若在受限沙箱内运行，第 14 条异步测试 `test_runner_checkpoint_resume_and_retry` 中的 `ProactorEventLoop` loopback socketpair 会被沙箱拦截，需在正常宿主权限下运行；同步解析、指标、加载等 13 条测试可在任意环境通过）。
-
-### 第二步：数据、论文获取与基准审计（离线数据已就绪，可按需重验）
-
-```powershell
-uv run --no-sync python scripts/download_data.py
 uv run --no-sync python scripts/download_tombench.py
-uv run --no-sync python scripts/download_papers.py
+uv run --no-sync python scripts/download_data.py
+uv run --no-sync pytest -v
 uv run --no-sync python scripts/audit_benchmarks.py
 ```
 
-### 第三步：API 能力探测与端到端冒烟测试
+### 第二步：API 能力探测与端到端冒烟测试
 
 ```powershell
 uv run --no-sync python scripts/probe_api.py
 uv run --no-sync python scripts/run_experiment.py --smoke --resume
 ```
 
-### 第四步：探索性实验与规模估算（Dry-Run + Run）
+### 第三步：探索性实验与规模估算（Dry-Run + Run）
 
 ```powershell
 uv run --no-sync python scripts/run_experiment.py --config configs/exploratory_simpletom.yaml --dry-run
@@ -150,7 +150,7 @@ uv run --no-sync python scripts/run_experiment.py --config configs/exploratory_a
 uv run --no-sync python scripts/summarize_exploratory.py
 ```
 
-### 第五步：全量实证评测（均支持幂等断点续跑 `--resume`）
+### 第四步：全量实证评测（均支持幂等断点续跑 `--resume`）
 
 ```powershell
 # 1. Avalon-ToM-Bench 全量（Rules=34 + ToM=408，共 3,400 calls）
@@ -166,7 +166,7 @@ uv run --no-sync python scripts/run_experiment.py --config configs/full_simpleto
 uv run --no-sync python scripts/run_stability_check.py
 ```
 
-### 第六步：全量离线统计分析与图表重绘（零 API 成本）
+### 第五步：全量离线统计分析与图表重绘（零 API 成本）
 
 ```powershell
 uv run --no-sync python scripts/analyze_full_results.py

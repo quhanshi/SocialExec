@@ -18,9 +18,6 @@ def main() -> None:
         print(f"ToMBench already present at {target}")
         return
 
-    if target.exists():
-        shutil.rmtree(target)
-
     tmp_zip = root / ".cache" / "tmp" / "tombench.zip"
     urls = [
         "https://github.com/zhchen18/ToMBench/archive/refs/heads/main.zip",
@@ -46,7 +43,11 @@ def main() -> None:
     subdirs = [p for p in extract_dir.iterdir() if p.is_dir()]
     if len(subdirs) != 1:
         raise RuntimeError(f"Unexpected archive layout: {subdirs}")
-    shutil.move(str(subdirs[0]), str(target))
+    target.mkdir(parents=True, exist_ok=True)
+    for source in subdirs[0].iterdir():
+        destination = target / source.name
+        if not destination.exists():
+            shutil.move(str(source), str(destination))
     print(f"Extracted ToMBench to {target}")
 
 

@@ -10,7 +10,7 @@ from socialrsi.phase15.sources import load_snapshots
 
 
 @pytest.fixture(scope="module")
-def snapshots():
+def snapshots(historical_sources):
     return {item["snapshot_id"]: item for item in load_snapshots()}
 
 

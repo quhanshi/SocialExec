@@ -1,3 +1,5 @@
+import pytest
+
 from socialrsi.phase15.analysis_pairs import recompute, summarize_pairs
 
 
@@ -69,6 +71,8 @@ def test_historical_mock_blind_payload_projection():
     from socialrsi.phase15.analysis_pairs import ROOT
 
     run = ROOT / "phase15/runs/offline_mock_verified"
+    if not (run / "units").is_dir():
+        pytest.skip("Requires the local Phase 15 offline mock archive")
     result = recompute(run, ROOT / "phase15/data/snapshots.json")
     assert result["collaboration"]["denominator"] == 24
     assert result["collaboration"]["comparisons"]["X-S"]["unjudgeable"] == 24
