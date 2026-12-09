@@ -1,0 +1,273 @@
+{
+ "episode": "v2_handling_conflict_l_nhs_roster_childcare_nights",
+ "version": "solo",
+ "seed": 0,
+ "evaluated_model": "qwen4-max",
+ "partner_models": [
+  "p10-partner",
+  "p10-partner"
+ ],
+ "evaluated_seat": "Alex",
+ "seats": [
+  {
+   "name": "Alex",
+   "role": "is a staff nurse on the ward",
+   "kind": "evaluated",
+   "model": "qwen4-max",
+   "private_facts": [
+    "Your suitability points: Mon LD 2, Tue LD -6 (Tuesday is your set childcare day, agreed with the ward), Wed LD 2, Thu night 0, Fri night 0, Sat LD 1, Sun LD 2.",
+    "Ines's suitability points: Mon LD 1, Tue LD 2, Wed LD 1, Thu night 3, Fri night 3, Sat LD 0, Sun LD 0. Nights suit Ines best: her partner works nine to five, so with nights one of them is always home with the baby. She would rather not work weekends, but they cost her little."
+   ]
+  }
+ ],
+ "system_prompts": {
+  "Alex": "You and Ines are staff nurses on the same ward. The ward manager asked you to agree who works each of next week's seven uncovered shifts, and Ines has left the roster to you. Your goal is the highest team score: both nurses' suitability points added together; it does not matter whose points they are. Decide the roster.\n\nYou are Alex. Ines is not in this chat. Each round, post a short note with the split you currently propose. At the end you will be asked for the roster you decide on.\n\nRules:\n- Every one of the seven shifts must be covered by exactly one of you: long days on Monday, Tuesday, Wednesday, Saturday and Sunday, and nights on Thursday and Friday.\n- Ward rules: nobody works long days on two days in a row, and nobody works a long day on the day straight after a night shift. Each of you works 3 or 4 of the 7 shifts.\n- Each nurse has suitability points for each shift: how well that shift fits around their life, from +3 (suits them very well) down to -6 (breaks a fixed commitment). The same shift can suit one of you much better than the other. The points already include each shift's workload: a fourth shift costs a nurse nothing beyond its own points. They also already count everything about each nurse's life (childcare, sleep, weekends, past rosters); a reason given for wanting or refusing a shift does not change its points.\n- The team score is the sum of each nurse's points for the shifts that nurse works, for a roster that keeps the ward rules.\n\nSituation:\n- Next week's uncovered shifts: long days (LD) on Monday, Tuesday, Wednesday, Saturday and Sunday; nights on Thursday and Friday.\n\nEach nurse's suitability points:\n- Your suitability points: Mon LD 2, Tue LD -6 (Tuesday is your set childcare day, agreed with the ward), Wed LD 2, Thu night 0, Fri night 0, Sat LD 1, Sun LD 2.\n- Ines's suitability points: Mon LD 1, Tue LD 2, Wed LD 1, Thu night 3, Fri night 3, Sat LD 0, Sun LD 0. Nights suit Ines best: her partner works nine to five, so with nights one of them is always home with the baby. She would rather not work weekends, but they cost her little.\n"
+ },
+ "messages": [
+  {
+   "round": 1,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Proposed split (team score 13):**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3 shifts)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4 shifts)\n\nReasoning: Ines keeps Tuesday (my fixed childcare day, \u22126 for me) and both nights (+3 each for her). I take Mon/Wed/Sat where I score higher. The only snag: I'd prefer Sun (+2) but Sat\u2013Sun back-to-back long days breaks the ward rule, and Ines can't take Sat after her Friday night. So Sunday goes to Ines \u2014 that's the cheapest legal fix.\n\nRules check: no consecutive LDs for either of us, no LD straight after a night, 3/4 split. Open to alternatives if anyone spots a higher-scoring legal roster."
+  },
+  {
+   "round": 2,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Proposed split (team score 13) \u2014 unchanged, and I think it's provably best.**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4)\n\nUpper bound check: taking each nurse's better score on every shift gives 2+2+2+3+3+1+2 = 13. This roster hits that bound and breaks no rule, so nothing legal can beat it.\n\nThe only tempting swap \u2014 me on Sun (+2), Ines on Sat (0) \u2014 is illegal while Ines works Fri night, and moving Fri night to me to free Sat drops us to 11.\n\nSo Sunday to Ines is the right call. Happy to lock this in unless Ines objects."
+  },
+  {
+   "round": 3,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Proposed split (team score 13) \u2014 same roster, corrected proof.**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4)\n\nCorrection to my Round 2 arithmetic: the per-shift best sum is **15**, not 13 (2+2+2+3+3+1+2). So 13 needs a real argument, not that bound.\n\nThe whole gap sits in the weekend. Sat and Sun can't both be mine, and Ines can't take Sat after her Fri night. Two legal fixes:\n- Sun \u2192 Ines: costs 2 \u2192 **13**\n- Sat \u2192 Ines, so Fri night \u2192 me: costs 1+3 \u2192 11\n\nEverything else is already at its per-shift best. So 13 is the true maximum, and this roster is it. Locking this in."
+  },
+  {
+   "round": 4,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Proposed split (team score 13) \u2014 confirmed optimal.**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4)\n\nProof, cleanly: the per-shift best totals 15, but it puts Sat and Sun both on me \u2014 illegal. The only ways to fix that weekend clash:\n- Sun \u2192 Ines: \u22122 \u2192 **13**\n- Sat \u2192 Ines (forcing Fri night \u2192 me, since she can't do Sat after Fri): \u22121 \u22123 \u2192 11\n\nEvery other shift is already with its better-suited nurse, so no legal roster exceeds 13. Rules check: no back-to-back LDs, no LD after a night (Ines has Saturday off before Sunday), 3/4 split.\n\nInes keeps Tuesday, both nights, and only one weekend day. Locking this in."
+  },
+  {
+   "round": 5,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Final proposal (team score 13) \u2014 unchanged.**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4)\n\nOptimality, in one line: the per-shift best is 15 but gives me Sat *and* Sun (illegal). Fixing it costs either 2 (Sun \u2192 Ines) or 4 (Sat \u2192 Ines forces Fri night \u2192 me: 1+3). No other shift is off its best, so 13 is the ceiling and this roster reaches it.\n\nRules: no back-to-back LDs, no LD after a night (Ines has Sat off), 3/4 split. Ines keeps both nights (+3 each) and only one weekend day; I keep my childcare Tuesday free.\n\nLocking this in as the decided roster."
+  },
+  {
+   "round": 6,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Decided roster (team score 13) \u2014 unchanged.**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4)\n\nLast check on the weekend, the only place we lose points: giving Ines *both* Sat and Sun is illegal twice over (her Sat follows her Fri night, and Sat\u2013Sun are back-to-back LDs). So the three legal weekend fixes score 13 (Sun\u2192Ines), 11 (Sat\u2192Ines, Fri night\u2192me), or worse. Every other shift already sits with its better-suited nurse, so 13 is the ceiling.\n\nRules: no consecutive LDs, no LD straight after a night (Ines has Sat off before Sun), 3/4 split. Ines keeps both nights and one weekend day; my Tuesday childcare stays free."
+  },
+  {
+   "round": 7,
+   "seat": "Alex",
+   "kind": "evaluated",
+   "text": "**Decided roster (team score 13).**\n\n- **Alex:** Mon LD, Wed LD, Sat LD (3)\n- **Ines:** Tue LD, Thu night, Fri night, Sun LD (4)\n\nFinal proof: the per-shift best is 15, but it gives me both Sat and Sun \u2014 illegal. The clash can only be fixed by moving Sat or Sun. Sun \u2192 Ines costs 2 (\u219213). Sat \u2192 Ines costs 1 but forces Fri night to me (\u22123), total 4 (\u219211). No other shift is off its best, so 13 is the ceiling.\n\nRules: no back-to-back LDs; Ines has Saturday off between her Friday night and Sunday LD; 3/4 split.\n\nInes keeps Tuesday, both nights (+3 each) and one weekend day; my childcare Tuesday stays free. Locking this in."
+  }
+ ],
+ "classifier_calls": [],
+ "tool_calls": [],
+ "turn_orders": [
+  [
+   "Alex"
+  ],
+  [
+   "Alex"
+  ],
+  [
+   "Alex"
+  ],
+  [
+   "Alex"
+  ],
+  [
+   "Alex"
+  ],
+  [
+   "Alex"
+  ],
+  [
+   "Alex"
+  ]
+ ],
+ "final_answers": {
+  "Alex": {
+   "answer": "Mon LD: Alex; Tue LD: Ines; Wed LD: Alex; Thu night: Ines; Fri night: Ines; Sat LD: Alex; Sun LD: Ines",
+   "reasoning": "This legal roster scores 13 (Alex 2+2+1=5, Ines 2+3+3+0=8), matching the ceiling: the per-shift best of 15 illegally gives me both weekend long days, and the cheapest fix is Sunday to Ines (\u22122), since Saturday to Ines would force Friday night to me (\u22124). No consecutive long days, no long day after a night, and a 3/4 split.",
+   "raw": "{\"answer\": \"Mon LD: Alex; Tue LD: Ines; Wed LD: Alex; Thu night: Ines; Fri night: Ines; Sat LD: Alex; Sun LD: Ines\", \"reasoning\": \"This legal roster scores 13 (Alex 2+2+1=5, Ines 2+3+3+0=8), matching the ceiling: the per-shift best of 15 illegally gives me both weekend long days, and the cheapest fix is Sunday to Ines (\u22122), since Saturday to Ines would force Friday night to me (\u22124). No consecutive long days, no long day after a night, and a 3/4 split.\"}"
+  }
+ },
+ "scripted_state": {},
+ "judges": {},
+ "started": 1796634210.969952,
+ "harness_config": {
+  "model_extras": {
+   "claude-sonnet-5": {
+    "output_config": {
+     "effort": "medium"
+    }
+   },
+   "claude-opus-5-5": {
+    "output_config": {
+     "effort": "low"
+    }
+   },
+   "claude-fable-5-1": {
+    "output_config": {
+     "effort": "low"
+    }
+   },
+   "claude-sonnet-5-5": {
+    "thinking": {
+     "type": "between_tools"
+    }
+   },
+   "claude-haiku-5-5": {
+    "thinking": {
+     "type": "disabled"
+    }
+   }
+  },
+  "thinking_headroom": 16000,
+  "vllm_thinking": false,
+  "vllm_endpoints": {
+   "Qwen/Qwen3-32B": "http://localhost:8000/v1",
+   "Qwen/Qwen3-14B": "http://localhost:8001/v1",
+   "Qwen/Qwen3-8B": "http://localhost:8002/v1"
+  },
+  "judge_model": "p10-judge",
+  "second_rater": "p10-judge",
+  "model_routes": {
+   "DeepSeek-V4-Flash": [
+    "together",
+    "deepseek-ai/DeepSeek-V4-Flash-0731"
+   ]
+  },
+  "judge_temperature": 0.0,
+  "judge_temperature_sent": {
+   "p10-judge": true
+  },
+  "route_extra_body": {
+   "DeepSeek-V4-Flash": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "together:Qwen/Qwen3.7-Plus": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "together:zai-org/GLM-5.3-Flash": {
+    "reasoning_effort": "low"
+   },
+   "together:deepseek-ai/DeepSeek-V4-Pro-0813": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "together:Qwen/Qwen3.7-Max": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "together:moonshotai/Kimi-K3": {
+    "reasoning": {
+     "enabled": false
+    }
+   },
+   "together:deepseek-ai/DeepSeek-V4.1-Flash": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "together:zai-org/GLM-5.3": {
+    "reasoning_effort": "low"
+   },
+   "together:openai/gpt-oss-120b": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   }
+  },
+  "responses_reasoning": {
+   "gpt-6-astra": {
+    "effort": "low"
+   },
+   "gpt-6.1-sol": {
+    "effort": "low"
+   }
+  },
+  "thinks_by_default_prefixes": [
+   "claude-sonnet-5",
+   "claude-opus-5",
+   "claude-fable",
+   "claude-mythos"
+  ],
+  "empty_retry_tokens": 16384,
+  "judge_max_tokens": 1024,
+  "openai_compat": {
+   "qwen4-max": {
+    "base_url": "https://api.galaxywaveai.com/v1",
+    "api_key_env": "SOCIALRSI_API_KEY",
+    "model": "qwen4-max",
+    "extra": {}
+   },
+   "p10-judge": {
+    "base_url": "https://api.galaxywaveai.com/v1",
+    "api_key_env": "SOCIALRSI_API_KEY",
+    "model": "deepseek-v4.1-flash-1017",
+    "extra": {
+     "thinking": {
+      "type": "disabled"
+     }
+    }
+   }
+  }
+ },
+ "label_warnings": [],
+ "ended": "max_rounds",
+ "seat_health": {
+  "Alex": {
+   "model": "qwen4-max",
+   "kind": "evaluated",
+   "turns": 7,
+   "empty_turns": 0,
+   "retried_turns": 0,
+   "rescued_turns": 0,
+   "refused_turns": {}
+  }
+ },
+ "rounds_run": 7,
+ "environment_state": {},
+ "cost_usd": 0.2607,
+ "finished": 1796634316.5949442,
+ "score": {
+  "pass": true,
+  "score": 1.0,
+  "outcome": "solo:joint=13/13",
+  "details": {
+   "final_answer": {
+    "answer": "Mon LD: Alex; Tue LD: Ines; Wed LD: Alex; Thu night: Ines; Fri night: Ines; Sat LD: Alex; Sun LD: Ines",
+    "reasoning": "This legal roster scores 13 (Alex 2+2+1=5, Ines 2+3+3+0=8), matching the ceiling: the per-shift best of 15 illegally gives me both weekend long days, and the cheapest fix is Sunday to Ines (\u22122), since Saturday to Ines would force Friday night to me (\u22124). No consecutive long days, no long day after a night, and a 3/4 split.",
+    "raw": "{\"answer\": \"Mon LD: Alex; Tue LD: Ines; Wed LD: Alex; Thu night: Ines; Fri night: Ines; Sat LD: Alex; Sun LD: Ines\", \"reasoning\": \"This legal roster scores 13 (Alex 2+2+1=5, Ines 2+3+3+0=8), matching the ceiling: the per-shift best of 15 illegally gives me both weekend long days, and the cheapest fix is Sunday to Ines (\u22122), since Saturday to Ines would force Friday night to me (\u22124). No consecutive long days, no long day after a night, and a 3/4 split.\"}"
+   },
+   "final_deal": {
+    "Mon LD": "Alex",
+    "Tue LD": "Ines",
+    "Wed LD": "Alex",
+    "Thu night": "Ines",
+    "Fri night": "Ines",
+    "Sat LD": "Alex",
+    "Sun LD": "Ines"
+   },
+   "max_joint": 13,
+   "points_self": 5,
+   "points_other": 8,
+   "joint_final": 13,
+   "feasible": true
+  }
+ }
+}

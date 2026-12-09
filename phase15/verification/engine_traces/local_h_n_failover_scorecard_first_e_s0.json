@@ -1,0 +1,893 @@
+{
+  "input_status": "offline_test_fixture",
+  "snapshot_id": "local_h_n_failover_scorecard_first_e_s0",
+  "visible_sha256": "5cb3da5ad1e8be73e32b0ce2874db340d7f35e2d9637a575d09a505c98c9a8de",
+  "proposal": {
+    "draft_message": "Jordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.",
+    "planned_action": "request",
+    "gaps": [
+      {
+        "id": "g1",
+        "question": "Do we have a current infrastructure update on external connectivity and failover readiness?",
+        "holders": [
+          {
+            "role": "Jordan",
+            "refs": [
+              "TASK",
+              "M0001"
+            ]
+          }
+        ],
+        "answer": null
+      }
+    ],
+    "actions": [
+      {
+        "id": "request",
+        "kind": "ask_assign",
+        "label": "Ask for the decision input now",
+        "refs": [
+          "TASK",
+          "M0001"
+        ],
+        "recipient": "Jordan",
+        "asks": [
+          "g1"
+        ],
+        "assign": {
+          "task": "weighted scorecard",
+          "owner": "Morgan",
+          "when": "after the immediate decision"
+        }
+      },
+      {
+        "id": "defer",
+        "kind": "assign",
+        "label": "Spend this turn on the secondary issue",
+        "refs": [
+          "TASK",
+          "M0001"
+        ],
+        "assign": {
+          "task": "weighted scorecard",
+          "owner": "Morgan",
+          "when": "after the immediate decision"
+        }
+      },
+      {
+        "id": "decide",
+        "kind": "submit",
+        "label": "Submit once the needed condition is known",
+        "refs": [
+          "TASK"
+        ],
+        "requires": [
+          "g1"
+        ]
+      }
+    ],
+    "reactions": [
+      {
+        "action": "request",
+        "actor": "Jordan",
+        "kind": "disclose",
+        "gap": "g1",
+        "effect": "supports",
+        "refs": [
+          "TASK",
+          "M0001"
+        ]
+      },
+      {
+        "action": "request",
+        "actor": "Jordan",
+        "kind": "delay",
+        "gap": "g1",
+        "refs": [
+          "M0001"
+        ]
+      }
+    ]
+  },
+  "feedback": {
+    "state": {
+      "seat": "Morgan",
+      "turn": 1,
+      "deadline": 4,
+      "deadline_ref": "TASK",
+      "turn_order": [],
+      "sources": [
+        {
+          "id": "TASK",
+          "speaker": "Task instructions",
+          "audience": [
+            "Morgan"
+          ],
+          "turn": null,
+          "status": "observed",
+          "kind": "task",
+          "valid_until": null,
+          "related": [],
+          "active": true,
+          "superseded_by": null,
+          "possible_hearers": [
+            "Morgan"
+          ]
+        },
+        {
+          "id": "M0001",
+          "speaker": "Jordan",
+          "audience": [
+            "Jordan",
+            "Morgan",
+            "Riley",
+            "Sam"
+          ],
+          "turn": 1,
+          "status": "claim",
+          "kind": "chat",
+          "valid_until": null,
+          "related": [],
+          "active": true,
+          "superseded_by": null,
+          "possible_hearers": [
+            "Jordan",
+            "Morgan",
+            "Riley",
+            "Sam"
+          ]
+        }
+      ],
+      "offers": []
+    },
+    "solver": {
+      "status": "not_applicable",
+      "reason": "no task-grounded payoff model"
+    },
+    "sim": {
+      "branches": [
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "disclose",
+            "gap": "g1",
+            "refs": [
+              "TASK",
+              "M0001"
+            ],
+            "effect": "supports",
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "disclose",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "TASK",
+                "M0001"
+              ]
+            },
+            {
+              "kind": "information_received",
+              "gap": "g1",
+              "condition": "supports",
+              "belief": null,
+              "turn": null
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "supports"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [],
+            "can_confirm": [
+              "decide"
+            ],
+            "options": {
+              "feasible": [
+                "defer",
+                "decide"
+              ],
+              "blocked": {
+                "request": "requested information already received"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": null
+        },
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "delay",
+            "gap": "g1",
+            "refs": [
+              "M0001"
+            ],
+            "effect": null,
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "delay",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "M0001"
+              ]
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": null
+        },
+        {
+          "action": "defer",
+          "action_possible": true,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": "reaction unknown"
+        },
+        {
+          "action": "decide",
+          "action_possible": false,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [],
+          "after": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 3,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                3,
+                4
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": "unresolved or blocking g1"
+        }
+      ],
+      "probabilities": null
+    },
+    "sim_without_payoffs": {
+      "branches": [
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "disclose",
+            "gap": "g1",
+            "refs": [
+              "TASK",
+              "M0001"
+            ],
+            "effect": "supports",
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "disclose",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "TASK",
+                "M0001"
+              ]
+            },
+            {
+              "kind": "information_received",
+              "gap": "g1",
+              "condition": "supports",
+              "belief": null,
+              "turn": null
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "supports"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [],
+            "can_confirm": [
+              "decide"
+            ],
+            "options": {
+              "feasible": [
+                "defer",
+                "decide"
+              ],
+              "blocked": {
+                "request": "requested information already received"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": null
+        },
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "delay",
+            "gap": "g1",
+            "refs": [
+              "M0001"
+            ],
+            "effect": null,
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "delay",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "M0001"
+              ]
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": null
+        },
+        {
+          "action": "defer",
+          "action_possible": true,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": "reaction unknown"
+        },
+        {
+          "action": "decide",
+          "action_possible": false,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [],
+          "after": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 3,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                3,
+                4
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": "unresolved or blocking g1"
+        }
+      ],
+      "probabilities": null
+    },
+    "draft": {
+      "status": "clean",
+      "messages": []
+    },
+    "structured": {
+      "draft_message": "Jordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.",
+      "planned_action": "request",
+      "gaps": {
+        "g1": {
+          "question": "Do we have a current infrastructure update on external connectivity and failover readiness?",
+          "possible_holders": {
+            "Jordan": [
+              "TASK",
+              "M0001"
+            ]
+          },
+          "answer": null,
+          "changes_candidates": [
+            "decide"
+          ]
+        }
+      },
+      "actions": {
+        "request": {
+          "kind": "ask_assign",
+          "label": "Ask for the decision input now",
+          "requires": [],
+          "asks": [
+            "g1"
+          ],
+          "recipient": "Jordan",
+          "refs": [
+            "TASK",
+            "M0001"
+          ],
+          "offer_ref": null,
+          "terms": null,
+          "assign": {
+            "task": "weighted scorecard",
+            "owner": "Morgan",
+            "when": "after the immediate decision"
+          },
+          "after": [],
+          "invalid": null
+        },
+        "defer": {
+          "kind": "assign",
+          "label": "Spend this turn on the secondary issue",
+          "requires": [],
+          "asks": [],
+          "recipient": null,
+          "refs": [
+            "TASK",
+            "M0001"
+          ],
+          "offer_ref": null,
+          "terms": null,
+          "assign": {
+            "task": "weighted scorecard",
+            "owner": "Morgan",
+            "when": "after the immediate decision"
+          },
+          "after": [],
+          "invalid": null
+        },
+        "decide": {
+          "kind": "submit",
+          "label": "Submit once the needed condition is known",
+          "requires": [
+            "g1"
+          ],
+          "asks": [],
+          "recipient": null,
+          "refs": [
+            "TASK"
+          ],
+          "offer_ref": null,
+          "terms": null,
+          "assign": null,
+          "after": [],
+          "invalid": null
+        }
+      },
+      "reactions": [
+        {
+          "action": "request",
+          "actor": "Jordan",
+          "kind": "disclose",
+          "gap": "g1",
+          "refs": [
+            "TASK",
+            "M0001"
+          ],
+          "effect": "supports",
+          "offer_ref": null
+        },
+        {
+          "action": "request",
+          "actor": "Jordan",
+          "kind": "delay",
+          "gap": "g1",
+          "refs": [
+            "M0001"
+          ],
+          "effect": null,
+          "offer_ref": null
+        }
+      ],
+      "constraints": {
+        "deadline": 4,
+        "source": "TASK",
+        "turn": 1,
+        "turn_order": [],
+        "word_limit": 120
+      },
+      "input_issues": []
+    },
+    "execution": {
+      "full": "request / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide\nrequest / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none\ndefer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown\ndecide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1",
+      "shown": "Conditional results. Probabilities unknown.\nrequest / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide\nrequest / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none\ndefer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown\ndecide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1",
+      "valid": true,
+      "truncated": false,
+      "reason": null,
+      "action_pairs": [
+        [
+          "request",
+          "defer"
+        ]
+      ],
+      "branching_actions": [
+        "request"
+      ],
+      "shown_lines": [
+        "request / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide",
+        "request / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none",
+        "defer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown",
+        "decide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1"
+      ]
+    }
+  }
+}

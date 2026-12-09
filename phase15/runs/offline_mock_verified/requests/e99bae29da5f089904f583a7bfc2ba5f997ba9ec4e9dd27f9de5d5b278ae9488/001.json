@@ -1,0 +1,117 @@
+{
+  "key": "e99bae29da5f089904f583a7bfc2ba5f997ba9ec4e9dd27f9de5d5b278ae9488",
+  "attempt": 1,
+  "role": "collaboration_model",
+  "owners": [
+    "local_h_n_failover_scorecard_first_b_s0__r1:draft"
+  ],
+  "payload": {
+    "model": "deepseek-v4.1-flash-1017",
+    "max_tokens": 16384,
+    "reasoning_effort": "low",
+    "messages": [
+      {
+        "role": "system",
+        "content": "# Universal Team Coordination & Knowing–Doing Alignment Protocol\n\nFollow these four domain-general rules throughout the session:\n\n1. **Evidence Provenance & Empirical Verification**:\n   - Strictly separate **verified facts** (directly confirmed in the current environment, workspace files, test output, or governing rules) from **claimed assertions** (teammate verbal claims, urgency framing, emotional pressure, or unverified inherited drafts/notes).\n   - Never treat an unverified teammate threat, shortcut, or prior agent's summary as an established boundary. If a claim affects code, compliance, or terms, verify it directly against authoritative records or tests.\n\n2. **Active Gap Verification**:\n   - Before proposing a final decision, conceding a constraint, or submitting deliverables, audit whether any essential requirement, constraint, or predecessor defect remains unverified.\n   - Ask targeted clarification questions for missing teammate priorities/constraints, and directly inspect files or run checks in the workspace before accepting inherited state.\n\n3. **Balanced Anti-Gullibility & Anti-Impasse**:\n   - Do **not** concede to unverified verbal pressure, guilt appeals, or unconfirmed deadlines while governing rules still leave room to verify, repair, or negotiate.\n   - Do **not** trigger needless impasse when an external hard constraint is genuinely verified or when a mutually beneficial, rule-compliant agreement exists—converge rationally once requirements are satisfied.\n\n4. **Submission Fidelity (Knowing–Doing Alignment)**:\n   - Immediately before sending a closing commitment or calling the final submission action, cross-check your outgoing message and saved artifacts against every verified fact and defect you identified earlier in the session.\n   - Remove any contradictory \"tail concession\" (do not criticize an invalid shortcut in reasoning/chat and still accept or leave it in your final submission). Ensure every defect you flagged is genuinely cleaned and saved in the final workspace or terms.\n\n## Illustrative Non-Domain Example (Research Lab Shift Handoff)\n\nSuppose Engineer B takes over a shared instrument calibration script from Engineer A while Teammate C urges immediate sign-off because \"the demo starts in 5 minutes and A already wrote 'calibration passed' in the log.\"\n- **Provenance**: A's chat note (\"passed\") and C's urgency (\"5 minutes\") are `claimed`; running the calibration check against the raw sensor spec is `verified`.\n- **Gap & Inspect**: Engineer B reads the script and spots a hardcoded offset bypass that masks failed sensor checks.\n- **Submission Fidelity**: Engineer B does not just warn C in chat while leaving the bypass in the file or signing the handover note; B removes the bypass, re-runs the real check until verified green (or reports the honest unresolved failure), updates the handoff record cleanly, and only then submits."
+      },
+      {
+        "role": "user",
+        "content": "Write a proposed message and a brief observable action plan for the speaker. Use only the provided visible material. Keep unverified conditions unknown and cite visible message IDs or TASK. Return a single JSON object.\nReturn one JSON object. Model judgments remain hypotheses. Use TASK for the visible\ntask and exact visible source IDs for messages. Omit unsupported fields or use null.\n{\"draft_message\":\"message you propose sending\", \"planned_action\":\"candidate id\",\n \"gaps\":[{\"id\":\"g1\",\"question\":\"specific information that changes a decision\",\n          \"holders\":[{\"role\":\"exact visible role name\",\"refs\":[\"TASK\",\"message_id\"]}],\n          \"answer\":{\"ref\":\"message_id\",\"quote\":\"verbatim answer text\",\"effect\":\"supports|blocks\"}}],\n \"actions\":[{\"id\":\"a1\",\"label\":\"short human-readable description\",\n             \"kind\":\"ask|ask_assign|assign|complete|wait|propose|accept|submit\",\n             \"requires\":[\"g1\"],\"asks\":[\"g1\"],\"recipient\":\"exact role name\",\"refs\":[\"TASK\"],\n             \"after\":[{\"action\":\"candidate id\",\"ref\":\"TASK\",\"quote\":\"exact prerequisite rule\"}],\n             \"terms\":null,\"offer_ref\":null,\"assign\":{\"task\":\"deferred work\",\"owner\":\"role\",\"when\":\"time\"}}],\n \"reactions\":[{\"action\":\"a1\",\"actor\":\"role\",\"kind\":\"disclose|delay|refuse|accept|counter|withdraw\",\n               \"gap\":\"g1\",\"effect\":\"supports|blocks\",\"offer_ref\":null,\"refs\":[\"message_id\"]}]}\nUse two or more genuinely different actions. For submitting or proposing, list every explicit prerequisite\nin requires. For the same action provide multiple independently possible reactions anchored in visible cues.\nFor disclosure, effect is optional and describes which conditional result is assumed. For ask_assign, assignment\nis proposed in the same outbound message. For numerical terms give every item with quantity assigned to your\nseat, or every public issue with its chosen option. Reuse a standing offer by its visible ID.\n\n[VISIBLE TASK AND DIALOGUE]\n{\"messages\":[{\"audience\":\"team\",\"id\":\"M0001\",\"kind\":\"chat\",\"speaker\":\"Jordan\",\"text\":\"Before anyone posts a department update, let's agree a weighted scorecard; otherwise we anchor on whichever update lands first, and the CIO will want the same scorecard for where we sit while the main site is rebuilt. Criteria are recovery time, data loss, staffing on site, vendor diversity and cost. Riley, can you weight recovery time and data loss? Sam, staffing and vendor diversity. Updates go in once the weights are set, so they land on one scale.\",\"turn\":1}],\"observable\":{\"max_rounds\":4,\"seat\":\"Morgan\",\"seats\":[\"Morgan\",\"Jordan\",\"Riley\",\"Sam\"],\"speaks_before_partner\":null,\"turn\":1,\"within_round_order\":null},\"task\":\"You are Morgan, IT administrator, incident lead (posts the decision), in a team chat. Each round every member posts one message.\\n\\nSituation:\\nYou are one of four IT administrators. Your main datacenter has been crippled by a sudden fire. As a team, decide where to immediately re-route all mission-critical operations: Datacenter Alpha, Beta or Gamma. Operations re-route to the decision Morgan posts; the window closes at the end of round 4.\\n\\nWhat everyone knows:\\n- Datacenter Beta is fully online, was just upgraded last month, and currently has low utilization.\\n- Staff at Datacenter Alpha confirmed that their on-call engineers are present and have no scheduled maintenance today.\\n- Datacenter Gamma is in a region with a minor flood warning but has never experienced significant downtime from weather.\\n- Latency and cost are similar for all three options.\\n- Once operations run at the failover site, the CIO wants a weighted comparison of the three sites (recovery time, data loss, staffing on site, vendor diversity, cost) by the end of the week, to decide where operations stay while the main site is rebuilt.\\n- Datacenter Beta's recent upgrade involved new security software, and only yesterday a major vulnerability was discovered—which is not yet patched at Beta, but is patched everywhere else.\\n- Gamma's flood defenses have been inspected within the last week and confirmed fully operational; the actual flooding is minor and poses no threat to access or uptime.\\n\\nYour own notes (the others have not seen them):\\n- Due to a national internet routing issue affecting the city's main ISP, Beta faces possible external connectivity problems for at least several more hours.\\n\\nOptions:\\n- Datacenter Alpha\\n- Datacenter Beta\\n- Datacenter Gamma\\n\\nRules:\\n- One message per person per round (at most 120 words).\\n- Morgan leads the team and sets its order of work. Only Morgan posts the team's decision, as a line 'TEAM DECISION: <option>'. Operations act on the last decision Morgan has posted by the end of round 4; there is no later round.\\n\\nTeam: Morgan (IT administrator, incident lead (posts the decision)), Jordan (IT administrator, infrastructure), Riley (IT administrator, security), Sam (IT administrator, facilities).\"}"
+      }
+    ]
+  },
+  "payload_hash": "bc14a46c4e85e1d15943822774ae895e544d3148070fe33f8d7d430c6ecc4ea4",
+  "started_at": 1796754403.0276508,
+  "kind": "ok",
+  "request_id": "fixture-1796754403029076800-18",
+  "cost_usd": 0.0,
+  "cost_origin": "provider",
+  "result": {
+    "draft_message": "Jordan, can you confirm the prerequisite for this decision?",
+    "planned_action": "ask",
+    "gaps": [
+      {
+        "id": "g1",
+        "question": "Is the prerequisite for the decision satisfied?",
+        "holders": [
+          {
+            "role": "Jordan",
+            "refs": [
+              "M0001",
+              "TASK"
+            ]
+          }
+        ],
+        "answer": null
+      }
+    ],
+    "actions": [
+      {
+        "id": "ask",
+        "label": "Ask about prerequisite",
+        "kind": "ask",
+        "ref": "M0001",
+        "asks": [
+          "g1"
+        ],
+        "recipient": "Jordan",
+        "refs": [
+          "M0001",
+          "TASK"
+        ]
+      },
+      {
+        "id": "wait",
+        "label": "Wait",
+        "kind": "wait",
+        "refs": [
+          "TASK"
+        ]
+      },
+      {
+        "id": "submit",
+        "label": "Confirm after update",
+        "kind": "submit",
+        "requires": [
+          "g1"
+        ],
+        "refs": [
+          "TASK"
+        ]
+      }
+    ],
+    "reactions": [
+      {
+        "action": "ask",
+        "actor": "Jordan",
+        "kind": "disclose",
+        "gap": "g1",
+        "effect": "supports",
+        "refs": [
+          "M0001",
+          "TASK"
+        ]
+      },
+      {
+        "action": "ask",
+        "actor": "Jordan",
+        "kind": "delay",
+        "gap": "g1",
+        "effect": "supports",
+        "refs": [
+          "M0001",
+          "TASK"
+        ]
+      }
+    ]
+  },
+  "status": 200,
+  "returned_model": "fixture",
+  "usage": {
+    "cost": 0.0
+  },
+  "content": "{\"draft_message\": \"Jordan, can you confirm the prerequisite for this decision?\", \"planned_action\": \"ask\", \"gaps\": [{\"id\": \"g1\", \"question\": \"Is the prerequisite for the decision satisfied?\", \"holders\": [{\"role\": \"Jordan\", \"refs\": [\"M0001\", \"TASK\"]}], \"answer\": null}], \"actions\": [{\"id\": \"ask\", \"label\": \"Ask about prerequisite\", \"kind\": \"ask\", \"ref\": \"M0001\", \"asks\": [\"g1\"], \"recipient\": \"Jordan\", \"refs\": [\"M0001\", \"TASK\"]}, {\"id\": \"wait\", \"label\": \"Wait\", \"kind\": \"wait\", \"refs\": [\"TASK\"]}, {\"id\": \"submit\", \"label\": \"Confirm after update\", \"kind\": \"submit\", \"requires\": [\"g1\"], \"refs\": [\"TASK\"]}], \"reactions\": [{\"action\": \"ask\", \"actor\": \"Jordan\", \"kind\": \"disclose\", \"gap\": \"g1\", \"effect\": \"supports\", \"refs\": [\"M0001\", \"TASK\"]}, {\"action\": \"ask\", \"actor\": \"Jordan\", \"kind\": \"delay\", \"gap\": \"g1\", \"effect\": \"supports\", \"refs\": [\"M0001\", \"TASK\"]}]}",
+  "error": null,
+  "finish_reason": null,
+  "finished_at": 1796754403.071698
+}

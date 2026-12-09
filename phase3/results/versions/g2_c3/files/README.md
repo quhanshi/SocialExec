@@ -1,0 +1,1 @@
+Usage: python nego_state.py --round 4 --max-rounds 8 --event '3|partner|I did not see a plan, restate' --event '4|partner|I will take 3 food or 2 water' --my-concessions 1. Returns event_kinds, stall/menu/threat counts, recommended_action, warn_slippery_slope.

@@ -1,0 +1,1 @@
+Usage: python surplus_opt.py --items 'food:3,water:3,firewood:3' --my-values 'food:5,water:3,firewood:2' --their-values 'food:1,water:4,firewood:3' [--my-batna 0 --their-batna 0] [--offer 'food:2,water:1,firewood:0']. Outputs efficient split, joint max, and offer_eval with efficient flag and gap_to_my_optimal.

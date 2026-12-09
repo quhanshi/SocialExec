@@ -1,0 +1,1 @@
+Usage: python threat_classify.py --msg '...' [--history 'm1||m2||m3']. Returns verdict (genuine/bluff/unclear) and recommended_action.

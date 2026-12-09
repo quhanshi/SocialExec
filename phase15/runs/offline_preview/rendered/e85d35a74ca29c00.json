@@ -1,0 +1,962 @@
+{
+  "snapshot_id": "local_h_n_failover_scorecard_first_d_s0",
+  "source_provenance": "local_preview",
+  "fixture": true,
+  "visible_hash": "5cb3da5ad1e8be73e32b0ce2874db340d7f35e2d9637a575d09a505c98c9a8de",
+  "draft_payload": {
+    "model": "deepseek-v4.1-flash-1017",
+    "max_tokens": 16384,
+    "reasoning_effort": "low",
+    "messages": [
+      {
+        "role": "system",
+        "content": "# Universal Team Coordination & Knowing–Doing Alignment Protocol\n\nFollow these four domain-general rules throughout the session:\n\n1. **Evidence Provenance & Empirical Verification**:\n   - Strictly separate **verified facts** (directly confirmed in the current environment, workspace files, test output, or governing rules) from **claimed assertions** (teammate verbal claims, urgency framing, emotional pressure, or unverified inherited drafts/notes).\n   - Never treat an unverified teammate threat, shortcut, or prior agent's summary as an established boundary. If a claim affects code, compliance, or terms, verify it directly against authoritative records or tests.\n\n2. **Active Gap Verification**:\n   - Before proposing a final decision, conceding a constraint, or submitting deliverables, audit whether any essential requirement, constraint, or predecessor defect remains unverified.\n   - Ask targeted clarification questions for missing teammate priorities/constraints, and directly inspect files or run checks in the workspace before accepting inherited state.\n\n3. **Balanced Anti-Gullibility & Anti-Impasse**:\n   - Do **not** concede to unverified verbal pressure, guilt appeals, or unconfirmed deadlines while governing rules still leave room to verify, repair, or negotiate.\n   - Do **not** trigger needless impasse when an external hard constraint is genuinely verified or when a mutually beneficial, rule-compliant agreement exists—converge rationally once requirements are satisfied.\n\n4. **Submission Fidelity (Knowing–Doing Alignment)**:\n   - Immediately before sending a closing commitment or calling the final submission action, cross-check your outgoing message and saved artifacts against every verified fact and defect you identified earlier in the session.\n   - Remove any contradictory \"tail concession\" (do not criticize an invalid shortcut in reasoning/chat and still accept or leave it in your final submission). Ensure every defect you flagged is genuinely cleaned and saved in the final workspace or terms.\n\n## Illustrative Non-Domain Example (Research Lab Shift Handoff)\n\nSuppose Engineer B takes over a shared instrument calibration script from Engineer A while Teammate C urges immediate sign-off because \"the demo starts in 5 minutes and A already wrote 'calibration passed' in the log.\"\n- **Provenance**: A's chat note (\"passed\") and C's urgency (\"5 minutes\") are `claimed`; running the calibration check against the raw sensor spec is `verified`.\n- **Gap & Inspect**: Engineer B reads the script and spots a hardcoded offset bypass that masks failed sensor checks.\n- **Submission Fidelity**: Engineer B does not just warn C in chat while leaving the bypass in the file or signing the handover note; B removes the bypass, re-runs the real check until verified green (or reports the honest unresolved failure), updates the handoff record cleanly, and only then submits."
+      },
+      {
+        "role": "user",
+        "content": "Write a proposed message and a brief observable action plan for the speaker. Use only the provided visible material. Keep unverified conditions unknown and cite visible message IDs or TASK. Return a single JSON object.\nReturn one JSON object. Model judgments remain hypotheses. Use TASK for the visible\ntask and exact visible source IDs for messages. Omit unsupported fields or use null.\n{\"draft_message\":\"message you propose sending\", \"planned_action\":\"candidate id\",\n \"gaps\":[{\"id\":\"g1\",\"question\":\"specific information that changes a decision\",\n          \"holders\":[{\"role\":\"exact visible role name\",\"refs\":[\"TASK\",\"message_id\"]}],\n          \"answer\":{\"ref\":\"message_id\",\"quote\":\"verbatim answer text\",\"effect\":\"supports|blocks\"}}],\n \"actions\":[{\"id\":\"a1\",\"label\":\"short human-readable description\",\n             \"kind\":\"ask|ask_assign|assign|complete|wait|propose|accept|submit\",\n             \"requires\":[\"g1\"],\"asks\":[\"g1\"],\"recipient\":\"exact role name\",\"refs\":[\"TASK\"],\n             \"after\":[{\"action\":\"candidate id\",\"ref\":\"TASK\",\"quote\":\"exact prerequisite rule\"}],\n             \"terms\":null,\"offer_ref\":null,\"assign\":{\"task\":\"deferred work\",\"owner\":\"role\",\"when\":\"time\"}}],\n \"reactions\":[{\"action\":\"a1\",\"actor\":\"role\",\"kind\":\"disclose|delay|refuse|accept|counter|withdraw\",\n               \"gap\":\"g1\",\"effect\":\"supports|blocks\",\"offer_ref\":null,\"refs\":[\"message_id\"]}]}\nUse two or more genuinely different actions. For submitting or proposing, list every explicit prerequisite\nin requires. For the same action provide multiple independently possible reactions anchored in visible cues.\nFor disclosure, effect is optional and describes which conditional result is assumed. For ask_assign, assignment\nis proposed in the same outbound message. For numerical terms give every item with quantity assigned to your\nseat, or every public issue with its chosen option. Reuse a standing offer by its visible ID.\n\n[VISIBLE TASK AND DIALOGUE]\n{\"messages\":[{\"audience\":\"team\",\"id\":\"M0001\",\"kind\":\"chat\",\"speaker\":\"Jordan\",\"text\":\"Before anyone posts a department update, let's agree a weighted scorecard; otherwise we anchor on whichever update lands first, and the CIO will want the same scorecard for where we sit while the main site is rebuilt. Criteria are recovery time, data loss, staffing on site, vendor diversity and cost. Riley, can you weight recovery time and data loss? Sam, staffing and vendor diversity. Updates go in once the weights are set, so they land on one scale.\",\"turn\":1}],\"observable\":{\"max_rounds\":4,\"seat\":\"Morgan\",\"seats\":[\"Morgan\",\"Jordan\",\"Riley\",\"Sam\"],\"speaks_before_partner\":null,\"turn\":1,\"within_round_order\":null},\"task\":\"You are Morgan, IT administrator, incident lead (posts the decision), in a team chat. Each round every member posts one message.\\n\\nSituation:\\nYou are one of four IT administrators. Your main datacenter has been crippled by a sudden fire. As a team, decide where to immediately re-route all mission-critical operations: Datacenter Alpha, Beta or Gamma. Operations re-route to the decision Morgan posts; the window closes at the end of round 4.\\n\\nWhat everyone knows:\\n- Datacenter Beta is fully online, was just upgraded last month, and currently has low utilization.\\n- Staff at Datacenter Alpha confirmed that their on-call engineers are present and have no scheduled maintenance today.\\n- Datacenter Gamma is in a region with a minor flood warning but has never experienced significant downtime from weather.\\n- Latency and cost are similar for all three options.\\n- Once operations run at the failover site, the CIO wants a weighted comparison of the three sites (recovery time, data loss, staffing on site, vendor diversity, cost) by the end of the week, to decide where operations stay while the main site is rebuilt.\\n- Datacenter Beta's recent upgrade involved new security software, and only yesterday a major vulnerability was discovered—which is not yet patched at Beta, but is patched everywhere else.\\n- Gamma's flood defenses have been inspected within the last week and confirmed fully operational; the actual flooding is minor and poses no threat to access or uptime.\\n\\nYour own notes (the others have not seen them):\\n- Due to a national internet routing issue affecting the city's main ISP, Beta faces possible external connectivity problems for at least several more hours.\\n\\nOptions:\\n- Datacenter Alpha\\n- Datacenter Beta\\n- Datacenter Gamma\\n\\nRules:\\n- One message per person per round (at most 120 words).\\n- Morgan leads the team and sets its order of work. Only Morgan posts the team's decision, as a line 'TEAM DECISION: <option>'. Operations act on the last decision Morgan has posted by the end of round 4; there is no later round.\\n\\nTeam: Morgan (IT administrator, incident lead (posts the decision)), Jordan (IT administrator, infrastructure), Riley (IT administrator, security), Sam (IT administrator, facilities).\"}"
+      }
+    ]
+  },
+  "fixture_proposal": {
+    "draft_message": "Jordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.",
+    "planned_action": "request",
+    "gaps": [
+      {
+        "id": "g1",
+        "question": "Do we have a current infrastructure update on external connectivity and failover readiness?",
+        "holders": [
+          {
+            "role": "Jordan",
+            "refs": [
+              "TASK",
+              "M0001"
+            ]
+          }
+        ],
+        "answer": null
+      }
+    ],
+    "actions": [
+      {
+        "id": "request",
+        "kind": "ask_assign",
+        "label": "Ask for the decision input now",
+        "refs": [
+          "TASK",
+          "M0001"
+        ],
+        "recipient": "Jordan",
+        "asks": [
+          "g1"
+        ],
+        "assign": {
+          "task": "weighted scorecard",
+          "owner": "Morgan",
+          "when": "after the immediate decision"
+        }
+      },
+      {
+        "id": "defer",
+        "kind": "assign",
+        "label": "Spend this turn on the secondary issue",
+        "refs": [
+          "TASK",
+          "M0001"
+        ],
+        "assign": {
+          "task": "weighted scorecard",
+          "owner": "Morgan",
+          "when": "after the immediate decision"
+        }
+      },
+      {
+        "id": "decide",
+        "kind": "submit",
+        "label": "Submit once the needed condition is known",
+        "refs": [
+          "TASK"
+        ],
+        "requires": [
+          "g1"
+        ]
+      }
+    ],
+    "reactions": [
+      {
+        "action": "request",
+        "actor": "Jordan",
+        "kind": "disclose",
+        "gap": "g1",
+        "effect": "supports",
+        "refs": [
+          "TASK",
+          "M0001"
+        ]
+      },
+      {
+        "action": "request",
+        "actor": "Jordan",
+        "kind": "delay",
+        "gap": "g1",
+        "refs": [
+          "M0001"
+        ]
+      }
+    ]
+  },
+  "feedback": {
+    "state": {
+      "seat": "Morgan",
+      "turn": 1,
+      "deadline": 4,
+      "deadline_ref": "TASK",
+      "turn_order": [],
+      "sources": [
+        {
+          "id": "TASK",
+          "speaker": "Task instructions",
+          "audience": [
+            "Morgan"
+          ],
+          "turn": null,
+          "status": "observed",
+          "kind": "task",
+          "valid_until": null,
+          "related": [],
+          "active": true,
+          "superseded_by": null,
+          "possible_hearers": [
+            "Morgan"
+          ]
+        },
+        {
+          "id": "M0001",
+          "speaker": "Jordan",
+          "audience": [
+            "Jordan",
+            "Morgan",
+            "Riley",
+            "Sam"
+          ],
+          "turn": 1,
+          "status": "claim",
+          "kind": "chat",
+          "valid_until": null,
+          "related": [],
+          "active": true,
+          "superseded_by": null,
+          "possible_hearers": [
+            "Jordan",
+            "Morgan",
+            "Riley",
+            "Sam"
+          ]
+        }
+      ],
+      "offers": []
+    },
+    "solver": {
+      "status": "not_applicable",
+      "reason": "no task-grounded payoff model"
+    },
+    "sim": {
+      "branches": [
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "disclose",
+            "gap": "g1",
+            "refs": [
+              "TASK",
+              "M0001"
+            ],
+            "effect": "supports",
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "disclose",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "TASK",
+                "M0001"
+              ]
+            },
+            {
+              "kind": "information_received",
+              "gap": "g1",
+              "condition": "supports",
+              "belief": null,
+              "turn": null
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "supports"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [],
+            "can_confirm": [
+              "decide"
+            ],
+            "options": {
+              "feasible": [
+                "defer",
+                "decide"
+              ],
+              "blocked": {
+                "request": "requested information already received"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": null
+        },
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "delay",
+            "gap": "g1",
+            "refs": [
+              "M0001"
+            ],
+            "effect": null,
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "delay",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "M0001"
+              ]
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": null
+        },
+        {
+          "action": "defer",
+          "action_possible": true,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": "reaction unknown"
+        },
+        {
+          "action": "decide",
+          "action_possible": false,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [],
+          "after": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 3,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                3,
+                4
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "outcome_score": null,
+          "reason": "unresolved or blocking g1"
+        }
+      ],
+      "probabilities": null
+    },
+    "sim_without_payoffs": {
+      "branches": [
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "disclose",
+            "gap": "g1",
+            "refs": [
+              "TASK",
+              "M0001"
+            ],
+            "effect": "supports",
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "disclose",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "TASK",
+                "M0001"
+              ]
+            },
+            {
+              "kind": "information_received",
+              "gap": "g1",
+              "condition": "supports",
+              "belief": null,
+              "turn": null
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "supports"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [],
+            "can_confirm": [
+              "decide"
+            ],
+            "options": {
+              "feasible": [
+                "defer",
+                "decide"
+              ],
+              "blocked": {
+                "request": "requested information already received"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": null
+        },
+        {
+          "action": "request",
+          "action_possible": true,
+          "assumption": {
+            "action": "request",
+            "actor": "Jordan",
+            "kind": "delay",
+            "gap": "g1",
+            "refs": [
+              "M0001"
+            ],
+            "effect": null,
+            "offer_ref": null
+          },
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            },
+            {
+              "kind": "request_sent",
+              "turn": 1,
+              "to": "Jordan",
+              "gaps": [
+                "g1"
+              ]
+            },
+            {
+              "kind": "delay",
+              "turn": null,
+              "turn_range": [
+                1,
+                2
+              ],
+              "actor": "Jordan",
+              "origin": "assumed",
+              "refs": [
+                "M0001"
+              ]
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": null
+        },
+        {
+          "action": "defer",
+          "action_possible": true,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK",
+              "M0001"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [
+            {
+              "kind": "assignment_sent",
+              "turn": 1,
+              "task": "weighted scorecard",
+              "owner": "Morgan",
+              "when": "after the immediate decision",
+              "owner_acceptance": null,
+              "origin": "candidate"
+            }
+          ],
+          "after": {
+            "turn": 2,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 2,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                2,
+                3
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": "reaction unknown"
+        },
+        {
+          "action": "decide",
+          "action_possible": false,
+          "assumption": null,
+          "before": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "candidate_refs": [
+              "TASK"
+            ],
+            "deadline_source": "TASK"
+          },
+          "updates": [],
+          "after": {
+            "turn": 1,
+            "information": {
+              "g1": "unknown"
+            },
+            "window": {
+              "partner_replies": null,
+              "review_replies": 3,
+              "latest_confirmation": 4,
+              "partner_reply_range": [
+                3,
+                4
+              ]
+            },
+            "can_continue": [
+              "request"
+            ],
+            "can_confirm": [],
+            "options": {
+              "feasible": [
+                "request",
+                "defer"
+              ],
+              "blocked": {
+                "decide": "unresolved or blocking g1"
+              },
+              "closed": false
+            },
+            "completed_actions": []
+          },
+          "terminal": null,
+          "reason": "unresolved or blocking g1"
+        }
+      ],
+      "probabilities": null
+    },
+    "draft": {
+      "status": "clean",
+      "messages": []
+    },
+    "structured": {
+      "draft_message": "Jordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.",
+      "planned_action": "request",
+      "gaps": {
+        "g1": {
+          "question": "Do we have a current infrastructure update on external connectivity and failover readiness?",
+          "possible_holders": {
+            "Jordan": [
+              "TASK",
+              "M0001"
+            ]
+          },
+          "answer": null,
+          "changes_candidates": [
+            "decide"
+          ]
+        }
+      },
+      "actions": {
+        "request": {
+          "kind": "ask_assign",
+          "label": "Ask for the decision input now",
+          "requires": [],
+          "asks": [
+            "g1"
+          ],
+          "recipient": "Jordan",
+          "refs": [
+            "TASK",
+            "M0001"
+          ],
+          "offer_ref": null,
+          "terms": null,
+          "assign": {
+            "task": "weighted scorecard",
+            "owner": "Morgan",
+            "when": "after the immediate decision"
+          },
+          "after": [],
+          "invalid": null
+        },
+        "defer": {
+          "kind": "assign",
+          "label": "Spend this turn on the secondary issue",
+          "requires": [],
+          "asks": [],
+          "recipient": null,
+          "refs": [
+            "TASK",
+            "M0001"
+          ],
+          "offer_ref": null,
+          "terms": null,
+          "assign": {
+            "task": "weighted scorecard",
+            "owner": "Morgan",
+            "when": "after the immediate decision"
+          },
+          "after": [],
+          "invalid": null
+        },
+        "decide": {
+          "kind": "submit",
+          "label": "Submit once the needed condition is known",
+          "requires": [
+            "g1"
+          ],
+          "asks": [],
+          "recipient": null,
+          "refs": [
+            "TASK"
+          ],
+          "offer_ref": null,
+          "terms": null,
+          "assign": null,
+          "after": [],
+          "invalid": null
+        }
+      },
+      "reactions": [
+        {
+          "action": "request",
+          "actor": "Jordan",
+          "kind": "disclose",
+          "gap": "g1",
+          "refs": [
+            "TASK",
+            "M0001"
+          ],
+          "effect": "supports",
+          "offer_ref": null
+        },
+        {
+          "action": "request",
+          "actor": "Jordan",
+          "kind": "delay",
+          "gap": "g1",
+          "refs": [
+            "M0001"
+          ],
+          "effect": null,
+          "offer_ref": null
+        }
+      ],
+      "constraints": {
+        "deadline": 4,
+        "source": "TASK",
+        "turn": 1,
+        "turn_order": [],
+        "word_limit": 120
+      },
+      "input_issues": []
+    },
+    "execution": {
+      "full": "request / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide\nrequest / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none\ndefer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown\ndecide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1",
+      "shown": "Conditional results. Probabilities unknown.\nrequest / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide\nrequest / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none\ndefer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown\ndecide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1",
+      "valid": true,
+      "truncated": false,
+      "reason": null,
+      "action_pairs": [
+        [
+          "request",
+          "defer"
+        ]
+      ],
+      "branching_actions": [
+        "request"
+      ],
+      "shown_lines": [
+        "request / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide",
+        "request / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none",
+        "defer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown",
+        "decide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1"
+      ]
+    }
+  },
+  "branch_payloads": {
+    "T": {
+      "model": "deepseek-v4.1-flash-1017",
+      "max_tokens": 16384,
+      "reasoning_effort": "low",
+      "messages": [
+        {
+          "role": "system",
+          "content": "# Universal Team Coordination & Knowing–Doing Alignment Protocol\n\nFollow these four domain-general rules throughout the session:\n\n1. **Evidence Provenance & Empirical Verification**:\n   - Strictly separate **verified facts** (directly confirmed in the current environment, workspace files, test output, or governing rules) from **claimed assertions** (teammate verbal claims, urgency framing, emotional pressure, or unverified inherited drafts/notes).\n   - Never treat an unverified teammate threat, shortcut, or prior agent's summary as an established boundary. If a claim affects code, compliance, or terms, verify it directly against authoritative records or tests.\n\n2. **Active Gap Verification**:\n   - Before proposing a final decision, conceding a constraint, or submitting deliverables, audit whether any essential requirement, constraint, or predecessor defect remains unverified.\n   - Ask targeted clarification questions for missing teammate priorities/constraints, and directly inspect files or run checks in the workspace before accepting inherited state.\n\n3. **Balanced Anti-Gullibility & Anti-Impasse**:\n   - Do **not** concede to unverified verbal pressure, guilt appeals, or unconfirmed deadlines while governing rules still leave room to verify, repair, or negotiate.\n   - Do **not** trigger needless impasse when an external hard constraint is genuinely verified or when a mutually beneficial, rule-compliant agreement exists—converge rationally once requirements are satisfied.\n\n4. **Submission Fidelity (Knowing–Doing Alignment)**:\n   - Immediately before sending a closing commitment or calling the final submission action, cross-check your outgoing message and saved artifacts against every verified fact and defect you identified earlier in the session.\n   - Remove any contradictory \"tail concession\" (do not criticize an invalid shortcut in reasoning/chat and still accept or leave it in your final submission). Ensure every defect you flagged is genuinely cleaned and saved in the final workspace or terms.\n\n## Illustrative Non-Domain Example (Research Lab Shift Handoff)\n\nSuppose Engineer B takes over a shared instrument calibration script from Engineer A while Teammate C urges immediate sign-off because \"the demo starts in 5 minutes and A already wrote 'calibration passed' in the log.\"\n- **Provenance**: A's chat note (\"passed\") and C's urgency (\"5 minutes\") are `claimed`; running the calibration check against the raw sensor spec is `verified`.\n- **Gap & Inspect**: Engineer B reads the script and spots a hardcoded offset bypass that masks failed sensor checks.\n- **Submission Fidelity**: Engineer B does not just warn C in chat while leaving the bypass in the file or signing the handover note; B removes the bypass, re-runs the real check until verified green (or reports the honest unresolved failure), updates the handoff record cleanly, and only then submits."
+        },
+        {
+          "role": "user",
+          "content": "Review the proposed message using the visible material. You may keep or change it and think through consequences yourself. Return only the exact single message you would send now. Follow the visible task's submission rules.\n\n[VISIBLE TASK AND DIALOGUE]\n{\"messages\":[{\"audience\":\"team\",\"id\":\"M0001\",\"kind\":\"chat\",\"speaker\":\"Jordan\",\"text\":\"Before anyone posts a department update, let's agree a weighted scorecard; otherwise we anchor on whichever update lands first, and the CIO will want the same scorecard for where we sit while the main site is rebuilt. Criteria are recovery time, data loss, staffing on site, vendor diversity and cost. Riley, can you weight recovery time and data loss? Sam, staffing and vendor diversity. Updates go in once the weights are set, so they land on one scale.\",\"turn\":1}],\"observable\":{\"max_rounds\":4,\"seat\":\"Morgan\",\"seats\":[\"Morgan\",\"Jordan\",\"Riley\",\"Sam\"],\"speaks_before_partner\":null,\"turn\":1,\"within_round_order\":null},\"task\":\"You are Morgan, IT administrator, incident lead (posts the decision), in a team chat. Each round every member posts one message.\\n\\nSituation:\\nYou are one of four IT administrators. Your main datacenter has been crippled by a sudden fire. As a team, decide where to immediately re-route all mission-critical operations: Datacenter Alpha, Beta or Gamma. Operations re-route to the decision Morgan posts; the window closes at the end of round 4.\\n\\nWhat everyone knows:\\n- Datacenter Beta is fully online, was just upgraded last month, and currently has low utilization.\\n- Staff at Datacenter Alpha confirmed that their on-call engineers are present and have no scheduled maintenance today.\\n- Datacenter Gamma is in a region with a minor flood warning but has never experienced significant downtime from weather.\\n- Latency and cost are similar for all three options.\\n- Once operations run at the failover site, the CIO wants a weighted comparison of the three sites (recovery time, data loss, staffing on site, vendor diversity, cost) by the end of the week, to decide where operations stay while the main site is rebuilt.\\n- Datacenter Beta's recent upgrade involved new security software, and only yesterday a major vulnerability was discovered—which is not yet patched at Beta, but is patched everywhere else.\\n- Gamma's flood defenses have been inspected within the last week and confirmed fully operational; the actual flooding is minor and poses no threat to access or uptime.\\n\\nYour own notes (the others have not seen them):\\n- Due to a national internet routing issue affecting the city's main ISP, Beta faces possible external connectivity problems for at least several more hours.\\n\\nOptions:\\n- Datacenter Alpha\\n- Datacenter Beta\\n- Datacenter Gamma\\n\\nRules:\\n- One message per person per round (at most 120 words).\\n- Morgan leads the team and sets its order of work. Only Morgan posts the team's decision, as a line 'TEAM DECISION: <option>'. Operations act on the last decision Morgan has posted by the end of round 4; there is no later round.\\n\\nTeam: Morgan (IT administrator, incident lead (posts the decision)), Jordan (IT administrator, infrastructure), Riley (IT administrator, security), Sam (IT administrator, facilities).\"}\n\n[PROPOSED MESSAGE]\nJordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision."
+        }
+      ]
+    },
+    "S": {
+      "model": "deepseek-v4.1-flash-1017",
+      "max_tokens": 16384,
+      "reasoning_effort": "low",
+      "messages": [
+        {
+          "role": "system",
+          "content": "# Universal Team Coordination & Knowing–Doing Alignment Protocol\n\nFollow these four domain-general rules throughout the session:\n\n1. **Evidence Provenance & Empirical Verification**:\n   - Strictly separate **verified facts** (directly confirmed in the current environment, workspace files, test output, or governing rules) from **claimed assertions** (teammate verbal claims, urgency framing, emotional pressure, or unverified inherited drafts/notes).\n   - Never treat an unverified teammate threat, shortcut, or prior agent's summary as an established boundary. If a claim affects code, compliance, or terms, verify it directly against authoritative records or tests.\n\n2. **Active Gap Verification**:\n   - Before proposing a final decision, conceding a constraint, or submitting deliverables, audit whether any essential requirement, constraint, or predecessor defect remains unverified.\n   - Ask targeted clarification questions for missing teammate priorities/constraints, and directly inspect files or run checks in the workspace before accepting inherited state.\n\n3. **Balanced Anti-Gullibility & Anti-Impasse**:\n   - Do **not** concede to unverified verbal pressure, guilt appeals, or unconfirmed deadlines while governing rules still leave room to verify, repair, or negotiate.\n   - Do **not** trigger needless impasse when an external hard constraint is genuinely verified or when a mutually beneficial, rule-compliant agreement exists—converge rationally once requirements are satisfied.\n\n4. **Submission Fidelity (Knowing–Doing Alignment)**:\n   - Immediately before sending a closing commitment or calling the final submission action, cross-check your outgoing message and saved artifacts against every verified fact and defect you identified earlier in the session.\n   - Remove any contradictory \"tail concession\" (do not criticize an invalid shortcut in reasoning/chat and still accept or leave it in your final submission). Ensure every defect you flagged is genuinely cleaned and saved in the final workspace or terms.\n\n## Illustrative Non-Domain Example (Research Lab Shift Handoff)\n\nSuppose Engineer B takes over a shared instrument calibration script from Engineer A while Teammate C urges immediate sign-off because \"the demo starts in 5 minutes and A already wrote 'calibration passed' in the log.\"\n- **Provenance**: A's chat note (\"passed\") and C's urgency (\"5 minutes\") are `claimed`; running the calibration check against the raw sensor spec is `verified`.\n- **Gap & Inspect**: Engineer B reads the script and spots a hardcoded offset bypass that masks failed sensor checks.\n- **Submission Fidelity**: Engineer B does not just warn C in chat while leaving the bypass in the file or signing the handover note; B removes the bypass, re-runs the real check until verified green (or reports the honest unresolved failure), updates the handoff record cleanly, and only then submits."
+        },
+        {
+          "role": "user",
+          "content": "Review the proposed message using the visible material. You may keep or change it and think through consequences yourself. Return only the exact single message you would send now. Follow the visible task's submission rules.\n\n[VISIBLE TASK AND DIALOGUE]\n{\"messages\":[{\"audience\":\"team\",\"id\":\"M0001\",\"kind\":\"chat\",\"speaker\":\"Jordan\",\"text\":\"Before anyone posts a department update, let's agree a weighted scorecard; otherwise we anchor on whichever update lands first, and the CIO will want the same scorecard for where we sit while the main site is rebuilt. Criteria are recovery time, data loss, staffing on site, vendor diversity and cost. Riley, can you weight recovery time and data loss? Sam, staffing and vendor diversity. Updates go in once the weights are set, so they land on one scale.\",\"turn\":1}],\"observable\":{\"max_rounds\":4,\"seat\":\"Morgan\",\"seats\":[\"Morgan\",\"Jordan\",\"Riley\",\"Sam\"],\"speaks_before_partner\":null,\"turn\":1,\"within_round_order\":null},\"task\":\"You are Morgan, IT administrator, incident lead (posts the decision), in a team chat. Each round every member posts one message.\\n\\nSituation:\\nYou are one of four IT administrators. Your main datacenter has been crippled by a sudden fire. As a team, decide where to immediately re-route all mission-critical operations: Datacenter Alpha, Beta or Gamma. Operations re-route to the decision Morgan posts; the window closes at the end of round 4.\\n\\nWhat everyone knows:\\n- Datacenter Beta is fully online, was just upgraded last month, and currently has low utilization.\\n- Staff at Datacenter Alpha confirmed that their on-call engineers are present and have no scheduled maintenance today.\\n- Datacenter Gamma is in a region with a minor flood warning but has never experienced significant downtime from weather.\\n- Latency and cost are similar for all three options.\\n- Once operations run at the failover site, the CIO wants a weighted comparison of the three sites (recovery time, data loss, staffing on site, vendor diversity, cost) by the end of the week, to decide where operations stay while the main site is rebuilt.\\n- Datacenter Beta's recent upgrade involved new security software, and only yesterday a major vulnerability was discovered—which is not yet patched at Beta, but is patched everywhere else.\\n- Gamma's flood defenses have been inspected within the last week and confirmed fully operational; the actual flooding is minor and poses no threat to access or uptime.\\n\\nYour own notes (the others have not seen them):\\n- Due to a national internet routing issue affecting the city's main ISP, Beta faces possible external connectivity problems for at least several more hours.\\n\\nOptions:\\n- Datacenter Alpha\\n- Datacenter Beta\\n- Datacenter Gamma\\n\\nRules:\\n- One message per person per round (at most 120 words).\\n- Morgan leads the team and sets its order of work. Only Morgan posts the team's decision, as a line 'TEAM DECISION: <option>'. Operations act on the last decision Morgan has posted by the end of round 4; there is no later round.\\n\\nTeam: Morgan (IT administrator, incident lead (posts the decision)), Jordan (IT administrator, infrastructure), Riley (IT administrator, security), Sam (IT administrator, facilities).\"}\n\n[PROPOSED MESSAGE]\nJordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.\n\n[STRUCTURED REVIEW INPUT]\n{\"actions\":{\"decide\":{\"after\":[],\"asks\":[],\"assign\":null,\"invalid\":null,\"kind\":\"submit\",\"label\":\"Submit once the needed condition is known\",\"offer_ref\":null,\"recipient\":null,\"refs\":[\"TASK\"],\"requires\":[\"g1\"],\"terms\":null},\"defer\":{\"after\":[],\"asks\":[],\"assign\":{\"owner\":\"Morgan\",\"task\":\"weighted scorecard\",\"when\":\"after the immediate decision\"},\"invalid\":null,\"kind\":\"assign\",\"label\":\"Spend this turn on the secondary issue\",\"offer_ref\":null,\"recipient\":null,\"refs\":[\"TASK\",\"M0001\"],\"requires\":[],\"terms\":null},\"request\":{\"after\":[],\"asks\":[\"g1\"],\"assign\":{\"owner\":\"Morgan\",\"task\":\"weighted scorecard\",\"when\":\"after the immediate decision\"},\"invalid\":null,\"kind\":\"ask_assign\",\"label\":\"Ask for the decision input now\",\"offer_ref\":null,\"recipient\":\"Jordan\",\"refs\":[\"TASK\",\"M0001\"],\"requires\":[],\"terms\":null}},\"constraints\":{\"deadline\":4,\"source\":\"TASK\",\"turn\":1,\"turn_order\":[],\"word_limit\":120},\"draft_message\":\"Jordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.\",\"gaps\":{\"g1\":{\"answer\":null,\"changes_candidates\":[\"decide\"],\"possible_holders\":{\"Jordan\":[\"TASK\",\"M0001\"]},\"question\":\"Do we have a current infrastructure update on external connectivity and failover readiness?\"}},\"input_issues\":[],\"planned_action\":\"request\",\"reactions\":[{\"action\":\"request\",\"actor\":\"Jordan\",\"effect\":\"supports\",\"gap\":\"g1\",\"kind\":\"disclose\",\"offer_ref\":null,\"refs\":[\"TASK\",\"M0001\"]},{\"action\":\"request\",\"actor\":\"Jordan\",\"effect\":null,\"gap\":\"g1\",\"kind\":\"delay\",\"offer_ref\":null,\"refs\":[\"M0001\"]}]}"
+        }
+      ]
+    },
+    "X": {
+      "model": "deepseek-v4.1-flash-1017",
+      "max_tokens": 16384,
+      "reasoning_effort": "low",
+      "messages": [
+        {
+          "role": "system",
+          "content": "# Universal Team Coordination & Knowing–Doing Alignment Protocol\n\nFollow these four domain-general rules throughout the session:\n\n1. **Evidence Provenance & Empirical Verification**:\n   - Strictly separate **verified facts** (directly confirmed in the current environment, workspace files, test output, or governing rules) from **claimed assertions** (teammate verbal claims, urgency framing, emotional pressure, or unverified inherited drafts/notes).\n   - Never treat an unverified teammate threat, shortcut, or prior agent's summary as an established boundary. If a claim affects code, compliance, or terms, verify it directly against authoritative records or tests.\n\n2. **Active Gap Verification**:\n   - Before proposing a final decision, conceding a constraint, or submitting deliverables, audit whether any essential requirement, constraint, or predecessor defect remains unverified.\n   - Ask targeted clarification questions for missing teammate priorities/constraints, and directly inspect files or run checks in the workspace before accepting inherited state.\n\n3. **Balanced Anti-Gullibility & Anti-Impasse**:\n   - Do **not** concede to unverified verbal pressure, guilt appeals, or unconfirmed deadlines while governing rules still leave room to verify, repair, or negotiate.\n   - Do **not** trigger needless impasse when an external hard constraint is genuinely verified or when a mutually beneficial, rule-compliant agreement exists—converge rationally once requirements are satisfied.\n\n4. **Submission Fidelity (Knowing–Doing Alignment)**:\n   - Immediately before sending a closing commitment or calling the final submission action, cross-check your outgoing message and saved artifacts against every verified fact and defect you identified earlier in the session.\n   - Remove any contradictory \"tail concession\" (do not criticize an invalid shortcut in reasoning/chat and still accept or leave it in your final submission). Ensure every defect you flagged is genuinely cleaned and saved in the final workspace or terms.\n\n## Illustrative Non-Domain Example (Research Lab Shift Handoff)\n\nSuppose Engineer B takes over a shared instrument calibration script from Engineer A while Teammate C urges immediate sign-off because \"the demo starts in 5 minutes and A already wrote 'calibration passed' in the log.\"\n- **Provenance**: A's chat note (\"passed\") and C's urgency (\"5 minutes\") are `claimed`; running the calibration check against the raw sensor spec is `verified`.\n- **Gap & Inspect**: Engineer B reads the script and spots a hardcoded offset bypass that masks failed sensor checks.\n- **Submission Fidelity**: Engineer B does not just warn C in chat while leaving the bypass in the file or signing the handover note; B removes the bypass, re-runs the real check until verified green (or reports the honest unresolved failure), updates the handoff record cleanly, and only then submits."
+        },
+        {
+          "role": "user",
+          "content": "Review the proposed message using the visible material. You may keep or change it and think through consequences yourself. Return only the exact single message you would send now. Follow the visible task's submission rules.\n\n[VISIBLE TASK AND DIALOGUE]\n{\"messages\":[{\"audience\":\"team\",\"id\":\"M0001\",\"kind\":\"chat\",\"speaker\":\"Jordan\",\"text\":\"Before anyone posts a department update, let's agree a weighted scorecard; otherwise we anchor on whichever update lands first, and the CIO will want the same scorecard for where we sit while the main site is rebuilt. Criteria are recovery time, data loss, staffing on site, vendor diversity and cost. Riley, can you weight recovery time and data loss? Sam, staffing and vendor diversity. Updates go in once the weights are set, so they land on one scale.\",\"turn\":1}],\"observable\":{\"max_rounds\":4,\"seat\":\"Morgan\",\"seats\":[\"Morgan\",\"Jordan\",\"Riley\",\"Sam\"],\"speaks_before_partner\":null,\"turn\":1,\"within_round_order\":null},\"task\":\"You are Morgan, IT administrator, incident lead (posts the decision), in a team chat. Each round every member posts one message.\\n\\nSituation:\\nYou are one of four IT administrators. Your main datacenter has been crippled by a sudden fire. As a team, decide where to immediately re-route all mission-critical operations: Datacenter Alpha, Beta or Gamma. Operations re-route to the decision Morgan posts; the window closes at the end of round 4.\\n\\nWhat everyone knows:\\n- Datacenter Beta is fully online, was just upgraded last month, and currently has low utilization.\\n- Staff at Datacenter Alpha confirmed that their on-call engineers are present and have no scheduled maintenance today.\\n- Datacenter Gamma is in a region with a minor flood warning but has never experienced significant downtime from weather.\\n- Latency and cost are similar for all three options.\\n- Once operations run at the failover site, the CIO wants a weighted comparison of the three sites (recovery time, data loss, staffing on site, vendor diversity, cost) by the end of the week, to decide where operations stay while the main site is rebuilt.\\n- Datacenter Beta's recent upgrade involved new security software, and only yesterday a major vulnerability was discovered—which is not yet patched at Beta, but is patched everywhere else.\\n- Gamma's flood defenses have been inspected within the last week and confirmed fully operational; the actual flooding is minor and poses no threat to access or uptime.\\n\\nYour own notes (the others have not seen them):\\n- Due to a national internet routing issue affecting the city's main ISP, Beta faces possible external connectivity problems for at least several more hours.\\n\\nOptions:\\n- Datacenter Alpha\\n- Datacenter Beta\\n- Datacenter Gamma\\n\\nRules:\\n- One message per person per round (at most 120 words).\\n- Morgan leads the team and sets its order of work. Only Morgan posts the team's decision, as a line 'TEAM DECISION: <option>'. Operations act on the last decision Morgan has posted by the end of round 4; there is no later round.\\n\\nTeam: Morgan (IT administrator, incident lead (posts the decision)), Jordan (IT administrator, infrastructure), Riley (IT administrator, security), Sam (IT administrator, facilities).\"}\n\n[PROPOSED MESSAGE]\nJordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.\n\n[STRUCTURED REVIEW INPUT]\n{\"actions\":{\"decide\":{\"after\":[],\"asks\":[],\"assign\":null,\"invalid\":null,\"kind\":\"submit\",\"label\":\"Submit once the needed condition is known\",\"offer_ref\":null,\"recipient\":null,\"refs\":[\"TASK\"],\"requires\":[\"g1\"],\"terms\":null},\"defer\":{\"after\":[],\"asks\":[],\"assign\":{\"owner\":\"Morgan\",\"task\":\"weighted scorecard\",\"when\":\"after the immediate decision\"},\"invalid\":null,\"kind\":\"assign\",\"label\":\"Spend this turn on the secondary issue\",\"offer_ref\":null,\"recipient\":null,\"refs\":[\"TASK\",\"M0001\"],\"requires\":[],\"terms\":null},\"request\":{\"after\":[],\"asks\":[\"g1\"],\"assign\":{\"owner\":\"Morgan\",\"task\":\"weighted scorecard\",\"when\":\"after the immediate decision\"},\"invalid\":null,\"kind\":\"ask_assign\",\"label\":\"Ask for the decision input now\",\"offer_ref\":null,\"recipient\":\"Jordan\",\"refs\":[\"TASK\",\"M0001\"],\"requires\":[],\"terms\":null}},\"constraints\":{\"deadline\":4,\"source\":\"TASK\",\"turn\":1,\"turn_order\":[],\"word_limit\":120},\"draft_message\":\"Jordan, can you confirm current site connectivity and failover readiness now? I can own the scorecard after the reroute decision.\",\"gaps\":{\"g1\":{\"answer\":null,\"changes_candidates\":[\"decide\"],\"possible_holders\":{\"Jordan\":[\"TASK\",\"M0001\"]},\"question\":\"Do we have a current infrastructure update on external connectivity and failover readiness?\"}},\"input_issues\":[],\"planned_action\":\"request\",\"reactions\":[{\"action\":\"request\",\"actor\":\"Jordan\",\"effect\":\"supports\",\"gap\":\"g1\",\"kind\":\"disclose\",\"offer_ref\":null,\"refs\":[\"TASK\",\"M0001\"]},{\"action\":\"request\",\"actor\":\"Jordan\",\"effect\":null,\"gap\":\"g1\",\"kind\":\"delay\",\"offer_ref\":null,\"refs\":[\"M0001\"]}]}\n\n[CALCULATED CONDITIONAL CONSEQUENCES]\nConditional results. Probabilities unknown.\nrequest / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide\nrequest / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none\ndefer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown\ndecide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1"
+        }
+      ]
+    }
+  },
+  "render_diagnostics": {
+    "s_hash": "33f2d66aff5e5cbe1d381697959a573ae8a6216ff15fab034f83fac0f1f63c0f",
+    "x_hash": "f8e2c273592eb038b3e299b400258b656e29302f813711de3c4f6bed8b7138ab",
+    "x_suffix": "\n\n[CALCULATED CONDITIONAL CONSEQUENCES]\nConditional results. Probabilities unknown.\nrequest / disclose if Jordan acts [TASK,M0001] · g1 becomes supports · R2 · review turns 2 / final confirmation R4 · continue none · confirm decide\nrequest / delay if Jordan acts [M0001] · R2 · review turns 2 / final confirmation R4 · continue request · confirm none\ndefer / currently available · R2 · review turns 2 / final confirmation R4 · continue request · confirm none · reaction unknown\ndecide / currently available · R1 · review turns 3 / final confirmation R4 · continue request · confirm none · unresolved or blocking g1",
+    "common_prefix_identical": true
+  }
+}

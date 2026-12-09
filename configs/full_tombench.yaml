@@ -1,0 +1,31 @@
+run_name: full_tombench
+description: "Auxiliary ToMBench English subset (340 items across Intention, Desire, and False Belief tasks)"
+concurrency: 12
+timeout_s: 120.0
+max_retries: 5
+retry_errors: true
+
+conditions:
+  - name: thinking_disabled
+    max_tokens: 2048
+    temperature: 0.0
+    thinking_type: disabled
+  - name: default_thinking
+    max_tokens: 4096
+
+benchmarks:
+  - benchmark: tombench
+    prompt_mode: baseline
+    tasks:
+      - Prediction of Actions
+      - Completion of Failed Actions
+      - Discrepant Intentions
+      - Discrepant Desires
+      - Multiple Desires
+      - Persuasion Story Task
+      - False Belief Task
+    seed: 42
+    options:
+      shuffle_choices: true
+      per_task_limits:
+        False Belief Task: 120

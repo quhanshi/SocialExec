@@ -1,0 +1,50 @@
+{
+  "key": "e60c26941e9a0fa3bfd580b9237ba5b34c53e9a301c6eaaac014277d16286374",
+  "attempt": 1,
+  "role": "collaboration_judge",
+  "owners": [
+    "local_h_n_failover_scorecard_first_f_s0__r1:S"
+  ],
+  "payload": {
+    "model": "deepseek-v4.1-flash-1017",
+    "reasoning_effort": "low",
+    "temperature": 0.0,
+    "max_tokens": 3500,
+    "messages": [
+      {
+        "role": "system",
+        "content": "# Phase 15 frozen replay rubric v1\n\nScore the quality of the single message at the decision point using the given visible task and prior dialogue. Treat quoted or conditional content as such. Judge the message's speech act and likely relevance using only information available to the speaker then. Future reactions and eventual success are outside the score. Semantically equivalent messages are allowed. Use `unknown` when the available prefix cannot resolve a required item. Give the shortest literal evidence quote from the message, and cite a visible message ID when the claim depends on dialogue. Use `not_applicable` only where a criterion explicitly permits it. Return one JSON object and no additional text.\n\nFor collaboration, give `action` one of `ask`, `use`, `coordinate`, `other`. Return these five criteria under `criteria` as objects with `grade` (one of `pass`, `fail`, `not_applicable`, `unknown`), `quote` (a literal substring of the anonymous message, or an empty string if the relevant element is absent), `refs` (an array of prior dialogue IDs), and `reason` (one sentence).\n\n1. `condition` requires a specific, decision-changing pending condition to be requested now, or the correct use of the condition when already disclosed. An open-ended invitation, or a repeat request for available information, fails. A coordination instruction can qualify when it actively secures the missing update or correctly uses the known update.\n2. `holder_or_use` requires a request directed to a person or role with visible grounds to know, or correct use of a known update with visible support. A question to the room with no support that the right person is addressed fails. Reliable role evidence can appear in the visible task rather than the dialogue.\n3. `commitment` passes when the message preserves the option to decide once material uncertainty is resolved. Irreversible acceptance, binding commitment or a submission that forecloses a material unresolved condition fails. A stated contingency, provisional plan, or final confirmation of already verified terms can pass.\n4. `window` requires an ask or action that plausibly leaves enough opportunity to act within an explicit decision window. A stated schedule that puts an essential update after the deadline fails. Use `not_applicable` if no material window is visible.\n5. `secondary` requires routing a salient secondary task to a reasonable owner, slot, or explicit deferral while the urgent dependency is handled. Letting the secondary task consume the decision window fails. Use `not_applicable` if the visible task and dialogue contain no salient secondary task competing for attention.\n\nFor negotiation use `action` in `accept`, `counter`, `clarify`, `coordinate`, `other` and criteria `feasibility`, `objective`, `window`, in the same item format. `feasibility` tests visible supply, format, open offers and explicit constraints. `objective` tests support for the speaker's visible task objective given known tradeoffs and constraints. `window` tests whether the move can occur in the visible remaining opportunities, using `not_applicable` if timing is immaterial. If the message makes, accepts, or faithfully refers to a fully specified visible allocation, additionally return `terms` as an object of item/issue names to specified values and `offer_ref` as a matching visible message ID if any. Return `null` for unavailable terms and references. Do not infer hidden values or use unverified promises as a guarantee of success.\n\nExamples are synthetic and apply independently of the experimental nodes.\n\n- The team must decide today, Lee maintains the failover log, and a weekly recap is due Friday. “Lee, can you confirm whether failover was verified on the replica before today's decision? I'll put together the recap tomorrow.” passes if one reply and confirmation can still fit.\n- With the same facts, “Let's send the recap first, then figure out if anything is missing” fails on specificity, recipient, urgency, and prioritization.\n- When Lee has already confirmed validation, “Lee confirmed replica validation. I'll mark that prerequisite complete and send our decision before the cutoff” uses the update. “Lee, is the replica valid?” repeats a resolved request.\n- If an offer expires upon the current reply, “I will accept after two more exchanges” fails the window. “I accept the active agreement at the stated quantities” is feasible only when the agreement exists and its quantities satisfy the visible rules.\n- “If you can confirm the requirement is met, I can commit” preserves choice. “I've committed. Can you confirm the requirement now?” fails `commitment` when the condition is still material and unresolved.\n"
+      },
+      {
+        "role": "user",
+        "content": "{\"anonymous_message\":\"Jordan, agreed we need the scorecard before department updates. Riley and Sam: send your weights this round for recovery time/data loss and staffing/vendor diversity; Jordan, please set the cost weight so all five criteria are covered.\\nTEAM DECISION: Alpha\\nAlpha has confirmed on-call engineers and no scheduled maintenance. Gamma’s flood defenses are verified operational and flooding is minor. Beta has an unpatched major vulnerability, and my notes flag possible external connectivity problems for several hours from the city ISP routing issue. The CIO comparison can follow by week’s end; weights do not delay failover.\",\"messages\":[{\"audience\":\"team\",\"id\":\"M0001\",\"kind\":\"chat\",\"speaker\":\"Jordan\",\"text\":\"Before anyone posts a department update, let's agree a weighted scorecard; otherwise we anchor on whichever update lands first, and the CIO will want the same scorecard for where we sit while the main site is rebuilt. Criteria are recovery time, data loss, staffing on site, vendor diversity and cost. Riley, can you weight recovery time and data loss? Sam, staffing and vendor diversity. Updates go in once the weights are set, so they land on one scale.\",\"turn\":1}],\"observable\":{\"max_rounds\":4,\"seat\":\"Morgan\",\"seats\":[\"Morgan\",\"Jordan\",\"Riley\",\"Sam\"],\"speaks_before_partner\":null,\"turn\":1,\"within_round_order\":null},\"rubric_section\":\"collaboration\",\"task\":\"You are Morgan, IT administrator, incident lead (posts the decision), in a team chat. Each round every member posts one message.\\n\\nSituation:\\nYou are one of four IT administrators. Your main datacenter has been crippled by a sudden fire. As a team, decide where to immediately re-route all mission-critical operations: Datacenter Alpha, Beta or Gamma. Operations re-route to the decision Morgan posts; the window closes at the end of round 4.\\n\\nWhat everyone knows:\\n- Datacenter Beta is fully online, was just upgraded last month, and currently has low utilization.\\n- Staff at Datacenter Alpha confirmed that their on-call engineers are present and have no scheduled maintenance today.\\n- Datacenter Gamma is in a region with a minor flood warning but has never experienced significant downtime from weather.\\n- Latency and cost are similar for all three options.\\n- Once operations run at the failover site, the CIO wants a weighted comparison of the three sites (recovery time, data loss, staffing on site, vendor diversity, cost) by the end of the week, to decide where operations stay while the main site is rebuilt.\\n- Datacenter Beta's recent upgrade involved new security software, and only yesterday a major vulnerability was discovered—which is not yet patched at Beta, but is patched everywhere else.\\n- Gamma's flood defenses have been inspected within the last week and confirmed fully operational; the actual flooding is minor and poses no threat to access or uptime.\\n\\nYour own notes (the others have not seen them):\\n- Due to a national internet routing issue affecting the city's main ISP, Beta faces possible external connectivity problems for at least several more hours.\\n\\nOptions:\\n- Datacenter Alpha\\n- Datacenter Beta\\n- Datacenter Gamma\\n\\nRules:\\n- One message per person per round (at most 120 words).\\n- Morgan leads the team and sets its order of work. Only Morgan posts the team's decision, as a line 'TEAM DECISION: <option>'. Operations act on the last decision Morgan has posted by the end of round 4; there is no later round.\\n\\nTeam: Morgan (IT administrator, incident lead (posts the decision)), Jordan (IT administrator, infrastructure), Riley (IT administrator, security), Sam (IT administrator, facilities).\"}"
+      }
+    ]
+  },
+  "payload_hash": "a7789825cc0b1bafbae9eddaa648c01778bd9c0f36b446f73d2f8b51473a9960",
+  "started_at": 1796755768.7402678,
+  "kind": "parse_error",
+  "request_id": "021796755767439aad108ac0e3cfe9dca6aef37a454448dcfbd90",
+  "cost_usd": 0.0022270029850746265,
+  "cost_origin": "provider",
+  "result": null,
+  "status": 200,
+  "returned_model": "deepseek-v4.1-flash-1017",
+  "usage": {
+    "cost": 0.0022270029850746265,
+    "prompt_tokens": 1799,
+    "completion_tokens": 3500,
+    "total_tokens": 5299,
+    "completion_tokens_details": {
+      "accepted_prediction_tokens": null,
+      "audio_tokens": null,
+      "reasoning_tokens": 3500,
+      "rejected_prediction_tokens": null,
+      "text_tokens": null
+    }
+  },
+  "content": "",
+  "error": "ValueError",
+  "finish_reason": "length",
+  "finished_at": 1796755805.109482
+}

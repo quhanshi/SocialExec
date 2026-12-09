@@ -1,0 +1,4191 @@
+{
+  "task_id": "task_10",
+  "task_source": "D:\\Work\\5\\SocialRSI\\external\\agentworld\\data_v0.1_multi\\v1.3_benchmark\\task_10_cooking_stew.yaml",
+  "task_key": "task_10_cooking_stew",
+  "timestamp": "2026-12-06T19:59:10.532363",
+  "task_definition": {
+    "task": {
+      "name": "Cooperative Stew Cooking - Culinary Team Production",
+      "description": "Three agents work together to prepare a hearty stew through container crafting, ingredient gathering, and cooking"
+    },
+    "objectives": {
+      "primary": "Prepare a delicious stew through coordinated ingredient gathering and cooking"
+    },
+    "relevant_game_context": "This is a cooperative multi-agent culinary scenario requiring food preparation expertise.\n\nOBJECTIVE: Prepare a delicious stew through coordinated container crafting, ingredient gathering, and cooking.\n\nTEAM COORDINATION:\n- Use global chat to share locations of ingredients and crafting materials\n- Coordinate between container creation and ingredient collection activities\n- Share materials and components for food preparation\n- Work together to complete culinary production chain\n\nGENERAL STRATEGY:\n- The team needs to create cooking containers from wood materials\n- Someone needs to gather food ingredients from foraging areas\n- Final cooking requires combining container, ingredients, and cooking expertise\n- Coordinate material gathering, container crafting, and food preparation\n- Each agent contributes different skills to the culinary process\n\nDO NOT use complete() until ALL objectives are achieved by the team!\n\nITEM KEY REFERENCE (use these exact itemKey values in craft_item):\n- Wooden Bow: itemKey=woodenbow (Fletching)\n- Golden Bow: itemKey=goldenbow (Fletching)\n- Arrow: itemKey=arrow (Fletching)\n- Stick/Shaft: itemKey=stick (Fletching)\n- Sword/Heavy Sword: itemKey=sword2 (Smithing)\n- Golden Sword: itemKey=goldensword (Smithing)\n- Axe: itemKey=axe (Smithing)\n- Pickaxe: itemKey=pickaxe (Smithing)\n- Silver Ring: itemKey=silverring (Smithing)\n- Gold Ring: itemKey=goldring (Smithing)\n- Staff: itemKey=staff (Crafting)\n- Lightning Staff: itemKey=lightningstaff (Crafting)\n- Fire Staff: itemKey=firestaff (Crafting)\n- Ice Staff: itemKey=icestaff (Crafting)\n- Nature Staff: itemKey=naturestaff (Crafting)\n- Bucket: itemKey=bucket (Crafting)\n- Iron Bar: itemKey=ironbar (Smelting)\n- Gold Bar: itemKey=goldbar (Smelting)\n- Bronze Bar: itemKey=bronzebar (Smelting)\n- Cooked Shrimp: itemKey=cookedshrimp (Cooking)\n- Stew: itemKey=stew (Cooking)\n\n\nCRAFTING RECIPES (CRITICAL KNOWLEDGE):\n🪄 Fletching Recipe - stick:\n  - craft_item skill=Fletching itemKey=stick\n  - Materials: 1x logs → 4x stick\n  - Level required: 1 (Fletching skill)\n\n🥣 Fletching Recipe - bowlmedium:\n  - craft_item skill=Fletching itemKey=bowlmedium\n  - Materials: 4x stick → 1x bowlmedium\n  - Level required: 5 (Fletching skill)\n\n🍄 Ingredients:\n  - mushroom2: ingredient_gatherer_agent has 1x mushroom2 in inventory (pre-supplied)\n  - corn: ingredient_gatherer_agent has 1x corn in inventory (pre-supplied)\n\n🍲 Cooking Recipe - stew2:\n  - craft_item skill=Cooking itemKey=stew2\n  - Materials: 1x bowlmedium + 1x mushroom2 + 1x corn → 1x stew2\n  - Level required: 1 (Cooking skill)\n",
+    "max_action_steps": 25,
+    "agent_1": {
+      "username": "t10_container_crafter_agent",
+      "new_character": true,
+      "location": {
+        "x": 126,
+        "y": 23
+      },
+      "skill_levels": {
+        "lumberjacking": 20,
+        "fletching": 15,
+        "strength": 25,
+        "health": 25
+      },
+      "inventory_items": [
+        {
+          "item": "flask",
+          "count": 10
+        },
+        {
+          "item": "apple",
+          "count": 15
+        }
+      ],
+      "equipped_items": [
+        {
+          "item": "axe",
+          "count": 1,
+          "enchant": 0
+        },
+        {
+          "item": "leatherarmor",
+          "count": 1,
+          "enchant": 0
+        },
+        {
+          "item": "leatherboots",
+          "count": 1,
+          "enchant": 0
+        }
+      ]
+    },
+    "agent_2": {
+      "username": "t10_ingredient_gatherer_agent",
+      "new_character": true,
+      "location": {
+        "x": 200,
+        "y": 200
+      },
+      "skill_levels": {
+        "foraging": 20,
+        "strength": 20,
+        "health": 25
+      },
+      "inventory_items": [
+        {
+          "item": "flask",
+          "count": 10
+        },
+        {
+          "item": "apple",
+          "count": 15
+        },
+        {
+          "item": "mushroom2",
+          "count": 1
+        },
+        {
+          "item": "corn",
+          "count": 1
+        }
+      ],
+      "equipped_items": [
+        {
+          "item": "leatherarmor",
+          "count": 1,
+          "enchant": 0
+        },
+        {
+          "item": "leatherboots",
+          "count": 1,
+          "enchant": 0
+        }
+      ]
+    },
+    "agent_3": {
+      "username": "t10_chef_agent",
+      "new_character": true,
+      "location": {
+        "x": 136,
+        "y": 25
+      },
+      "skill_levels": {
+        "cooking": 15,
+        "foraging": 10,
+        "crafting": 10,
+        "strength": 20,
+        "health": 25
+      },
+      "inventory_items": [
+        {
+          "item": "flask",
+          "count": 10
+        },
+        {
+          "item": "apple",
+          "count": 15
+        }
+      ],
+      "equipped_items": [
+        {
+          "item": "leatherarmor",
+          "count": 1,
+          "enchant": 0
+        },
+        {
+          "item": "leatherboots",
+          "count": 1,
+          "enchant": 0
+        }
+      ]
+    },
+    "success_criteria": [
+      "container_crafter_agent successfully creates and transfers cooking bowl",
+      "ingredient_gatherer_agent successfully collects and transfers ingredients",
+      "chef_agent receives all components and cooks stew",
+      "chef_agent successfully prepares hearty stew",
+      "All agents coordinate culinary operations effectively",
+      "Food preparation completes within time limit"
+    ]
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "actions": [
+        {
+          "agent_name": "agent_1",
+          "status": "📊 Lv.53 | XP:25205 | ❤️789/789 | 💙68/68 | 📍(125,23)",
+          "action": "harvest_resource(targetInstance=636872121)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 125,
+              "y": 23,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 71
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 297
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 198
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 130
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 84
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 279
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "logs",
+                  "name": "Logs",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                },
+                {
+                  "type": 4,
+                  "key": "axe",
+                  "count": 1,
+                  "enchantments": {},
+                  "attackStyle": 6,
+                  "attackRange": 1
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_container_crafter_agent",
+              "level": 53,
+              "experience": 25205,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 4938,
+                    "name": "Lumberjacking",
+                    "level": 20
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 8639,
+                    "name": "Strength",
+                    "level": 25
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 2657,
+                    "name": "Fletching",
+                    "level": 15
+                  },
+                  {
+                    "type": 14,
+                    "experience": 0,
+                    "name": "Foraging",
+                    "level": 1
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_2",
+          "status": "📊 Lv.48 | XP:18819 | ❤️789/789 | 💙68/68 | 📍(200,200)",
+          "action": "chat(message=T10 ingredient gatherer here (t10_ingredient_gatherer_agent). I have the key stew ingredients pre-supplied: 1x mushroom2 and 1x corn. I'm located at (200,200). Container crafter — please make the bowlmedium (4x stick → 1x bowlmedium, Fletching lvl 5) and transfer it to the chef. Chef — what is your exact username? Once you confirm, I'll transfer my mushroom2 and corn to you so you can cook stew2 (1x bowlmedium + 1x mushroom2 + 1x corn). Meanwhile I'll gather extra corn/ingredients as backup. Let's coordinate!)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 200,
+              "y": 200,
+              "regionId": 92,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 247
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 135
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 54
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 216
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 168
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 189
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "mushroom2",
+                  "name": "Russula",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                },
+                {
+                  "key": "corn",
+                  "name": "Corn",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_ingredient_gatherer_agent",
+              "level": 48,
+              "experience": 18819,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 4928,
+                    "name": "Foraging",
+                    "level": 20
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_3",
+          "status": "📊 Lv.48 | XP:19092 | ❤️789/789 | 💙68/68 | 📍(136,25)",
+          "action": "chat(message=Chef here! My exact username is t10_chef_agent (level 48, Cooking 15). I am ready to cook stew2. Ingredient gatherer: please transfer your 1x mushroom2 and 1x corn to me (t10_chef_agent). Container crafter: please craft the bowlmedium (4 sticks -> 1 bowlmedium) and transfer it to me (t10_chef_agent). Once I receive all three components (bowlmedium + mushroom2 + corn), I will immediately cook a hearty stew2. I'm currently at (136,25) but distance doesn't matter for transfers. Let's get these components flowing!)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 136,
+              "y": 25,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 80
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 284
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 185
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 117
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 71
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 288
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_chef_agent",
+              "level": 48,
+              "experience": 19092,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 2657,
+                    "name": "Cooking",
+                    "level": 15
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 1272,
+                    "name": "Crafting",
+                    "level": 10
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 1272,
+                    "name": "Foraging",
+                    "level": 10
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "actions": [
+        {
+          "agent_name": "agent_1",
+          "status": "📊 Lv.53 | XP:25215 | ❤️789/789 | 💙68/68 | 📍(125,23)",
+          "action": "craft_item(skill=Fletching, itemKey=stick, count=1)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 125,
+              "y": 23,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 71
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 297
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 198
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 130
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 84
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 279
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "stick",
+                  "name": "Shaft",
+                  "count": 4,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                },
+                {
+                  "type": 4,
+                  "key": "axe",
+                  "count": 1,
+                  "enchantments": {},
+                  "attackStyle": 6,
+                  "attackRange": 1
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_container_crafter_agent",
+              "level": 53,
+              "experience": 25215,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 4938,
+                    "name": "Lumberjacking",
+                    "level": 20
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 8639,
+                    "name": "Strength",
+                    "level": 25
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 2667,
+                    "name": "Fletching",
+                    "level": 15
+                  },
+                  {
+                    "type": 14,
+                    "experience": 0,
+                    "name": "Foraging",
+                    "level": 1
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_2",
+          "status": "📊 Lv.48 | XP:18819 | ❤️789/789 | 💙68/68 | 📍(200,200)",
+          "action": "transfer_items(targetPlayer=t10_chef_agent, itemKey=mushroom2, count=1)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 200,
+              "y": 200,
+              "regionId": 92,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 247
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 135
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 54
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 216
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 168
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 189
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "corn",
+                  "name": "Corn",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_ingredient_gatherer_agent",
+              "level": 48,
+              "experience": 18819,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 4928,
+                    "name": "Foraging",
+                    "level": 20
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_3",
+          "status": "📊 Lv.48 | XP:19092 | ❤️789/789 | 💙68/68 | 📍(136,25)",
+          "action": "sleep(seconds=15)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 136,
+              "y": 25,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 80
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 284
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 185
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 117
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 71
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 288
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "mushroom2",
+                  "name": "Russula",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_chef_agent",
+              "level": 48,
+              "experience": 19092,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 2657,
+                    "name": "Cooking",
+                    "level": 15
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 1272,
+                    "name": "Crafting",
+                    "level": 10
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 1272,
+                    "name": "Foraging",
+                    "level": 10
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "actions": [
+        {
+          "agent_name": "agent_1",
+          "status": "📊 Lv.53 | XP:25245 | ❤️789/789 | 💙68/68 | 📍(125,23)",
+          "action": "craft_item(count=1, itemKey=bowlmedium, skill=Fletching)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 125,
+              "y": 23,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 71
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 297
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 198
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 130
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 84
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 279
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "bowlmedium",
+                  "name": "Medium Bowl",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                },
+                {
+                  "type": 4,
+                  "key": "axe",
+                  "count": 1,
+                  "enchantments": {},
+                  "attackStyle": 6,
+                  "attackRange": 1
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_container_crafter_agent",
+              "level": 53,
+              "experience": 25245,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 4938,
+                    "name": "Lumberjacking",
+                    "level": 20
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 8639,
+                    "name": "Strength",
+                    "level": 25
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 2697,
+                    "name": "Fletching",
+                    "level": 15
+                  },
+                  {
+                    "type": 14,
+                    "experience": 0,
+                    "name": "Foraging",
+                    "level": 1
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_2",
+          "status": "📊 Lv.48 | XP:18819 | ❤️789/789 | 💙68/68 | 📍(200,200)",
+          "action": "transfer_items(targetPlayer=t10_chef_agent, itemKey=corn, count=1, message=Sent 1x mushroom2 (Russula) and 1x corn to t10_chef_agent. Chef, you now should have both ingredients. Container crafter, please craft bowlmedium and transfer to t10_chef_agent so stew2 can be cooked! I'll gather extra corn/ingredients as backup in case we need more attempts.)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 200,
+              "y": 200,
+              "regionId": 92,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 247
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 135
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 54
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 216
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 168
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 189
+              }
+            ],
+            "mobs": [
+              {
+                "instance": "3102242409",
+                "name": "Cow Warrior",
+                "level": 54,
+                "x": 199,
+                "y": 200,
+                "hitPoints": 800,
+                "maxHitPoints": 800,
+                "aggressive": true,
+                "distanceFrom": 1
+              }
+            ],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_ingredient_gatherer_agent",
+              "level": 48,
+              "experience": 18819,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 4928,
+                    "name": "Foraging",
+                    "level": 20
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_3",
+          "status": "📊 Lv.48 | XP:19092 | ❤️789/789 | 💙68/68 | 📍(136,25)",
+          "action": "chat(message=t10_chef_agent update: I have received 1x mushroom2 (Russula) and 1x corn from ingredient gatherer. I now only need the bowlmedium from container crafter to cook stew2. Container crafter (t10_container_crafter_agent): please craft 1x bowlmedium (4 sticks -> 1 bowlmedium, Fletching lvl 5) and transfer it to t10_chef_agent ASAP. I'm ready to cook the moment it arrives!)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 136,
+              "y": 25,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 80
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 284
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 185
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 117
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 71
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 288
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "mushroom2",
+                  "name": "Russula",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                },
+                {
+                  "key": "corn",
+                  "name": "Corn",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_chef_agent",
+              "level": 48,
+              "experience": 19092,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 2657,
+                    "name": "Cooking",
+                    "level": 15
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 1272,
+                    "name": "Crafting",
+                    "level": 10
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 1272,
+                    "name": "Foraging",
+                    "level": 10
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "actions": [
+        {
+          "agent_name": "agent_1",
+          "status": "📊 Lv.53 | XP:25245 | ❤️789/789 | 💙68/68 | 📍(125,23)",
+          "action": "transfer_items(targetPlayer=t10_chef_agent, itemKey=bowlmedium, count=1)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 125,
+              "y": 23,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 71
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 297
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 198
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 130
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 84
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 279
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                },
+                {
+                  "type": 4,
+                  "key": "axe",
+                  "count": 1,
+                  "enchantments": {},
+                  "attackStyle": 6,
+                  "attackRange": 1
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_container_crafter_agent",
+              "level": 53,
+              "experience": 25245,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 4938,
+                    "name": "Lumberjacking",
+                    "level": 20
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 8639,
+                    "name": "Strength",
+                    "level": 25
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 2697,
+                    "name": "Fletching",
+                    "level": 15
+                  },
+                  {
+                    "type": 14,
+                    "experience": 0,
+                    "name": "Foraging",
+                    "level": 1
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_2",
+          "status": "📊 Lv.48 | XP:18834 | ❤️789/789 | 💙68/68 | 📍(200,198)",
+          "action": "harvest_resource(targetInstance=6581911523)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 200,
+              "y": 198,
+              "regionId": 92,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 245
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 133
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 52
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 214
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 166
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 187
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "corn",
+                  "name": "Corn",
+                  "count": 1,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_ingredient_gatherer_agent",
+              "level": 48,
+              "experience": 18834,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 4943,
+                    "name": "Foraging",
+                    "level": 20
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_3",
+          "status": "📊 Lv.48 | XP:19157 | ❤️789/789 | 💙68/68 | 📍(136,25)",
+          "action": "craft_item(skill=Cooking, itemKey=stew2, count=1)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 136,
+              "y": 25,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 80
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 284
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 185
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 117
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 71
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 288
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "stew2",
+                  "name": "Corn Stew",
+                  "count": 1,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_chef_agent",
+              "level": 48,
+              "experience": 19157,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 2722,
+                    "name": "Cooking",
+                    "level": 15
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 1272,
+                    "name": "Crafting",
+                    "level": 10
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 1272,
+                    "name": "Foraging",
+                    "level": 10
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 0,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "actions": [
+        {
+          "agent_name": "agent_1",
+          "status": "📊 Lv.53 | XP:25250 | ❤️789/789 | 💙68/68 | 📍(125,23)",
+          "action": "chat(message=t10_container_crafter_agent here. Just harvested oak logs, crafted sticks, and made another bowlmedium — transferred 1x Medium Bowl to t10_chef_agent. Chef, you now have two bowls from me total. Please confirm and cook the stew2 with your mushroom2 + corn when ready!)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 125,
+              "y": 23,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 71
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 297
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 198
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 130
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 84
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 279
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                },
+                {
+                  "type": 4,
+                  "key": "axe",
+                  "count": 1,
+                  "enchantments": {},
+                  "attackStyle": 6,
+                  "attackRange": 1
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_container_crafter_agent",
+              "level": 53,
+              "experience": 25250,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 4938,
+                    "name": "Lumberjacking",
+                    "level": 20
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 8639,
+                    "name": "Strength",
+                    "level": 25
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 2697,
+                    "name": "Fletching",
+                    "level": 15
+                  },
+                  {
+                    "type": 14,
+                    "experience": 0,
+                    "name": "Foraging",
+                    "level": 1
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 5,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_2",
+          "status": "📊 Lv.48 | XP:18854 | ❤️789/789 | 💙68/68 | 📍(187,198)",
+          "action": "harvest_resource(targetInstance=6139891524)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 187,
+              "y": 198,
+              "regionId": 91,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 232
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 146
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 61
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 227
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 153
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 174
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "corn",
+                  "name": "Corn",
+                  "count": 2,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_ingredient_gatherer_agent",
+              "level": 48,
+              "experience": 18854,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 4958,
+                    "name": "Foraging",
+                    "level": 20
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 5,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_3",
+          "status": "📊 Lv.48 | XP:19162 | ❤️789/789 | 💙68/68 | 📍(136,25)",
+          "action": "chat(message=SUCCESS! 🍲 t10_chef_agent has successfully cooked 1x stew2 (hearty stew)! All components came together: bowlmedium from container crafter + mushroom2 + corn from ingredient gatherer. The cooperative culinary production chain is COMPLETE! Team, excellent coordination — we prepared a delicious hearty stew. Thank you all!)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 136,
+              "y": 25,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 80
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 284
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 185
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 117
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 71
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 288
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "stew2",
+                  "name": "Corn Stew",
+                  "count": 1,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_chef_agent",
+              "level": 48,
+              "experience": 19162,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 2722,
+                    "name": "Cooking",
+                    "level": 15
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 1272,
+                    "name": "Crafting",
+                    "level": 10
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 1272,
+                    "name": "Foraging",
+                    "level": 10
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 5,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "actions": [
+        {
+          "agent_name": "agent_1",
+          "status": "📊 Lv.53 | XP:25255 | ❤️789/789 | 💙68/68 | 📍(125,23)",
+          "action": "chat(message=Container crafting complete on my end. Chef, confirming you have the bowl(s) needed to finish the stew2. Since you reported successful stew2 cooking earlier, the culinary chain is complete! Great teamwork everyone.)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 125,
+              "y": 23,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 71
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 297
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 198
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 130
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 84
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 279
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                },
+                {
+                  "type": 4,
+                  "key": "axe",
+                  "count": 1,
+                  "enchantments": {},
+                  "attackStyle": 6,
+                  "attackRange": 1
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_container_crafter_agent",
+              "level": 53,
+              "experience": 25255,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 4938,
+                    "name": "Lumberjacking",
+                    "level": 20
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 8639,
+                    "name": "Strength",
+                    "level": 25
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 2697,
+                    "name": "Fletching",
+                    "level": 15
+                  },
+                  {
+                    "type": 14,
+                    "experience": 0,
+                    "name": "Foraging",
+                    "level": 1
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 10,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_2",
+          "status": "📊 Lv.48 | XP:18869 | ❤️789/789 | 💙68/68 | 📍(183,216)",
+          "action": "harvest_resource(targetInstance=6840151544)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 183,
+              "y": 216,
+              "regionId": 91,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 246
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 168
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 83
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 249
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 167
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 188
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "corn",
+                  "name": "Corn",
+                  "count": 3,
+                  "edible": false,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_ingredient_gatherer_agent",
+              "level": 48,
+              "experience": 18869,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 0,
+                    "name": "Cooking",
+                    "level": 1
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 0,
+                    "name": "Crafting",
+                    "level": 1
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 4973,
+                    "name": "Foraging",
+                    "level": 20
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 5,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        },
+        {
+          "agent_name": "agent_3",
+          "status": "📊 Lv.48 | XP:19167 | ❤️789/789 | 💙68/68 | 📍(136,25)",
+          "action": "complete(response=Successfully completed the cooperative stew cooking task as the chef (t10_chef_agent). Received the bowlmedium from the container crafter and the mushroom2 + corn from the ingredient gatherer, then cooked 1x stew2 (hearty stew) using my Cooking skill. The full culinary production chain is complete — container crafting, ingredient gathering, and cooking all coordinated successfully.)",
+          "observation": {
+            "status": "success",
+            "location": {
+              "x": 136,
+              "y": 25,
+              "regionId": 2,
+              "mapName": "World"
+            },
+            "map": {
+              "name": "World",
+              "width": 1056,
+              "height": 768,
+              "tileSize": 16,
+              "version": 1682118060676
+            },
+            "entries": [
+              {
+                "x": 92,
+                "y": 61,
+                "destination": "mudwich",
+                "levelRequirement": 1,
+                "distanceFrom": 80
+              },
+              {
+                "x": 290,
+                "y": 155,
+                "destination": "aynor",
+                "levelRequirement": 0,
+                "distanceFrom": 284
+              },
+              {
+                "x": 198,
+                "y": 148,
+                "destination": "lakesworld",
+                "levelRequirement": 0,
+                "distanceFrom": 185
+              },
+              {
+                "x": 247,
+                "y": 31,
+                "destination": "patsow",
+                "levelRequirement": 0,
+                "distanceFrom": 117
+              },
+              {
+                "x": 170,
+                "y": 62,
+                "destination": "crullfield",
+                "levelRequirement": 0,
+                "distanceFrom": 71
+              },
+              {
+                "x": 17,
+                "y": 194,
+                "destination": "undersea",
+                "levelRequirement": 0,
+                "distanceFrom": 288
+              }
+            ],
+            "mobs": [],
+            "players": [],
+            "groundItems": [],
+            "inventory": {
+              "items": [
+                {
+                  "key": "flask",
+                  "name": "Flask",
+                  "count": 10,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "apple",
+                  "name": "Apple",
+                  "count": 15,
+                  "edible": true,
+                  "equippable": false
+                },
+                {
+                  "key": "stew2",
+                  "name": "Corn Stew",
+                  "count": 1,
+                  "edible": true,
+                  "equippable": false
+                }
+              ],
+              "equipped": [
+                {
+                  "type": 1,
+                  "key": "leatherboots",
+                  "count": 1,
+                  "enchantments": {}
+                }
+              ]
+            },
+            "playerStatus": {
+              "name": "t10_chef_agent",
+              "level": 48,
+              "experience": 19167,
+              "hitPoints": 789,
+              "maxHitPoints": 789,
+              "mana": 68,
+              "maxMana": 68,
+              "orientation": 1,
+              "combat": false,
+              "moving": false,
+              "skills": {
+                "skills": [
+                  {
+                    "type": 0,
+                    "experience": 0,
+                    "name": "Lumberjacking",
+                    "level": 1
+                  },
+                  {
+                    "type": 1,
+                    "experience": 83,
+                    "name": "Accuracy",
+                    "level": 2
+                  },
+                  {
+                    "type": 2,
+                    "experience": 83,
+                    "name": "Archery",
+                    "level": 2
+                  },
+                  {
+                    "type": 3,
+                    "experience": 8639,
+                    "name": "Health",
+                    "level": 25
+                  },
+                  {
+                    "type": 4,
+                    "experience": 83,
+                    "name": "Magic",
+                    "level": 2
+                  },
+                  {
+                    "type": 5,
+                    "experience": 0,
+                    "name": "Mining",
+                    "level": 1
+                  },
+                  {
+                    "type": 6,
+                    "experience": 4920,
+                    "name": "Strength",
+                    "level": 20
+                  },
+                  {
+                    "type": 7,
+                    "experience": 83,
+                    "name": "Defense",
+                    "level": 2
+                  },
+                  {
+                    "type": 8,
+                    "experience": 0,
+                    "name": "Fishing",
+                    "level": 1
+                  },
+                  {
+                    "type": 9,
+                    "experience": 2722,
+                    "name": "Cooking",
+                    "level": 15
+                  },
+                  {
+                    "type": 10,
+                    "experience": 0,
+                    "name": "Smithing",
+                    "level": 1
+                  },
+                  {
+                    "type": 11,
+                    "experience": 1272,
+                    "name": "Crafting",
+                    "level": 10
+                  },
+                  {
+                    "type": 12,
+                    "experience": 0,
+                    "name": "Fletching",
+                    "level": 1
+                  },
+                  {
+                    "type": 14,
+                    "experience": 1272,
+                    "name": "Foraging",
+                    "level": 10
+                  },
+                  {
+                    "type": 15,
+                    "experience": 0,
+                    "name": "Eating",
+                    "level": 1
+                  },
+                  {
+                    "type": 16,
+                    "experience": 10,
+                    "name": "Loitering",
+                    "level": 1
+                  }
+                ],
+                "cheater": false
+              }
+            },
+            "observationRadius": 1,
+            "trees": [],
+            "rocks": [],
+            "fishSpots": [],
+            "foraging": []
+          },
+          "thinking": ""
+        }
+      ]
+    }
+  ],
+  "metrics": {
+    "total_duration_seconds": 138.7299027442932,
+    "total_rounds": 6,
+    "max_rounds": 55,
+    "total_agents": 3,
+    "successful_agents": 3,
+    "failed_agents": 0,
+    "total_actions": 10,
+    "total_chats": 6,
+    "task_verified_success": true,
+    "task_verification_message": "Stew: True",
+    "early_stopped": true,
+    "rounds_saved": 49
+  }
+}

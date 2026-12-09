@@ -1,0 +1,46 @@
+run_name: exploratory_avalon
+description: "Exploratory Avalon-ToM-Bench batch (Rules=34, ToM=100): reasoning budget sweep + POV strip + explicit MS scaffold"
+concurrency: 8
+timeout_s: 150.0
+max_retries: 4
+retry_errors: true
+
+conditions:
+  - name: thinking_disabled
+    max_tokens: 2048
+    temperature: 0.0
+    thinking_type: disabled
+  - name: effort_low
+    max_tokens: 8192
+    reasoning_effort: low
+  - name: default_thinking
+    max_tokens: 8192
+  - name: effort_max
+    max_tokens: 8192
+    reasoning_effort: max
+
+benchmarks:
+  - benchmark: avalon
+    prompt_mode: main
+    tasks: [rules]
+    seed: 42
+
+  - benchmark: avalon
+    prompt_mode: main
+    tasks: [tom]
+    limit: 25
+    seed: 42
+
+  - benchmark: avalon
+    prompt_mode: abl_gt_strip
+    tasks: [tom]
+    condition_names: [default_thinking, thinking_disabled]
+    limit: 25
+    seed: 42
+
+  - benchmark: avalon
+    prompt_mode: adapted_explicit_ms
+    tasks: [tom]
+    condition_names: [default_thinking, thinking_disabled]
+    limit: 25
+    seed: 42

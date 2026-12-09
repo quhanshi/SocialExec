@@ -1,0 +1,49 @@
+run_name: full_simpletom
+description: "Full SimpleToM (N=1,147 paired scenarios) across 3 reasoning budgets + core interventions"
+concurrency: 12
+timeout_s: 150.0
+max_retries: 5
+retry_errors: true
+
+conditions:
+  - name: thinking_disabled
+    max_tokens: 2048
+    temperature: 0.0
+    thinking_type: disabled
+  - name: default_thinking
+    max_tokens: 8192
+  - name: effort_max
+    max_tokens: 8192
+    reasoning_effort: max
+
+benchmarks:
+  - benchmark: simpletom
+    prompt_mode: baseline
+    tasks: [mental_state, behavior, judgment]
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: cot
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking]
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: cot_star
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking, thinking_disabled]
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: self_reminder
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking, thinking_disabled]
+    seed: 42
+    options:
+      prior_ms_mode: baseline
+
+  - benchmark: simpletom
+    prompt_mode: oracle_reminder
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking, thinking_disabled]
+    seed: 42

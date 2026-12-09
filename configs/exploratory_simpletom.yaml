@@ -1,0 +1,73 @@
+run_name: exploratory_simpletom
+description: "Exploratory SimpleToM batch (N=100 stratified scenarios): reasoning budget sweep + interventions"
+concurrency: 8
+timeout_s: 120.0
+max_retries: 4
+retry_errors: true
+
+conditions:
+  - name: thinking_disabled
+    max_tokens: 2048
+    temperature: 0.0
+    thinking_type: disabled
+  - name: effort_low
+    max_tokens: 4096
+    reasoning_effort: low
+  - name: default_thinking
+    max_tokens: 4096
+  - name: effort_max
+    max_tokens: 8192
+    reasoning_effort: max
+
+benchmarks:
+  - benchmark: simpletom
+    prompt_mode: baseline
+    tasks: [mental_state, behavior, judgment]
+    limit: 100
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: cot
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking]
+    limit: 100
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: cot_star
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking, thinking_disabled]
+    limit: 100
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: sysp_star
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking]
+    limit: 100
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: self_reminder
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking, thinking_disabled]
+    limit: 100
+    seed: 42
+    options:
+      prior_ms_mode: baseline
+
+  - benchmark: simpletom
+    prompt_mode: oracle_reminder
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking, thinking_disabled]
+    limit: 100
+    seed: 42
+
+  - benchmark: simpletom
+    prompt_mode: cot_star_ms_remind
+    tasks: [behavior, judgment]
+    condition_names: [default_thinking]
+    limit: 100
+    seed: 42
+    options:
+      prior_ms_mode: baseline

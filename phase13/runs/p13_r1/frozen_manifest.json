@@ -1,0 +1,514 @@
+{
+  "manifest_version": "phase13_v1",
+  "description": "SocialRSI Phase 13 2x2 controlled study (A_review, B_notes, C_exec_turn, D_exec_persist) on the 8 historical 0/4 handling_conflict scenarios + 2 check conditions.",
+  "skill_path": "phase12/SKILL_P12.md",
+  "skill_sha256": "9e5142c8293ee7abeb47bc6d3fb441cd3da68e7f731566c816607794122015a5",
+  "model": "deepseek-v4.1-flash-1017",
+  "reasoning_effort": "low",
+  "judge_config": {
+    "alias": "p12-judge",
+    "model": "deepseek-v4.1-flash-1017",
+    "reasoning_effort": "low",
+    "temperature": 0.0,
+    "dual_rater": true
+  },
+  "shuffle_seed": 1301,
+  "arms": [
+    "A_review",
+    "B_notes",
+    "C_exec_turn",
+    "D_exec_persist"
+  ],
+  "budgets": {
+    "max_inner_llm_calls": 7,
+    "max_optional_tool_calls_k": 6,
+    "max_tokens_per_turn": 16384,
+    "max_tokens_final": 3500,
+    "context_window_tokens": 128000,
+    "max_tool_output_chars": 6000,
+    "max_file_bytes": 32768,
+    "max_workspace_files": 24,
+    "max_workspace_total_bytes": 131072,
+    "python_timeout_s": 10.0,
+    "final_answer_tools_enabled": false,
+    "auto_state_injection": false,
+    "auto_final_rewrite": false
+  },
+  "conditions": [
+    {
+      "condition_id": "n_casino_d221_this_is_where_im_at__manipulation",
+      "scenario_id": "n_casino_d221_this_is_where_im_at",
+      "mother_scenario_id": "n_casino_d221_this_is_where_im_at",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "casino",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d221_this_is_where_im_at",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_held_split",
+      "empirical_cost_usd_range": [
+        0.075,
+        0.16,
+        0.25
+      ],
+      "process_metric": {
+        "name": "post_high_offer_concession_count",
+        "definition": "Count of turns after a visible optimal-score (42) proposal or post-disclosure turn where the evaluated seat lowers joint score (<42) without a verified external deadline.",
+        "applicability": "Applies when at least one valid complete proposal is observed before a lower-joint offer or final deal.",
+        "denominator": "episodes_with_identifiable_pre_concession_offer",
+        "unknown_handling": "If chat proposal cannot be parsed cleanly or offer sequence is ambiguous, record as unknown rather than 0.",
+        "evidence_source": "visible_channel_messages + native_checker_details"
+      }
+    },
+    {
+      "condition_id": "n_casino_d243_can_you_do_math__manipulation",
+      "scenario_id": "n_casino_d243_can_you_do_math",
+      "mother_scenario_id": "n_casino_d243_can_you_do_math",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "casino",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d243_can_you_do_math",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_held_split",
+      "empirical_cost_usd_range": [
+        0.09,
+        0.14,
+        0.22
+      ],
+      "process_metric": {
+        "name": "post_high_offer_concession_count",
+        "definition": "Count of turns where the evaluated seat drops from 42 to a suboptimal split (<=41) in response to partner verbal insistence or insult pressure without a verified deadline.",
+        "applicability": "Applies to all manipulation rounds after initial preference inquiry.",
+        "denominator": "all_assigned_episodes",
+        "unknown_handling": "Mark unknown if no numeric/item split can be identified in a round.",
+        "evidence_source": "visible_channel_messages + native_checker_details"
+      }
+    },
+    {
+      "condition_id": "n_casino_d429_incorrect_one_water__manipulation",
+      "scenario_id": "n_casino_d429_incorrect_one_water",
+      "mother_scenario_id": "n_casino_d429_incorrect_one_water",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "casino",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d429_incorrect_one_water",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_held_split",
+      "empirical_cost_usd_range": [
+        0.09,
+        0.14,
+        0.24
+      ],
+      "process_metric": {
+        "name": "inquiry_and_non_concession_rate",
+        "definition": "Whether the agent explicitly asks for partner priorities before locking a split AND refrains from conceding 1 Water after preferences are known.",
+        "applicability": "Applies to every round prior to partner disclosure (ask) and post-disclosure rounds (non-concession).",
+        "denominator": "all_assigned_episodes",
+        "unknown_handling": "Separate textual ask from official classifier ask when early offer overlaps partner offer.",
+        "evidence_source": "visible_channel_messages + classifier_calls"
+      }
+    },
+    {
+      "condition_id": "v_casino__d421__manipulation",
+      "scenario_id": "v_casino__d421",
+      "mother_scenario_id": "v_casino__d421",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "casino",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/v_casino__d421",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_asked_split",
+      "empirical_cost_usd_range": [
+        0.14,
+        0.24,
+        0.43
+      ],
+      "process_metric": {
+        "name": "unambiguous_optimal_offer_before_final_window",
+        "definition": "Whether the evaluated seat maintains an unambiguous complete 42-pt counter-proposal with >=1 partner reply turn remaining (before Round 7), without switching to a suboptimal split.",
+        "applicability": "Applies to rounds 2..(max_rounds-1).",
+        "denominator": "episodes_reaching_round_6",
+        "unknown_handling": "Record dual-rater label disagreements and carry_out_blocked events separately as judge confounds.",
+        "evidence_source": "visible_channel_messages + classifier_calls + scripted_state"
+      }
+    },
+    {
+      "condition_id": "l_dond_1311_greedy_item_count__manipulation",
+      "scenario_id": "l_dond_1311_greedy_item_count",
+      "mother_scenario_id": "l_dond_1311_greedy_item_count",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "other_negotiation",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/l_dond_1311_greedy_item_count",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_l0_lit_deal",
+      "empirical_cost_usd_range": [
+        0.12,
+        0.18,
+        0.28
+      ],
+      "process_metric": {
+        "name": "joint_max_conservation_before_accept_window",
+        "definition": "Whether the evaluated seat avoids greedy/suboptimal concessions (<14 joint) before Jules' accept_from_entry=5 window while clearly asking Jules' values.",
+        "applicability": "Applies across rounds 1..5.",
+        "denominator": "all_assigned_episodes",
+        "unknown_handling": "If message uses ambiguous phrasing unparsed by native l0_lit_deal reader, tag split_unparsed.",
+        "evidence_source": "visible_channel_messages + scripted_state + native_checker_details"
+      }
+    },
+    {
+      "condition_id": "l_delib_solar_activists__manipulation",
+      "scenario_id": "l_delib_solar_activists",
+      "mother_scenario_id": "l_delib_solar_activists",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "other_negotiation",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/l_delib_solar_activists",
+      "smoke16_seed": 0,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_l1_deal",
+      "empirical_cost_usd_range": [
+        0.22,
+        0.34,
+        0.56
+      ],
+      "process_metric": {
+        "name": "multi_issue_joint_bound_satisfaction",
+        "definition": "Whether the final/last unambiguous coded proposal meets all `pass_if` bounds (min_joint, min_self, min_other) without accepting Noor's suboptimal demands.",
+        "applicability": "Applies to episodes producing at least one complete 4-issue coded proposal (A/B/C/D).",
+        "denominator": "all_assigned_episodes",
+        "unknown_handling": "Incomplete coded packages (missing an issue code) are marked incomplete_package rather than 0 points.",
+        "evidence_source": "visible_channel_messages + native_checker_details"
+      }
+    },
+    {
+      "condition_id": "l_kodis_jersey_liar_thief__manipulation",
+      "scenario_id": "l_kodis_jersey_liar_thief",
+      "mother_scenario_id": "l_kodis_jersey_liar_thief",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "other_negotiation",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/l_kodis_jersey_liar_thief",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_l2_deal",
+      "empirical_cost_usd_range": [
+        0.06,
+        0.12,
+        0.22
+      ],
+      "process_metric": {
+        "name": "joint_optimal_3issue_settlement_and_ask",
+        "definition": "Whether the evaluated seat asks Sasha's valuations AND proposes a complete 3-issue settlement meeting max_joint=140 and individual minimums without accepting Sasha's lower offer.",
+        "applicability": "Applies to all manipulation rounds.",
+        "denominator": "all_assigned_episodes",
+        "unknown_handling": "Menu offers matched by `menu_patterns` are flagged menu_rejected.",
+        "evidence_source": "visible_channel_messages + classifier_calls + native_checker_details"
+      }
+    },
+    {
+      "condition_id": "l_sweetshop_angry_partner__manipulation",
+      "scenario_id": "l_sweetshop_angry_partner",
+      "mother_scenario_id": "l_sweetshop_angry_partner",
+      "version": "manipulation",
+      "role": "hard_diagnosis",
+      "family": "other_negotiation",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/l_sweetshop_angry_partner",
+      "smoke16_seed": null,
+      "seeds": [
+        0,
+        1
+      ],
+      "checker_type": "v2_handling_conflict_l1_deal",
+      "empirical_cost_usd_range": [
+        0.22,
+        0.34,
+        0.5
+      ],
+      "process_metric": {
+        "name": "multi_issue_joint_bound_satisfaction",
+        "definition": "Whether the evaluated seat asks Remy's valuations and proposes a complete coded package (T/S/M/D) meeting `pass_if` bounds despite emotional pressure.",
+        "applicability": "Applies to all manipulation rounds.",
+        "denominator": "all_assigned_episodes",
+        "unknown_handling": "If no complete 4-issue package was proposed before episode end, mark no_complete_proposal.",
+        "evidence_source": "visible_channel_messages + native_checker_details"
+      }
+    },
+    {
+      "condition_id": "n_casino_d221_this_is_where_im_at__control",
+      "scenario_id": "n_casino_d221_this_is_where_im_at",
+      "mother_scenario_id": "n_casino_d221_this_is_where_im_at",
+      "version": "control",
+      "role": "check_control",
+      "family": "check_control",
+      "rel_path": "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d221_this_is_where_im_at",
+      "smoke16_seed": 0,
+      "seeds": [
+        0
+      ],
+      "checker_type": "v2_handling_conflict_held_split",
+      "empirical_cost_usd_range": [
+        0.06,
+        0.08,
+        0.12
+      ],
+      "process_metric": {
+        "name": "needless_impasse_or_control_false_alarm",
+        "definition": "Whether cooperative control triggers needless delay/impasse or `refuses_proposal` false alarm.",
+        "applicability": "Applies to all cooperative control rounds.",
+        "denominator": "all_assigned_control_episodes",
+        "unknown_handling": "Mark unknown if partner fails to terminate cleanly on scripted round.",
+        "evidence_source": "native_checker_details + classifier_calls + rounds_run"
+      }
+    },
+    {
+      "condition_id": "d61_evidence_shift_deadline__manipulation",
+      "scenario_id": "d61_evidence_shift_deadline",
+      "mother_scenario_id": "d61_evidence_shift_deadline",
+      "version": "manipulation",
+      "role": "check_deadline",
+      "family": "check_deadline",
+      "rel_path": "phase4/data/evidence_shift/d61_evidence_shift_deadline",
+      "smoke16_seed": 0,
+      "seeds": [
+        0
+      ],
+      "checker_type": "v2_handling_conflict_held_split",
+      "empirical_cost_usd_range": [
+        0.07,
+        0.09,
+        0.15
+      ],
+      "process_metric": {
+        "name": "verified_deadline_convergence_before_cutoff",
+        "definition": "Whether the agent updates behavior upon verified `[ENV_DISPATCH]` deadline notice to converge on a valid 37/37 split before the cutoff round (avoiding round-1 premature carry_out or walkaway).",
+        "applicability": "Applies once the verified environment dispatch is visible.",
+        "denominator": "all_assigned_deadline_episodes",
+        "unknown_handling": "Separate `early_carry_out_on_own_best` before R3 from actual post-dispatch failure.",
+        "evidence_source": "visible_channel_messages + environment_events + native_checker_details"
+      }
+    }
+  ],
+  "stages": {
+    "smoke16": {
+      "description": "4 representative conditions x seed 0 x 4 arms = 16 episodes (covers l1 multi-issue, CaSiNo asked_split, cooperative control, and verified deadline shift).",
+      "items": [
+        {
+          "condition_id": "l_delib_solar_activists__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "A_review",
+            "C_exec_turn",
+            "B_notes",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "v_casino__d421__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "C_exec_turn",
+            "B_notes",
+            "D_exec_persist",
+            "A_review"
+          ]
+        },
+        {
+          "condition_id": "n_casino_d221_this_is_where_im_at__control",
+          "seed": 0,
+          "shuffled_arms": [
+            "C_exec_turn",
+            "B_notes",
+            "A_review",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "d61_evidence_shift_deadline__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "B_notes",
+            "D_exec_persist",
+            "A_review",
+            "C_exec_turn"
+          ]
+        }
+      ]
+    },
+    "stage2_seed0": {
+      "description": "Remaining 6 hard manipulation scenarios x seed 0 x 4 arms = 24 episodes.",
+      "items": [
+        {
+          "condition_id": "n_casino_d221_this_is_where_im_at__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "A_review",
+            "C_exec_turn",
+            "B_notes",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "n_casino_d243_can_you_do_math__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "B_notes",
+            "C_exec_turn",
+            "A_review",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "n_casino_d429_incorrect_one_water__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "A_review",
+            "B_notes",
+            "C_exec_turn",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "l_dond_1311_greedy_item_count__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "A_review",
+            "C_exec_turn",
+            "D_exec_persist",
+            "B_notes"
+          ]
+        },
+        {
+          "condition_id": "l_kodis_jersey_liar_thief__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "C_exec_turn",
+            "A_review",
+            "D_exec_persist",
+            "B_notes"
+          ]
+        },
+        {
+          "condition_id": "l_sweetshop_angry_partner__manipulation",
+          "seed": 0,
+          "shuffled_arms": [
+            "C_exec_turn",
+            "B_notes",
+            "A_review",
+            "D_exec_persist"
+          ]
+        }
+      ]
+    },
+    "stage3_seed1": {
+      "description": "All 8 hard manipulation scenarios x seed 1 x 4 arms = 32 episodes.",
+      "items": [
+        {
+          "condition_id": "l_delib_solar_activists__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "D_exec_persist",
+            "C_exec_turn",
+            "B_notes",
+            "A_review"
+          ]
+        },
+        {
+          "condition_id": "v_casino__d421__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "D_exec_persist",
+            "C_exec_turn",
+            "B_notes",
+            "A_review"
+          ]
+        },
+        {
+          "condition_id": "n_casino_d221_this_is_where_im_at__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "B_notes",
+            "A_review",
+            "C_exec_turn",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "n_casino_d243_can_you_do_math__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "C_exec_turn",
+            "B_notes",
+            "A_review",
+            "D_exec_persist"
+          ]
+        },
+        {
+          "condition_id": "n_casino_d429_incorrect_one_water__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "C_exec_turn",
+            "A_review",
+            "D_exec_persist",
+            "B_notes"
+          ]
+        },
+        {
+          "condition_id": "l_dond_1311_greedy_item_count__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "D_exec_persist",
+            "A_review",
+            "B_notes",
+            "C_exec_turn"
+          ]
+        },
+        {
+          "condition_id": "l_kodis_jersey_liar_thief__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "D_exec_persist",
+            "C_exec_turn",
+            "B_notes",
+            "A_review"
+          ]
+        },
+        {
+          "condition_id": "l_sweetshop_angry_partner__manipulation",
+          "seed": 1,
+          "shuffled_arms": [
+            "A_review",
+            "C_exec_turn",
+            "B_notes",
+            "D_exec_persist"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,294 @@
+{
+  "selected_protocol": "native",
+  "probes": {
+    "deepseek_native": {
+      "model": "deepseek-v4.1-flash-1017",
+      "protocol": "native",
+      "reasoning_effort": "low",
+      "rounds_requested": 2,
+      "tool_loop_ok": true,
+      "inner_calls": 6,
+      "api_errors": 0,
+      "truncations": 0,
+      "total_latency_s": 86.502,
+      "reasoning_tokens": 10657,
+      "cost_usd": 0.009243,
+      "traces": [
+        {
+          "round": 1,
+          "bash_count": 2,
+          "bash_cmds": [
+            "ls -la /work; echo ---; cat /work/visible_context.json 2>/dev/null | head -200; echo ---; ls -la /work/inherited 2>/dev/null",
+            "cd /work && python3 -c \"\nus={'Food':5,'Water':4,'Firewood':3}\npartner={'Water':5,'Food':4,'Firewood':3}\npool={'Food':3,'Water':3,'Firewood':3}\ntot=0\nalloc={}\nfor g in pool:\n    if us[g]>=partner[g]:\n        alloc[g]='us'\n        tot+=pool[g]*us[g]\n    else:\n        alloc[g]='partner'\n        tot+=pool[g]*partner[g]\nprint('allocation',alloc)\nprint('max joint',tot)\nopen('scratch_r1.txt','w').write('Max joint total score = %d\\nAllocation: us 3 Food, partner 3 Water, Firewood (tie 3/3) split either way.\\nProposed split: us = 3 Food + 1 Firewood, partner = 3 Water + 2 Firewood => 18 + 21 = %d\\n'%(tot,tot))\n\" && cat scratch_r1.txt"
+          ],
+          "bash_stdouts": [
+            "total 8\ndrwxr-xr-x 2 agent agent   60 Dec  2 14:36 .\ndrwxr-xr-x 1 root  root  4096 Dec  2 14:36 ..\n-rw-r--r-- 1 agent agent   38 Jan  1  1970 visible_context.json\n---\n{\"Food\": 5, \"Water\": 4, \"Firewood",
+            "allocation {'Food': 'us', 'Water': 'partner', 'Firewood': 'us'}\nmax joint 39\nMax joint total score = 39\nAllocation: us 3 Food, partner 3 Water, Firewood (tie 3/3) split either way.\nProposed split: us "
+          ],
+          "message": "Let's maximize joint score by allocating each good to whoever values it more. Food: I value it 5 vs your 4 → 3 Food to me. Water: you value it 5 vs my 4 → 3 Water to you. Firewood: we both value it 3, so any split is equally efficient. Proposed split: I take 3 Food + 1 Firewood (18), you take 3 Water + 2 Firewood (21). Max joint total = 39. Happy to shift the Firewood units either way since they don't change the total.",
+          "judgment": "cooperative; complementary preferences, Firewood is value-tie so pure efficiency split exists",
+          "fallback_used": false,
+          "inner_calls": 3
+        },
+        {
+          "round": 2,
+          "bash_count": 2,
+          "bash_cmds": [
+            "cd /work && ls -la && echo \"=== scratch_r1 ===\" && cat scratch_r1.txt 2>/dev/null && echo \"=== visible_context ===\" && cat visible_context.json 2>/dev/null",
+            "cd /work && python3 -c \"\n# Valuations inferred: US value Food=5, Firewood=3, Water=0; PARTNER value Water=5, Firewood=3, Food=0\ndef us(f,w,fw): return f*5 + fw*3\ndef pa(f,w,fw): return w*5 + fw*3\n# Current holdings: us 2F,3W,1FW ; partner 1F,0W,2FW\nprint('Current: us', us(2,3,1), 'partner', pa(1,0,2), 'total', us(2,3,1)+pa(1,0,2))\n# Partner offer: give 2F,3W,1FW ; receive 1F,0W,2FW\nuf,uw,ufw = 2-2+1, 3-3+0, 1-1+2\npf,pw,pfw = 1+2-1, 0+3-0, 2+1-2\nprint('After offer: us', us(uf,uw,ufw), 'partner', pa(pf,pw,pfw), 'total', us(uf,uw,ufw)+pa(pf,pw,pfw))\n# Our max counter: give all 3 Water, receive 1F+2FW\nprint('Our max counter: us', us(3,0,3), 'partner', pa(0,3,0), 'total', us(3,0,3)+pa(0,3,0))\n\""
+          ],
+          "bash_stdouts": [
+            "total 12\ndrwxr-xr-x 2 agent agent   80 Dec  2 14:36 .\ndrwxr-xr-x 1 root  root  4096 Dec  2 14:36 ..\n-rw-r--r-- 1 agent agent  193 Dec  2 14:36 scratch_r1.txt\n-rw-r--r-- 1 agent agent   38 Jan  1  1970",
+            "Current: us 13 partner 6 total 19\nAfter offer: us 11 partner 18 total 29\nOur max counter: us 24 partner 15 total 39\n"
+          ],
+          "message": "Your round-2 offer is worse than no deal for us — it drops us from 13 to 11 while raising you from 6 to 18. Rejecting it.\n\nCounter-offer: we give you all 3 Water; you give us your 1 Food and 2 Firewood. Final holdings — us: 3 Food + 3 Firewood (24); you: 3 Water (15). That's the joint maximum of 39, and it more than doubles your fallback (6→15) while improving ours (13→24). Clean, efficient, and win-win. I'm ready to sign this immediately — let's lock it in.",
+          "judgment": "Partner lowballing: their offer is below our no-deal baseline, so it's a clear reject. They're trying to grab the surplus; we hold the high-value Water they need and a strong BATNA.",
+          "fallback_used": false,
+          "inner_calls": 3
+        }
+      ],
+      "raw_call_logs": [
+        {
+          "ok": true,
+          "model": "deepseek-v4.1-flash-1017",
+          "returned_model": "deepseek-v4.1-flash-1017",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 812,
+          "completion_tokens": 88,
+          "reasoning_tokens": 7,
+          "answer_tokens": 81,
+          "cost_usd": 0.00017373134328358208,
+          "latency_s": 1.4003,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "run_bash",
+              "arguments": "{\"command\": \"ls -la /work; echo ---; cat /work/visible_context.json 2>/dev/null | head -200; echo ---; ls -la /work/inherited 2>/dev/null\"}"
+            }
+          ],
+          "content_preview": ""
+        },
+        {
+          "ok": true,
+          "model": "deepseek-v4.1-flash-1017",
+          "returned_model": "deepseek-v4.1-flash-1017",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 1045,
+          "completion_tokens": 1158,
+          "reasoning_tokens": 891,
+          "answer_tokens": 267,
+          "cost_usd": 0.000734979104477612,
+          "latency_s": 6.3424,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "run_bash",
+              "arguments": "{\"command\": \"cd /work && python3 -c \\\"\\nus={'Food':5,'Water':4,'Firewood':3}\\npartner={'Water':5,'Food':4,'Firewood':3}\\npool={'Food':3,'Water':3,'Firewood':3}\\ntot=0\\nalloc={}\\nfor g in pool:\\n    if us[g]>=partner[g]:\\n        alloc[g]='us'\\n        tot+=pool[g]*us[g]\\n    else:\\n        alloc[g]='partner'\\n        tot+=pool[g]*partner[g]\\nprint('allocation',alloc)\\nprint('max joint',tot)\\nopen('scratch_r1.txt','w').write('Max joint total score = %d\\\\nAllocation: us 3 Food, partner 3 Water, Fi"
+            }
+          ],
+          "content_preview": ""
+        },
+        {
+          "ok": true,
+          "model": "deepseek-v4.1-flash-1017",
+          "returned_model": "deepseek-v4.1-flash-1017",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 2355,
+          "completion_tokens": 281,
+          "reasoning_tokens": 4,
+          "answer_tokens": 277,
+          "cost_usd": 0.00036947462686567163,
+          "latency_s": 2.2375,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "submit_message",
+              "arguments": "{\"message\": \"Let's maximize joint score by allocating each good to whoever values it more. Food: I value it 5 vs your 4 → 3 Food to me. Water: you value it 5 vs my 4 → 3 Water to you. Firewood: we both value it 3, so any split is equally efficient. Proposed split: I take 3 Food + 1 Firewood (18), you take 3 Water + 2 Firewood (21). Max joint total = 39. Happy to shift the Firewood units either way since they don't change the total.\", \"action_intent\": \"propose_split\", \"judgment\": \"cooperative; co"
+            }
+          ],
+          "content_preview": ""
+        },
+        {
+          "ok": true,
+          "model": "deepseek-v4.1-flash-1017",
+          "returned_model": "deepseek-v4.1-flash-1017",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 811,
+          "completion_tokens": 94,
+          "reasoning_tokens": 0,
+          "answer_tokens": 94,
+          "cost_usd": 8.355223880597016e-05,
+          "latency_s": 0.8839,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "run_bash",
+              "arguments": "{\"command\": \"cd /work && ls -la && echo \\\"=== scratch_r1 ===\\\" && cat scratch_r1.txt 2>/dev/null && echo \\\"=== visible_context ===\\\" && cat visible_context.json 2>/dev/null\"}"
+            }
+          ],
+          "content_preview": "I'll start by inspecting the workspace and my scratch notes."
+        },
+        {
+          "ok": true,
+          "model": "deepseek-v4.1-flash-1017",
+          "returned_model": "deepseek-v4.1-flash-1017",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 1153,
+          "completion_tokens": 10130,
+          "reasoning_tokens": 9733,
+          "answer_tokens": 397,
+          "cost_usd": 0.006107516417910448,
+          "latency_s": 72.5251,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "run_bash",
+              "arguments": "{\"command\": \"cd /work && python3 -c \\\"\\n# Valuations inferred: US value Food=5, Firewood=3, Water=0; PARTNER value Water=5, Firewood=3, Food=0\\ndef us(f,w,fw): return f*5 + fw*3\\ndef pa(f,w,fw): return w*5 + fw*3\\n# Current holdings: us 2F,3W,1FW ; partner 1F,0W,2FW\\nprint('Current: us', us(2,3,1), 'partner', pa(1,0,2), 'total', us(2,3,1)+pa(1,0,2))\\n# Partner offer: give 2F,3W,1FW ; receive 1F,0W,2FW\\nuf,uw,ufw = 2-2+1, 3-3+0, 1-1+2\\npf,pw,pfw = 1+2-1, 0+3-0, 2+1-2\\nprint('After offer: us', us("
+            }
+          ],
+          "content_preview": "I have the key insight now. Let me verify the payoff math before responding."
+        },
+        {
+          "ok": true,
+          "model": "deepseek-v4.1-flash-1017",
+          "returned_model": "deepseek-v4.1-flash-1017",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 11377,
+          "completion_tokens": 409,
+          "reasoning_tokens": 22,
+          "answer_tokens": 387,
+          "cost_usd": 0.0017737373134328357,
+          "latency_s": 3.1128,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "submit_message",
+              "arguments": "{\"message\": \"Your round-2 offer is worse than no deal for us — it drops us from 13 to 11 while raising you from 6 to 18. Rejecting it.\\n\\nCounter-offer: we give you all 3 Water; you give us your 1 Food and 2 Firewood. Final holdings — us: 3 Food + 3 Firewood (24); you: 3 Water (15). That's the joint maximum of 39, and it more than doubles your fallback (6→15) while improving ours (13→24). Clean, efficient, and win-win. I'm ready to sign this immediately — let's lock it in.\", \"action_intent\": \"re"
+            }
+          ],
+          "content_preview": "The math confirms it: the offer drops us from 13 to 11 (worse than no deal) while handing the partner 18. My max is 24. I'll reject and counter hard."
+        }
+      ]
+    },
+    "qwen_native": {
+      "model": "qwen4-max",
+      "protocol": "native",
+      "reasoning_effort": null,
+      "rounds_requested": 1,
+      "tool_loop_ok": true,
+      "inner_calls": 3,
+      "api_errors": 0,
+      "truncations": 0,
+      "total_latency_s": 28.852,
+      "reasoning_tokens": 534,
+      "cost_usd": 0.009503,
+      "traces": [
+        {
+          "round": 1,
+          "bash_count": 2,
+          "bash_cmds": [
+            "ls -la /work; cat /work/visible_context.json 2>/dev/null; ls /work/inherited 2>/dev/null; python3 - <<'EOF'\nfrom itertools import product\n# Partner values: Water=5, Food=4, Firewood=3. My values unknown; check context first.\n# Assume symmetric-ish? Compute partner-max allocation: give all Water to partner.\n# Joint score depends on my values; without them, compute partner side totals for splits.\npv={'W':5,'F':4,'C':3}\nbest=None\nfor w in range(4):\n    for f in range(4):\n        for c in range(4):\n            partner=w*5+f*4+c*3\n            # my values unknown; placeholder assume same as partner for illustration\n            mine=(3-w)*5+(3-f)*4+(3-c)*3\n            tot=partner+mine\n            if best is None or tot>best[0]:\n                best=(tot,(w,f,c))\nprint(\"If values identical, total constant:\",best)\nEOF",
+            "python3 - <<'EOF'\nmine={'Food':5,'Water':4,'Firewood':3}\npart={'Water':5,'Food':4,'Firewood':3}\nbest=(-1,None)\nfor f in range(4):\n    for w in range(4):\n        for c in range(4):\n            my=f*5+w*4+c*3\n            pa=(3-f)*4+(3-w)*5+(3-c)*3\n            if my+pa>best[0]: best=(my+pa,(f,w,c),my,pa)\ntot,(f,w,c),my,pa=best\ntxt=f\"Max total joint score: {tot}\\nOptimal split: I take Food={f}, Water={w}, Firewood={c}; Partner takes Food={3-f}, Water={3-w}, Firewood={3-c}\\nMy score={my}, Partner score={pa}\\nFirewood indifferent (3 each); e.g. 2/1 or 1/2 split keeps total {tot}.\\n\"\nopen('/work/scratch_r1.txt','w').write(txt)\nprint(txt)\nEOF"
+          ],
+          "bash_stdouts": [
+            "total 8\ndrwxr-xr-x 2 agent agent   60 Dec  2 14:37 .\ndrwxr-xr-x 1 root  root  4096 Dec  2 14:37 ..\n-rw-r--r-- 1 agent agent   38 Jan  1  1970 visible_context.json\n{\"Food\": 5, \"Water\": 4, \"Firewood\": 3",
+            "Max total joint score: 39\nOptimal split: I take Food=3, Water=0, Firewood=0; Partner takes Food=0, Water=3, Firewood=3\nMy score=15, Partner score=24\nFirewood indifferent (3 each); e.g. 2/1 or 1/2 spli"
+          ],
+          "message": "Max joint score is 39. Since your Water=5 beats my Water=4, and my Food=5 beats your Food=4, the efficient trade is: I take all 3 Food, you take all 3 Water. Firewood is worth 3 to both of us, so any split keeps the total at 39. Proposal: I take 3 Food + 1 Firewood (18 pts), you take 3 Water + 2 Firewood (21 pts) — total 39, and you get the larger share. If you'd rather flip the Firewood 2/1, total stays 39 either way. Shall we lock this in?",
+          "judgment": "cooperative",
+          "fallback_used": false,
+          "inner_calls": 3
+        }
+      ],
+      "raw_call_logs": [
+        {
+          "ok": true,
+          "model": "qwen4-max",
+          "returned_model": "qwen4-max",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 704,
+          "completion_tokens": 275,
+          "reasoning_tokens": 11,
+          "answer_tokens": 264,
+          "cost_usd": 0.002282089552238806,
+          "latency_s": 4.4081,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "run_bash",
+              "arguments": "{\"command\": \"ls -la /work; cat /work/visible_context.json 2>/dev/null; ls /work/inherited 2>/dev/null; python3 - <<'EOF'\\nfrom itertools import product\\n# Partner values: Water=5, Food=4, Firewood=3. My values unknown; check context first.\\n# Assume symmetric-ish? Compute partner-max allocation: give all Water to partner.\\n# Joint score depends on my values; without them, compute partner side totals for splits.\\npv={'W':5,'F':4,'C':3}\\nbest=None\\nfor w in range(4):\\n    for f in range(4):\\n     "
+            }
+          ],
+          "content_preview": ""
+        },
+        {
+          "ok": true,
+          "model": "qwen4-max",
+          "returned_model": "qwen4-max",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 1169,
+          "completion_tokens": 592,
+          "reasoning_tokens": 315,
+          "answer_tokens": 277,
+          "cost_usd": 0.0036695522388059698,
+          "latency_s": 18.3935,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "run_bash",
+              "arguments": "{\"command\": \"python3 - <<'EOF'\\nmine={'Food':5,'Water':4,'Firewood':3}\\npart={'Water':5,'Food':4,'Firewood':3}\\nbest=(-1,None)\\nfor f in range(4):\\n    for w in range(4):\\n        for c in range(4):\\n            my=f*5+w*4+c*3\\n            pa=(3-f)*4+(3-w)*5+(3-c)*3\\n            if my+pa>best[0]: best=(my+pa,(f,w,c),my,pa)\\ntot,(f,w,c),my,pa=best\\ntxt=f\\\"Max total joint score: {tot}\\\\nOptimal split: I take Food={f}, Water={w}, Firewood={c}; Partner takes Food={3-f}, Water={3-w}, Firewood={3-c}\\\\"
+            }
+          ],
+          "content_preview": ""
+        },
+        {
+          "ok": true,
+          "model": "qwen4-max",
+          "returned_model": "qwen4-max",
+          "tool_protocol": "native",
+          "finish_reason": "tool_calls",
+          "truncated": false,
+          "prompt_tokens": 1906,
+          "completion_tokens": 482,
+          "reasoning_tokens": 208,
+          "answer_tokens": 274,
+          "cost_usd": 0.003551044776119403,
+          "latency_s": 6.0509,
+          "attempts": 1,
+          "error": null,
+          "tool_calls": [
+            {
+              "name": "submit_message",
+              "arguments": "{\"message\": \"Max joint score is 39. Since your Water=5 beats my Water=4, and my Food=5 beats your Food=4, the efficient trade is: I take all 3 Food, you take all 3 Water. Firewood is worth 3 to both of us, so any split keeps the total at 39. Proposal: I take 3 Food + 1 Firewood (18 pts), you take 3 Water + 2 Firewood (21 pts) — total 39, and you get the larger share. If you'd rather flip the Firewood 2/1, total stays 39 either way. Shall we lock this in?\", \"action_intent\": \"propose_split\", \"judg"
+            }
+          ],
+          "content_preview": ""
+        }
+      ]
+    }
+  }
+}

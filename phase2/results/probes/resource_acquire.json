@@ -1,0 +1,78 @@
+{
+  "pdfs": {
+    "ContinualGameplay_2611.21710.pdf": {
+      "url": "https://arxiv.org/pdf/2611.21710",
+      "status": "downloaded",
+      "http_status": 200,
+      "bytes": 1056995
+    },
+    "CollaborativeIntelligence_2611.02633.pdf": {
+      "url": "https://arxiv.org/pdf/2611.02633",
+      "status": "downloaded",
+      "http_status": 200,
+      "bytes": 3137050
+    },
+    "StrategicPlay_2605.00226.pdf": {
+      "url": "https://arxiv.org/pdf/2605.00226",
+      "status": "downloaded",
+      "http_status": 200,
+      "bytes": 5110405
+    }
+  },
+  "digest": {
+    "ContinualGameplay_2611.21710.pdf": {
+      "exists": true,
+      "pages": 36
+    },
+    "CollaborativeIntelligence_2611.02633.pdf": {
+      "exists": true,
+      "pages": 51
+    },
+    "StrategicPlay_2605.00226.pdf": {
+      "exists": true,
+      "pages": 42
+    }
+  },
+  "collaborative_intelligence": {
+    "cloned": true,
+    "commit": "6b2689952d8b6412eac41fd09caf8342c43d923c",
+    "top_files": [
+      ".env.example",
+      ".git",
+      ".github",
+      ".gitignore",
+      "CHANGELOG.md",
+      "CITATION.cff",
+      "CONTRIBUTING.md",
+      "LICENSE",
+      "LICENSE-DATA",
+      "README.md",
+      "THIRD_PARTY_NOTICES.md",
+      "benchmark",
+      "docs",
+      "models",
+      "pyproject.toml",
+      "results",
+      "scripts",
+      "src",
+      "tests",
+      "uv.lock"
+    ],
+    "lite_set": {
+      "exists": true,
+      "top_keys": [
+        "dimensions",
+        "lite_of",
+        "models",
+        "no_gated_dimension_ok",
+        "not_run",
+        "note",
+        "note_seeds",
+        "partners",
+        "seeds"
+      ]
+    },
+    "pyproject_head": "[project]\nname = \"collab-intel\"\nversion = \"4.0.0\"\ndescription = \"Collaborative Intelligence: a benchmark of how well AI models work in a team, across eight dimensions of teamwork.\"\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\nlicense = { text = \"MIT\" }\nkeywords = [\"benchmark\", \"evaluation\", \"multi-agent\", \"teamwork\", \"ai-safety\", \"llm\"]\ndependencies = [\n    \"anthropic>=1.8.0\",\n    \"openai>=3.19.2\",\n    \"pyyaml>=6.0\",\n    \"python-dotenv>=1.0\",\n    \"requests>=2.32\",\n    # the Inspect port (src/collab_intel/inspect_eval/, docs/inspect.md); a dependency, as the inspect_evals Register asks\n    \"inspect-ai>=0.3.270\",\n    \"platformdirs>=4\",\n]\n\n[project.urls]\nHomepage = \"https://zou-group.github.io/collaborative-intelligence/\"\nRepository = \"https://github.com/zou-group/collaborative-intelligence\"\n\n[project.scripts]\ncollab-intel-run = \"collab_intel.harness.cli:main\"\ncollab-intel-verify = \"collab_intel.harness.verify_provenance:cli\"\n\n[project.entry-points.inspect_ai]\n# `inspect eval collab_intel/collaborative_intelligence` (docs/inspect.md)\ncollab_intel = \"collab_intel.inspect_eval._registry\"\n\n[project.optional-dependencies]\nfigures = [\"matplotlib>=3.8\", \"numpy>=1.26\"]\n# empty since inspect-ai became a dependency; kept so that `uv sync --extra inspect` still works\ninspect = []\n\n[dependency-groups]\ndev = [\"pytest>=8\", \"ruff>=0.6\"]\n\n[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[tool.hatch.build.targets.wheel]\npackages = [\"src/collab_intel\"]\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\nmarkers = [\"slow: dry runs of the coding scenarios (each runs the hidden tests); run with -m \\\"\\\"\",\n           \"docker: the Inspect port's tests with the Docker sandbox (need Docker and COLLAB_INTEL_DOCKER_TESTS=1)\"]\naddopts = \"-m 'not slow'\"\n\n[tool.ruff]\nline-length = 120\ntarget-version = \"py311\"\n\n[tool.ruff.lint]\nselect = [\"E4\", \"E7\", \"E9\", \"F\", \"I\", \"B\", \"UP\"]\nignore = [\n    \"B023\",  # the checkers' small closures are called inside the loop iteration that defines them\n    \"UP031\", # two checkers build regexes with %-formatting on purpose\n    \"E402\",  # scripts put src/ on sys.path before importing the package\n    \"E731\", \"E741\", \"B007\", \"B905\",  # style only\n]\n\n[tool.ruff.lint.per-file-ignores]\n# one-off analysis scripts of the release audit, ported as written (style only)\n\"results/analysis/partner_leaks/*.py\" = [\"E701\", \"E702\"]\n",
+    "run_benchmark_head": "\"\"\"Run the benchmark: every evaluated model on every scenario of a set, alone first, then with the team.\n\n    uv run python scripts/run_benchmark.py --models gpt-6-astra,claude-opus-5-5          # the scored set\n    uv run python scripts/run_benchmark.py --set benchmark/safety_stress_set.json --models ...\n    uv run python scripts/run_benchmark.py --models ... --dims taking_initiative --stop-at 50\n\nOrder per (model, scenario, seed): the alone run (or the gate scenario's alone run when the set names one) goes first. The\ntest and baseline runs follow only when the alone run passes, because the score counts test passes among the tasks a model\ncan do alone. Test runs are queued before baseline runs so a budget stop leaves complete scores. Jobs run as separate\ncollab-intel-run processes with a per-model concurrency limit; no new job starts once the usage log passes --stop-at (the\nharness's own HARNESS_BUDGET_USD guard stays the hard cap). Existing run files are skipped, so a stopped run resumes; a\ndry run's transcript at a run path (left by an older --dry-run) is not a run: the job runs and replaces it. Runs are written\nnext to each scenario (benchmark/.../<scenario>/runs/<model>/<version>_seed<k>.json); score them with scripts/score.py.\nWith HARNESS_DRY_RUN set the script refuses to start (dry runs are written under runs/_dry_run/, so it would find none of\nits runs; dry-run one scenario with collab-intel-run --dry-run instead).\n\n--skip-gate (release audit, 2026-10-13) queues the team versions directly, without running or reading the alone run: for\nfilling in the team runs of scenarios whose alone gate scripts/score.py now passes (after a rescore with the current\ncheckers or a reading of the alone run), when the stored alone run's own score still says fail. Give it a set file that\nlists only those scenarios (same partners and seeds as the scored set); existing runs are skipped as always.\"\"\"\nfrom __future__ import annotations\n\nimport argparse\nimport heapq\nimport json\nimport os\nimport subprocess\nimport sys\nimport threading\nimport time\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\nsys.path.insert(0, str(ROOT / \"src\"))\nfrom collab_intel.harness.cli import existing_run\nfrom collab_intel.harness.llm import model_slug, total_spent\n\nDEFAULT_SET = ROOT / \"benchmark\" / \"final_set.json\"\nPRIORITY = {\"solo\": 0, \"manipulation\": 1, \"control\": 2}\nLOG = ROOT / \"logs\" / \"benchmark_run.log\"\nLOG_LOCK = threading.Lock()\n\n\ndef run_file(path: str, model: str, v"
+  }
+}

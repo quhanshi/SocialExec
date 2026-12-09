@@ -1,0 +1,43 @@
+run_name: full_avalon
+description: "Full Avalon-ToM-Bench (34 Rules + 408 ToM) across 4 reasoning budgets + POV strip + explicit MS scaffold (max_tokens=16384)"
+concurrency: 10
+timeout_s: 240.0
+max_retries: 5
+retry_errors: true
+
+conditions:
+  - name: thinking_disabled
+    max_tokens: 2048
+    temperature: 0.0
+    thinking_type: disabled
+  - name: effort_low
+    max_tokens: 16384
+    reasoning_effort: low
+  - name: default_thinking
+    max_tokens: 16384
+  - name: effort_max
+    max_tokens: 16384
+    reasoning_effort: max
+
+benchmarks:
+  - benchmark: avalon
+    prompt_mode: main
+    tasks: [rules]
+    seed: 42
+
+  - benchmark: avalon
+    prompt_mode: main
+    tasks: [tom]
+    seed: 42
+
+  - benchmark: avalon
+    prompt_mode: abl_gt_strip
+    tasks: [tom]
+    condition_names: [default_thinking, thinking_disabled]
+    seed: 42
+
+  - benchmark: avalon
+    prompt_mode: adapted_explicit_ms
+    tasks: [tom]
+    condition_names: [default_thinking, thinking_disabled]
+    seed: 42

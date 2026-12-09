@@ -1,0 +1,185 @@
+# SocialRSI Phase 1：LLM 社会认知与行动脱节（Knowing-Doing Gap）实证验证
+
+本项目为面向多主体社会交互的 RSI（Recursive Self-Improvement）研究立项前 **Phase 1 实证验证工程**。所有实验统一评测用户指定模型 **`deepseek-v4.1-flash-1017`**（通过兼容 OpenAI Chat Completions 接口的 API 服务 `https://api.galaxywaveai.com/v1` 调用），旨在不修改权重、不构建复杂演化框架的前提下，通过严格复现公开 Benchmark 回答 **RQ1–RQ6**，判断后续是否具备基于 Agent Harness 演化缓解社会认知—行动脱节的立项依据。
+
+## 核心结论速览
+
+- **主要报告与结论文档**：
+  - 执行摘要：[SUMMARY.md](SUMMARY.md)
+  - 完整实证实验报告（含 6 张高清图表与统计/案例剖析）：[EXPERIMENT_REPORT.md](EXPERIMENT_REPORT.md)
+  - Benchmark 一手核查报告：[BENCHMARK_REVIEW.md](BENCHMARK_REVIEW.md)
+  - 全量统计摘要表：[results/analysis/FULL_ANALYSIS_DIGEST.md](results/analysis/FULL_ANALYSIS_DIGEST.md)
+  - 探针与审计记录：[results/probes/benchmark_audit.md](results/probes/benchmark_audit.md)、[results/probes/api_probe_summary.md](results/probes/api_probe_summary.md)、[results/probes/exploratory_summary.md](results/probes/exploratory_summary.md)
+- **核心判断**：**有条件立项（Conditional Go — Scoped & Redirected）**。一阶静态场景（`SimpleToM`）经由“思考开启 + 一行结构化提醒（`self_reminder` / `cot_star`）”即可收敛至 `98.2%–99.9%`（几乎消除脱节且推理 Token 降低 `53%`）；真正值得投入 Phase 2 RSI Harness 演化的是 **高阶递归博弈（`Avalon-ToM-Bench` 中静态 `adapted_explicit_ms` 反致降分）、愿望/说服推理（`ToMBench` 中 `Discrepant Desires` `45.0%`、`Persuasion Story Task` `62.0%`）、自适应推理预算控制（`effort_max` 截断率达 `11.8%`），以及 `-10.8 pp` 保守否定偏差与 `40%–43%` 决策边界不稳定性**。
+
+---
+
+## 工作区目录结构
+
+```text
+SocialRSI/
+├── README.md                         # 本工程说明与全流程复现指南
+├── BENCHMARK_REVIEW.md               # Benchmark 原始论文/仓库/数据核查报告
+├── EXPERIMENT_REPORT.md              # Phase 1 完整实证研究报告
+├── SUMMARY.md                        # 管理层/立项评审执行摘要
+├── pyproject.toml                    # Python 3.12 + uv 依赖清单
+├── uv.lock                           # 锁定的可复现依赖树
+├── .gitignore                        # 忽略 llm.txt、.venv/、.cache/ 等敏感或大体积目录
+├── configs/                          # YAML 实验配置文件
+│   ├── exploratory_simpletom.yaml    # SimpleToM N=100 探索批（含 effort_low/sysp_star 等）
+│   ├── exploratory_avalon.yaml       # Avalon Rules=34 + ToM=100 探索批
+│   ├── full_simpletom.yaml           # SimpleToM 全量 N=1,147 实验（26,381 calls）
+│   ├── full_avalon.yaml              # Avalon 全量 Rules=34 + ToM=408 实验（3,400 calls）
+│   └── full_tombench.yaml            # ToMBench 英文核心子集 N=340 实验（680 calls）
+├── src/socialrsi/                    # 核心评测 Harness 源码
+│   ├── env.py                        # 工作区缓存隔离环境变量 & llm.txt 凭据读取
+│   ├── config.py                     # YAML 实验配置模型（Condition / BenchmarkSpec）
+│   ├── llm_client.py                 # 异步 OpenAI 客户端（限流/重试/思考参数/Token 解析）
+│   ├── storage.py                    # 线程安全只追加 JSONL 存储 & 幂等断点续跑键
+│   ├── runner.py                     # 并发实验调度器、自提醒依赖注入与干跑预算估算
+│   ├── metrics.py                    # 严格准确率、Wilson CI、簇自助法 CI、条件 Gap G、McNemar
+│   └── benchmarks/
+│       ├── base.py                   # Benchmark 统一抽象与二选一/布尔/四选一解析器
+│       ├── simpletom.py              # SimpleToM 适配器（baseline/cot/cot_star/sysp_star/self&oracle）
+│       ├── avalon.py                 # Avalon-ToM-Bench 适配器（main/abl_gt_strip/adapted_explicit_ms）
+│       └── tombench.py               # ToMBench 适配器（唯一 row ID 修复 & 显式 parse_fail）
+├── scripts/                          # 数据获取、探针、评测、分析与绘图脚本
+│   ├── download_data.py              # 从 HuggingFace 下载 allenai/SimpleToM 并生成 MANIFEST
+│   ├── download_tombench.py          # 下载并解压 zhchen18/ToMBench 仓库
+│   ├── download_papers.py            # 下载原始研究论文 PDF 至 references/
+│   ├── audit_benchmarks.py           # 核查数据对齐、类别平衡、交叉重叠并生成审计报告
+│   ├── probe_api.py                  # 接口能力探测（thinking/reasoning_effort/temp/json/并发）
+│   ├── run_experiment.py             # 统一实验运行入口（支持 --smoke / --config / --dry-run / --resume）
+│   ├── run_stability_check.py        # 针对 baseline 错题的 3-repeat 稳定性重采样测试（270 calls）
+│   ├── summarize_exploratory.py      # 冒烟与探索批汇总脚本
+│   ├── analyze_full_results.py       # 全量离线统计检验、CSV/JSON 导出与失败案例档案提取
+│   └── generate_figures.py           # 生成 6 张 300 DPI 发表级图表（PNG）
+├── tests/                            # 自动化单元测试（14/14 passed）
+│   ├── test_loaders.py               # 数据配对对齐、Oracle 零泄漏、Avalon/ToMBench 加载测试
+│   ├── test_parsers.py               # 响应解析边界测试
+│   ├── test_metrics.py               # Wilson CI、条件 Gap G、common-MS 子集、McNemar 测试
+│   └── test_storage_runner.py        # JSONL 断点续跑、重试与 self_reminder 依赖测试
+├── data/                             # 已冻结的原始评测数据（SimpleToM + MANIFEST.json）
+├── external/                         # 官方 Benchmark 源码仓库（SimpleToM / Avalon-ToM-Bench / ToMBench）
+├── references/                       # 一手论文 PDF（2410.13648 / 2610.31060 / 2608.09638 / ToMBench）
+├── results/
+│   ├── probes/                       # 基准审计与 API 能力探测输出
+│   ├── raw/                          # 全量可追溯 JSONL 原始请求与模型响应
+│   └── analysis/                     # 离线统计 JSON/CSV、失败案例档案与 FULL_ANALYSIS_DIGEST.md
+├── figures/                          # 6 张 300 DPI 可视化图表
+│   ├── fig1_simpletom_reasoning_budget.png
+│   ├── fig2_simpletom_interventions.png
+│   ├── fig3_simpletom_scenarios_and_contingency.png
+│   ├── fig4_avalon_2x2_and_budget.png
+│   ├── fig5_cost_vs_performance.png
+│   └── fig6_cross_benchmark_and_stability.png
+├── .venv/                            # 工作区隔离 Python 3.12 虚拟环境（gitignored）
+└── .cache/                           # 工作区隔离 uv / HuggingFace / temp 缓存（gitignored）
+```
+
+---
+
+## 环境配置与工作区隔离
+
+### 1. Python 3.12 + `uv` 隔离配置
+
+在 Windows PowerShell 环境中运行前，建议显式将所有缓存固定到当前工作区内的 `.cache/`，避免写入用户全局目录：
+
+```powershell
+$env:UV_CACHE_DIR = "d:\Work\5\SocialRSI\.cache\uv"
+$env:HF_HOME = "d:\Work\5\SocialRSI\.cache\huggingface"
+$env:HF_DATASETS_CACHE = "d:\Work\5\SocialRSI\.cache\huggingface\datasets"
+$env:XDG_CACHE_HOME = "d:\Work\5\SocialRSI\.cache\xdg"
+$env:TMP = "d:\Work\5\SocialRSI\.cache\tmp"
+$env:TEMP = "d:\Work\5\SocialRSI\.cache\tmp"
+```
+
+同步依赖（锁文件见 `uv.lock`）：
+
+```powershell
+uv sync --python 3.12
+```
+
+> 说明：`src/socialrsi/env.py` 中的 `configure_workspace_env()` 在运行时亦会自动设置上述本地缓存目录及 `MPLCONFIGDIR`、`TORCH_HOME`（均指向 `.cache/`）。
+
+### 2. API 凭据管理
+
+API Base URL、Key 与模型 ID 从工作区根目录的本地忽略文件 `llm.txt` 读取（该文件已在 `.gitignore` 中排除，严禁提交至 Git 或输出到日志与报告中）。`llm.txt` 格式约定为三段非空文本：
+- 第 1 行：Base URL（例如 `https://api.galaxywaveai.com`）
+- 第 3 行：API Key
+- 第 5 行：模型名称（`deepseek-v4.1-flash-1017`）
+
+亦可通过环境变量覆盖（具体字段解析逻辑见 `src/socialrsi/env.py`）。
+
+---
+
+## 完整实验复现命令
+
+以下命令均在项目根目录 `d:\Work\5\SocialRSI` 下通过 `uv run --no-sync` 执行。
+
+### 第一步：运行单元测试
+
+```powershell
+uv run --no-sync pytest -v
+```
+
+> 最新复测结果（2026-12-01）：`14 passed in 2.48s`（注：Windows 下若在受限沙箱内运行，第 14 条异步测试 `test_runner_checkpoint_resume_and_retry` 中的 `ProactorEventLoop` loopback socketpair 会被沙箱拦截，需在正常宿主权限下运行；同步解析、指标、加载等 13 条测试可在任意环境通过）。
+
+### 第二步：数据、论文获取与基准审计（离线数据已就绪，可按需重验）
+
+```powershell
+uv run --no-sync python scripts/download_data.py
+uv run --no-sync python scripts/download_tombench.py
+uv run --no-sync python scripts/download_papers.py
+uv run --no-sync python scripts/audit_benchmarks.py
+```
+
+### 第三步：API 能力探测与端到端冒烟测试
+
+```powershell
+uv run --no-sync python scripts/probe_api.py
+uv run --no-sync python scripts/run_experiment.py --smoke --resume
+```
+
+### 第四步：探索性实验与规模估算（Dry-Run + Run）
+
+```powershell
+uv run --no-sync python scripts/run_experiment.py --config configs/exploratory_simpletom.yaml --dry-run
+uv run --no-sync python scripts/run_experiment.py --config configs/exploratory_simpletom.yaml --resume
+uv run --no-sync python scripts/run_experiment.py --config configs/exploratory_avalon.yaml --resume
+uv run --no-sync python scripts/summarize_exploratory.py
+```
+
+### 第五步：全量实证评测（均支持幂等断点续跑 `--resume`）
+
+```powershell
+# 1. Avalon-ToM-Bench 全量（Rules=34 + ToM=408，共 3,400 calls）
+uv run --no-sync python scripts/run_experiment.py --config configs/full_avalon.yaml --resume
+
+# 2. ToMBench 英文核心子集（N=340，2 种思考开关，共 680 calls）
+uv run --no-sync python scripts/run_experiment.py --config configs/full_tombench.yaml --resume
+
+# 3. SimpleToM 全量（N=1,147 配对场景，共 26,381 calls）
+uv run --no-sync python scripts/run_experiment.py --config configs/full_simpletom.yaml --resume
+
+# 4. 错题 3-Repeat 稳定性重采样检验（90 题 × 3 = 270 calls）
+uv run --no-sync python scripts/run_stability_check.py
+```
+
+### 第六步：全量离线统计分析与图表重绘（零 API 成本）
+
+```powershell
+uv run --no-sync python scripts/analyze_full_results.py
+uv run --no-sync python scripts/generate_figures.py
+```
+
+执行完成后，将在 `results/analysis/` 输出全部统计 JSON/CSV、失败案例档案与 `FULL_ANALYSIS_DIGEST.md`，并在 `figures/` 生成 6 张 300 DPI 图表。
+
+---
+
+## 工作区外部依赖与环境例外说明
+
+按 Phase 1 工作区隔离要求，除本仓库内 `.venv/` 与 `.cache/` 外，以下外部环境与系统条件特此披露：
+1. **基础 Python 3.12 解释器**：`.venv` 复用了宿主系统预先安装的 Python 3.12.13 解释器（符合任务“如果系统已经存在可用的 Python 3.12，可以直接复用”的规定），所有实验第三方包均严格安装于工作区 `.venv` 内，未修改系统 Python 包列表或用户全局环境变量。
+2. **宿主代理配置**：实验期间宿主存在 SOCKS 代理环境变量，项目已显式引入 `httpx[socks]` 与 `socksio` 以保证 API 请求稳定可达。
+3. **PowerShell 5.1 语法差异**：在 Windows PowerShell 5.1 中不支持 `&&` 链接符，建议分别运行上述命令或使用 `; if ($LASTEXITCODE -eq 0) { ... }`。
