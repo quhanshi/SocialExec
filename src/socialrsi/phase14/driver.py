@@ -149,6 +149,7 @@ class Phase14TurnTrace:
     inner_llm_calls: int = 0
     text_control: bool = False
     truncations: int = 0
+    workspace_prompt_suffix: str | None = None
 
     @property
     def text_review_calls(self) -> int:
@@ -189,6 +190,8 @@ class Phase14TurnTrace:
             "inner_llm_calls": self.inner_llm_calls,
             "truncations": self.truncations,
         }
+        if self.workspace_prompt_suffix is not None:
+            record["workspace_prompt_suffix"] = self.workspace_prompt_suffix
         if self.text_control:
             record.update(
                 text_review_calls=self.text_review_calls,
@@ -661,6 +664,10 @@ class Phase14TurnDriver:
         self.turns.append(trace)
         return trace
 
+    def _workspace_prompt_suffix(self) -> str:
+        """Optional per-turn workspace metadata, separate from the visible social history."""
+        return ""
+
     async def run_turn(
         self,
         *,
@@ -687,6 +694,9 @@ class Phase14TurnDriver:
         if self.spec.auto_delta_summary:
             auto_delta_text, auto_delta_meta = self.ledger.render_turn_delta(max_chars=self.budget.max_auto_delta_chars)
             effective_user_prompt = f"{user_prompt}\n\n{auto_delta_text}"
+        workspace_suffix = self._workspace_prompt_suffix()
+        if workspace_suffix:
+            effective_user_prompt += "\n\n" + workspace_suffix
 
         tool_events: list[dict[str, Any]] = []
         calls_before = len(getattr(self.client, "call_logs", []))
@@ -773,6 +783,7 @@ class Phase14TurnDriver:
             optional_tool_calls_used=k_state["used"],
             auto_delta_text=auto_delta_text,
             auto_delta_meta=auto_delta_meta,
+            workspace_prompt_suffix=workspace_suffix or None,
             tool_events=tool_events,
             llm_calls=turn_calls,
             workspace_files_end=self.workspace.snapshot_hashes(),

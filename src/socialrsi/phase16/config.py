@@ -9,10 +9,14 @@ IMPORT_EXAMPLE = (
     "import sys; sys.path.insert(0, '/opt/socialexec/library'); "
     "from socialexec_library.session import Session; s=Session()"
 )
+WORKSPACE_GUIDE = (
+    "When useful, maintain changing facts, commitments, open questions and plans in your private workspace. "
+    "Inspect and update earlier work rather than recreating it. Do not write files just to satisfy a quota."
+)
 GUIDES = {
     "none": "",
     "inventory": "Read-only files: README.md, guide.md, socialexec_library/session.py.",
-    "guide": "Optional guide: track changing facts, commitments and open questions; reuse helpers only when useful.",
+    "guide": WORKSPACE_GUIDE,
     "templates": "You may create your own notes or helpers. Example: a note with source, status and next check; no format is required.",
     "catalog": "Library capabilities: record/query state, solve constraints, check drafts, and compare conditional branches.",
     "examples": IMPORT_EXAMPLE + "; print(s.state_query(kind='commitment')). A program may query, solve, then check a draft.",
@@ -33,6 +37,7 @@ class Condition:
     library: bool = False
     guidance: str = "none"
     persist: bool = True
+    dynamic_inventory: bool = False
 
     def spec(self) -> Phase14ArmSpec:
         names = (*FILES,) if self.files else ()
@@ -57,6 +62,8 @@ class Condition:
             note.append(f"Read-only preset Python capabilities are available at {LIBRARY_ROOT}. See README.md.")
         if self.guidance != "none":
             note.append(GUIDES[self.guidance])
+        if self.dynamic_inventory:
+            note.append("Each social turn lists your own saved file metadata; inspect contents only when useful.")
         return "\n\n".join(([prefix] if prefix else []) + note)
 
 
@@ -75,5 +82,13 @@ CONDITIONS = {
         *(Condition(f"B{i}_{g}", python=True, library=True, guidance=g) for i, g in enumerate(GUIDES)),
         Condition("C0_round_local", python=True, library=True, persist=False),
         Condition("C1_persistent", python=True, library=True),
+        # Keep the original B1 static library inventory distinct from private file discoverability.
+        Condition("B8_dynamic_inventory", python=True, library=True, dynamic_inventory=True),
+        Condition("B9_combined_inventory", python=True, library=True, guidance="combined", dynamic_inventory=True),
+        Condition("A9_empty_guided", python=True, guidance="guide"),
+        Condition("A10_empty_inventory", python=True, dynamic_inventory=True),
+        Condition("A11_empty_guided_inventory", python=True, guidance="guide", dynamic_inventory=True),
+        Condition("A12_notes_guided", guidance="guide"),
+        Condition("C3_empty_round_local", python=True, persist=False),
     )
 }

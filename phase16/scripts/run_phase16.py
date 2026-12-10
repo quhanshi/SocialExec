@@ -26,6 +26,8 @@ def main():
         c.add_argument("--models", nargs="+", choices=runner.MODELS, default=runner.MODELS[:1])
         c.add_argument("--efforts", nargs="+", choices=runner.EFFORTS, default=runner.EFFORTS[:1])
         c.add_argument("--shuffle-seed", type=int, default=1601)
+        c.add_argument("--tool-budget", type=int, choices=runner.TOOL_BUDGETS, default=6,
+                       help="Matched per-turn resource envelope; use separate run IDs for different budgets")
         if name == "run":
             c.add_argument("--run-id", required=True)
             c.add_argument("--max-budget-usd", type=float, required=True)
@@ -49,10 +51,11 @@ def main():
             source = runner.ci.load_phase14_manifest(args.source_manifest)
             tasks = runner.plan(source=source, stage=args.stage, arms=args.arms,
                                 models=args.models, efforts=args.efforts, shuffle_seed=args.shuffle_seed)
-            data = runner.preview(tasks) if args.command == "preview" else runner.execute(
+            budget = runner.budget_for_tool_limit(args.tool_budget)
+            data = runner.preview(tasks, budget=budget) if args.command == "preview" else runner.execute(
                 tasks, run_id=args.run_id, max_budget_usd=args.max_budget_usd,
                 initial_concurrency=args.concurrency, max_concurrency=args.max_concurrency,
-                docker_concurrency=args.docker_concurrency,
+                docker_concurrency=args.docker_concurrency, budget=budget,
             )
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         p.exit(2, f"Phase 16: {exc}\n")

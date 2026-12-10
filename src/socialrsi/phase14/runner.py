@@ -130,6 +130,10 @@ class Phase14EpisodeTask:
     def record_key(self) -> str:
         return f"p14::{self.arm}::{self.model}::{self.scenario_id}::{self.version}::seed{self.seed}"
 
+    @property
+    def transcript_rel_dir(self) -> Path:
+        return Path(self.arm) / f"{self.scenario_id}__{self.version}"
+
 
 def load_phase14_manifest(path: Path | None = None) -> dict[str, Any]:
     p = path or DEFAULT_MANIFEST_PATH
@@ -696,7 +700,7 @@ def run_single_phase14_task(
     env_seat_objs = list(ep_meta.get("environment_seats") or [])
     all_seats = [str(s["name"]) for s in seat_objs] + [str(s["name"]) for s in env_seat_objs]
     eval_seat_name = str(seat_objs[0]["name"])
-    ep_out_dir = run_dir / "transcripts" / task.arm / f"{task.scenario_id}__{task.version}"
+    ep_out_dir = run_dir / "transcripts" / task.transcript_rel_dir
     ep_out_dir.mkdir(parents=True, exist_ok=True)
     safe_key = task.record_key.replace(":", "__")
     per_ep_usage = run_dir / "usage" / f"{safe_key}.jsonl"

@@ -1,5 +1,6 @@
 """Reuse the production CI turn driver while changing the exposed interface."""
 from dataclasses import replace
+import json
 
 from socialrsi.phase14.state_ledger import StateLedger
 from socialrsi.phase14.driver import Phase14TurnDriver, _SemaphoreDockerExecutor
@@ -47,3 +48,22 @@ class Phase16Driver(Phase14TurnDriver):
             executor = LibraryExecutor(docker, self, with_library=self.condition.library)
         self.workspace = Phase16Workspace(arm=workspace_arm, episode_id=old.episode_id,
                                           role_name=old.role_name, budget=old.budget, executor=executor)
+
+    def _workspace_prompt_suffix(self) -> str:
+        if not self.condition.dynamic_inventory:
+            return ""
+        # Use metadata without calling workspace_list or consuming/counting a model tool call.
+        # Keep this separate from the social ledger so filenames cannot create protocol facts.
+        entries = [
+            {"path": path, "bytes": meta["bytes"], "written_round": meta["written_round"]}
+            for path, meta in self.workspace.snapshot_hashes().items()
+        ]
+        shown = []
+        for entry in entries:
+            if len(json.dumps(shown + [entry], ensure_ascii=False)) > 5000:
+                break
+            shown.append(entry)
+        data = {"files": shown, "omitted": len(entries) - len(shown)}
+        return ("[PRIVATE WORKSPACE INVENTORY — metadata only, not social evidence]\n"
+                + json.dumps(data, ensure_ascii=False)
+                + "\nInspect or update these private files only when useful.")

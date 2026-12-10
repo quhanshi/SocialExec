@@ -35,9 +35,11 @@ class FakeStirrup:
         self.responses = iter(responses)
         self.call_logs = []
         self.schemas = []
+        self.messages_seen = []
 
     async def generate(self, messages, tools):
         self.schemas.append(tuple(tools))
+        self.messages_seen.append(str(messages))
         n = len(self.call_logs)
         self.call_logs.append({"prompt_tokens": 120, "completion_tokens": 30, "truncated": False})
         return AssistantMessage(blocks=[
@@ -211,10 +213,13 @@ def test_cli_preview_historical_blocks_and_multiple_efforts(tmp_path):
 def test_offline_summary_keeps_missing_unpaired(tmp_path):
     p = tmp_path / "episodes.jsonl"
     base = {"model": "m", "reasoning_effort": "low", "condition_id": "c", "seed": 0, "turns_trace": []}
-    data = [base | {"arm": "A4_native", "pass": False, "record_key": "a"},
-            base | {"arm": "A5_library", "pass": True, "record_key": "b"}]
+    data = [{"record_key": "b", "error": "retryable failure"},
+            base | {"arm": "A4_native", "pass": False, "record_key": "a", "error": None},
+            base | {"arm": "A5_library", "pass": True, "record_key": "b", "error": None}]
     p.write_text("\n".join(json.dumps(x) for x in data), encoding="utf-8")
-    assert summarize(p)["paired_strict_pass"]["m/low/A5_library-A4_native"]["win"] == 1
+    result = summarize(p)
+    assert result["completed"] == 2 and result["recorded_failed_attempts"] == 1
+    assert result["paired_strict_pass"]["m/low/A5_library-A4_native"]["win"] == 1
 
 
 def test_pinned_ci_entrypoint_no_api_calls(monkeypatch):
@@ -279,7 +284,7 @@ def test_phase16_routes_only_evaluated_seat_to_matching_profile(tmp_path, monkey
     arms = [name for name, condition in CONDITIONS.items() if not condition.python]
     source_tasks = plan(stage="smoke16", arms=arms[:1], models=runner.MODELS)
     tasks = [next(t for t in source_tasks if t.model == model) for model in runner.MODELS]
-    monkeypatch.setattr(runner, "preview", lambda *_: {"missing_scenarios": []})
+    monkeypatch.setattr(runner, "preview", lambda *_, **__: {"missing_scenarios": []})
     monkeypatch.setattr(runner, "verify_ci_tasks", lambda *_: {})
     harness, evaluated = [], {}
 
@@ -300,3 +305,55 @@ def test_phase16_routes_only_evaluated_seat_to_matching_profile(tmp_path, monkey
     assert evaluated["qwen4-max"] == ModelCredentials("https://qwen.example/v1", "qwen-key", "qwen4-max")
     assert all("qwen-key" not in p.read_text(encoding="utf-8")
                for p in (tmp_path / "phase16/runs/credentials").glob("*.json*"))
+
+
+def test_transcript_paths_are_distinct_for_every_planned_task():
+    tasks = plan(stage="all88", models=("deepseek-v4.1-flash-1017", "qwen4-max"), efforts=("low", "high"))
+    assert len(tasks) == len({t.transcript_rel_dir for t in tasks})
+    from socialrsi.phase14.runner import Phase14EpisodeTask
+    from dataclasses import asdict
+    old = Phase14EpisodeTask(**asdict(tasks[0]))
+    assert old.transcript_rel_dir == Path(old.arm) / f"{old.scenario_id}__{old.version}"
+
+
+def test_dynamic_inventory_is_private_metadata_and_costs_no_tool_call():
+    client = FakeStirrup([("submit_message", {"message": "Let's check."}),
+                         ("submit_message", {"message": "Confirmed."})])
+    d = driver("A10_empty_inventory", client=client, sandbox_executor=object())
+    first = asyncio.run(d.run_turn(outer_round=1, system_prompt="Max 4 rounds.", user_prompt="Discuss."))
+    assert first.optional_tool_calls_used == 0
+    assert '"files": []' in first.workspace_prompt_suffix
+    d.workspace.write_file("decision.md", "PRIVATE_FILE_BODY")
+    second = asyncio.run(d.run_turn(outer_round=2, system_prompt="Max 4 rounds.", user_prompt="Discuss."))
+    assert second.optional_tool_calls_used == 0
+    assert '"path": "decision.md"' in second.workspace_prompt_suffix
+    assert '"written_round": 1' in second.workspace_prompt_suffix
+    assert "PRIVATE_FILE_BODY" not in second.workspace_prompt_suffix
+    assert "decision.md" in client.messages_seen[-1]
+    assert "PRIVATE_FILE_BODY" not in client.messages_seen[-1]
+    assert d.workspace.stats.list_count == 0
+    assert second.to_record_dict()["workspace_prompt_suffix"] == second.workspace_prompt_suffix
+    plain = driver("A3_empty", client=object(), sandbox_executor=object())
+    assert plain._workspace_prompt_suffix() == ""
+
+
+def test_guidance_persistence_and_budget_controls():
+    from socialrsi.phase16.runner import budget_for_tool_limit
+    from socialrsi.phase14.config import FROZEN_BUDGET
+    assert budget_for_tool_limit(6) == FROZEN_BUDGET
+    budget = budget_for_tool_limit(24)
+    assert budget.max_optional_tool_calls_k_per_turn == 24
+    assert budget.max_inner_llm_calls_per_turn == 25
+    assert budget.max_cumulative_completion_tokens_per_turn == 4 * FROZEN_BUDGET.max_cumulative_completion_tokens_per_turn
+    with pytest.raises(ValueError):
+        budget_for_tool_limit(7)
+    tasks = plan(stage="smoke16", arms=("A3_empty", "C3_empty_round_local", "A9_empty_guided", "A12_notes_guided"))
+    assert preview(tasks, budget=budget)["budget_per_turn"]["max_optional_tool_calls_k_per_turn"] == 24
+    for name in ("A9_empty_guided", "A12_notes_guided"):
+        assert "Do not write files just to satisfy a quota." in CONDITIONS[name].addendum("general_collab")
+        assert not CONDITIONS[name].library
+    d = driver("C3_empty_round_local", client=object(), sandbox_executor=object())
+    d.workspace.begin_round(1)
+    d.workspace.write_file("note.md", "temporary")
+    d.workspace.end_round()
+    assert not d.workspace.snapshot_files()

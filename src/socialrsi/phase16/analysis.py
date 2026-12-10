@@ -11,7 +11,7 @@ def summarize(path: Path) -> dict:
         if not line.strip():
             continue
         row = json.loads(line)
-        if "error" in row:
+        if row.get("error") is not None:
             errors[row["record_key"]] += 1
             continue
         if row["record_key"] in episodes:
@@ -35,7 +35,9 @@ def summarize(path: Path) -> dict:
             stat["fallback_turns"] += int(t.get("fallback_used", False))
             for e in t.get("tool_events", []):
                 if e.get("budget_exhausted"):
+                    stat["budget_exhausted_tool_attempts"] += 1
                     continue
+                stat["tool_" + e["tool"]] += 1
                 if e["tool"] == "run_python":
                     stat["python_calls"] += 1
                     stat["python_ok"] += int(bool(e.get("ok")))
@@ -59,7 +61,17 @@ def summarize(path: Path) -> dict:
         stat["episodes_with_explicit_reuse"] += int(reused)
     comparisons = [("A5_library", "A4_native"), ("A5_library", "A8_native_exec"),
                    ("A6_guided", "A5_library"), ("A7_hybrid", "A8_native_exec"),
-                   ("A5_library", "A3_empty"), ("C1_persistent", "C0_round_local")]
+                   ("A5_library", "A3_empty"), ("C1_persistent", "C0_round_local"),
+                   ("A5_library", "A1_skill"), ("A5_library", "A2_notes"),
+                   ("A9_empty_guided", "A3_empty"), ("A10_empty_inventory", "A3_empty"),
+                   ("A11_empty_guided_inventory", "A9_empty_guided"),
+                   ("A11_empty_guided_inventory", "A10_empty_inventory"),
+                   ("A12_notes_guided", "A2_notes"), ("A9_empty_guided", "A12_notes_guided"),
+                   ("A3_empty", "C3_empty_round_local"),
+                   ("B9_combined_inventory", "B6_combined")]
+    comparisons += [(name, "B0_none") for name in (
+        "B1_inventory", "B2_guide", "B3_templates", "B4_catalog", "B5_examples",
+        "B6_combined", "B7_check", "B8_dynamic_inventory", "B9_combined_inventory")]
     paired = defaultdict(Counter)
     for (model, effort, _, _), block in blocks.items():
         for left, right in comparisons:

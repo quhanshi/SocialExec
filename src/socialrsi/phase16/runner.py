@@ -1,7 +1,7 @@
 """Runnable CI experiment plans. API use requires an explicit execution command."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 import hashlib
 import json
@@ -23,6 +23,19 @@ ROOT = ci.ROOT_DIR
 DEFAULT_ARMS = ("A3_empty", "A4_native", "A5_library", "A8_native_exec")
 EFFORTS = ("low", "high")
 MODELS = ("deepseek-v4.1-flash-1017", "qwen4-max")
+TOOL_BUDGETS = (6, 12, 24)
+
+
+def budget_for_tool_limit(limit):
+    if limit not in TOOL_BUDGETS:
+        raise ValueError("Unsupported per-turn tool budget")
+    # Scale the inner-call and cumulative-output ceilings together; this is a
+    # matched resource-envelope ablation, not a pure tool-count intervention.
+    return replace(FROZEN_BUDGET,
+                   max_optional_tool_calls_k_per_turn=limit,
+                   max_inner_llm_calls_per_turn=limit + 1,
+                   max_cumulative_completion_tokens_per_turn=(
+                       FROZEN_BUDGET.max_cumulative_completion_tokens_per_turn * limit // 6))
 
 
 @dataclass(frozen=True)
@@ -30,6 +43,13 @@ class Task(ci.Phase14EpisodeTask):
     @property
     def record_key(self):
         return f"p16::{self.arm}::{self.model}::{self.reasoning_effort}::{self.condition_id}::seed{self.seed}"
+
+    @property
+    def transcript_rel_dir(self):
+        # CI appends its own model/version/seed filenames. Isolate by full task
+        # identity before that happens, including effort and condition ID.
+        return Path(self.arm) / str(self.reasoning_effort) / hashlib.sha256(
+            self.record_key.encode("utf-8")).hexdigest()[:24]
 
 
 def plan(*, source=None, arms=DEFAULT_ARMS, stage="all88", models=MODELS[:1], efforts=EFFORTS[:1],
@@ -67,7 +87,7 @@ def plan(*, source=None, arms=DEFAULT_ARMS, stage="all88", models=MODELS[:1], ef
     return tasks
 
 
-def preview(tasks, root=ROOT):
+def preview(tasks, root=ROOT, *, budget=FROZEN_BUDGET):
     seen = {}
     for t in tasks:
         seen[t.arm] = seen.get(t.arm, 0) + 1
@@ -76,7 +96,7 @@ def preview(tasks, root=ROOT):
         "missing_scenarios": sorted({t.scenario_rel_path for t in tasks
                                      if not (root / t.scenario_rel_path / "episode.yaml").is_file()}),
         "estimate_usd_legacy_unvalidated": round(sum(t.est_cost_usd for t in tasks), 4),
-        "budget_per_turn": asdict(FROZEN_BUDGET),
+        "budget_per_turn": asdict(budget),
         "tasks": [asdict(t) | {"record_key": t.record_key} for t in tasks],
     }
 
@@ -118,14 +138,14 @@ def verify_ci_tasks(tasks, root):
 
 
 def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concurrency=24,
-            docker_concurrency=6, root=ROOT):
+            docker_concurrency=6, root=ROOT, budget=FROZEN_BUDGET):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
     if not max_budget_usd > 0 or max_budget_usd == float("inf"):
         raise ValueError("An explicit finite positive budget is required")
     if not 1 <= initial_concurrency <= max_concurrency or docker_concurrency < 1:
         raise ValueError("Invalid concurrency limits")
-    frozen = preview(tasks, root)
+    frozen = preview(tasks, root, budget=budget)
     if frozen["missing_scenarios"]:
         raise FileNotFoundError("Restore the pinned CI checkout before execution; see Phase 16 README")
     uses_base = any(CONDITIONS[t.arm].python and not CONDITIONS[t.arm].library for t in tasks)
@@ -179,7 +199,7 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
             driver = partial(Phase16Driver, library_image=image if condition.library else None)
             creds = by_model.get(task.model, default_creds)
             rec = ci.run_single_phase14_task(task, run_dir=run_dir, creds=creds, root=root,
-                docker_semaphore=scheduler.docker_semaphore, driver_factory=driver,
+                docker_semaphore=scheduler.docker_semaphore, driver_factory=driver, budget=budget,
                 addendum_override=condition.addendum(task.skill_family))
             ci.append_jsonl_atomic(out, rec)
             return rec
