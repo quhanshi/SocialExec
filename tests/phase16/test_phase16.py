@@ -263,3 +263,40 @@ def test_pinned_ci_entrypoint_no_api_calls(monkeypatch):
         assert rec["turns_trace"][0]["message_submitted"] == "Please confirm this slot."
         assert rec["turns_trace"][0]["tool_events"][0]["tool"] == "run_python"
         assert (ROOT / rec["transcript_path"]).is_file()
+
+
+def test_phase16_routes_only_evaluated_seat_to_matching_profile(tmp_path, monkeypatch):
+    from socialrsi.phase16 import runner
+
+    (tmp_path / "llm.toml").write_text(
+        '[default]\nbase_url = "https://default.example"\napi_key = "default-key"\n'
+        'model = "deepseek-v4.1-flash-1017"\n'
+        '[profiles.qwen]\nbase_url = "https://qwen.example"\napi_key = "qwen-key"\n'
+        'model = "qwen4-max"\n', encoding="utf-8",
+    )
+    for env in ("SOCIALRSI_MODEL", "SOCIALRSI_API_KEY", "SOCIALRSI_BASE_URL"):
+        monkeypatch.delenv(env, raising=False)
+    arms = [name for name, condition in CONDITIONS.items() if not condition.python]
+    source_tasks = plan(stage="smoke16", arms=arms[:1], models=runner.MODELS)
+    tasks = [next(t for t in source_tasks if t.model == model) for model in runner.MODELS]
+    monkeypatch.setattr(runner, "preview", lambda *_: {"missing_scenarios": []})
+    monkeypatch.setattr(runner, "verify_ci_tasks", lambda *_: {})
+    harness, evaluated = [], {}
+
+    def fake_ci_setup(**kwargs):
+        harness.append(kwargs["creds"])
+
+    def fake_episode(task, **kwargs):
+        evaluated[task.model] = kwargs["creds"]
+        return {"record_key": task.record_key}
+
+    monkeypatch.setattr(runner.ci, "setup_phase14_ci_env", fake_ci_setup)
+    monkeypatch.setattr(runner.ci, "run_single_phase14_task", fake_episode)
+    result = runner.execute(tasks, root=tmp_path, run_id="credentials",
+                            max_budget_usd=100, initial_concurrency=1, max_concurrency=1)
+    assert result["completed_now"] == 2
+    assert [c.base_url for c in harness] == ["https://default.example/v1"]
+    assert evaluated["deepseek-v4.1-flash-1017"] == harness[0]
+    assert evaluated["qwen4-max"] == ModelCredentials("https://qwen.example/v1", "qwen-key", "qwen4-max")
+    assert all("qwen-key" not in p.read_text(encoding="utf-8")
+               for p in (tmp_path / "phase16/runs/credentials").glob("*.json*"))

@@ -107,13 +107,18 @@ uv sync --python 3.12
 在仓库根目录创建本地 `llm.toml`（已被 Git 忽略）。不要提交真实凭据，也不要将其写入日志和报告。
 
 ```toml
-[llm]
+[default]
 base_url = "https://your-gateway.example/v1"
 api_key = "YOUR_API_KEY"
 model = "deepseek-v4.1-flash-1017"
+
+[profiles.qwen]
+model = "qwen4-max"
+# base_url = "https://other-gateway.example/v1"
+# api_key = "YOUR_QWEN_API_KEY"
 ```
 
-这三个字段也可直接放在 TOML 顶层。环境变量 `SOCIALRSI_BASE_URL`、`SOCIALRSI_API_KEY`、`SOCIALRSI_MODEL` 可分别覆盖对应值。
+环境变量 `SOCIALRSI_BASE_URL`、`SOCIALRSI_API_KEY`、`SOCIALRSI_MODEL` 可分别覆盖默认值。Phase 16 按被测模型的 ID 匹配 profile；profile 可覆盖地址和 Key，未填写时继承默认值。搭档和裁判继续使用默认网关。
 
 ---
 

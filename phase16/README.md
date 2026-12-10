@@ -62,7 +62,7 @@ uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py run --run-id p16_
 uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py summary phase16/runs/p16_interface_ci/episodes.jsonl
 ```
 
-`--models` 支持 `deepseek-v4.1-flash-1017`（默认）以及 `qwen4-max`；`--efforts low high` 可以同一份清单对照两档（网关实际支持需先验证）。同池并发，限流、失败与恢复由现有调度器记录；模型/档位各自配对，同一场景/种子并行。用同一组参数和 run ID 续跑，拒绝覆盖不同冻结清单。调度额度按历史估计预约新局，续跑会计入已记录费用；并发的在途请求并非用 `--max-budget-usd` 做硬截断，硬上限仍应由网关设置。
+`--models` 支持 `deepseek-v4.1-flash-1017`（默认）以及 `qwen4-max`；按模型 ID 匹配 TOML 的 `[profiles.*]`，未配置的模型沿用默认网关；搭档和裁判不受被测模型 profile 影响。`--efforts low high` 可以同一份清单对照两档（网关实际支持需先验证）。同池并发，限流、失败与恢复由现有调度器记录；模型/档位各自配对，同一场景/种子并行。用同一组参数和 run ID 续跑，拒绝覆盖不同冻结清单。调度额度按历史估计预约新局，续跑会计入已记录费用；并发的在途请求并非用 `--max-budget-usd` 做硬截断，硬上限仍应由网关设置。
 
 输出：冻结清单（含实现、场景、提示词和程序库指纹）、原生评分、逐轮外层实际提交、工具结果是否在提交前展示、工作区文件增删改、显式脚本跨轮复用、程序组合的自报事件、调用和成本。**展示不等于采用；调用不等于算对；无日志不等于没读文件。** 用保存轨迹核查识别、计划和实际动作，不从工具次数推断心智能力。历史推演的反馈覆盖局限原样保留。
 

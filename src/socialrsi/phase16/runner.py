@@ -10,7 +10,7 @@ import random
 from contextlib import contextmanager
 import re
 
-from socialrsi.env import load_credentials
+from socialrsi.env import load_gateway_credentials
 from socialrsi.phase13.workspace import DockerSandboxUnavailableError, check_docker_sandbox_ready
 from socialrsi.phase14 import runner as ci
 from socialrsi.phase14.config import FROZEN_BUDGET
@@ -166,8 +166,8 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
         if remaining <= 0:
             return {"completed_now": 0, "pending": len(pending), "budget_already_spent_usd": spent,
                     "run_dir": str(run_dir)}
-        creds = load_credentials(root)
-        ci.setup_phase14_ci_env(usage_log=run_dir / "ci_usage.jsonl", root=root, creds=creds)
+        default_creds, by_model = load_gateway_credentials(root)
+        ci.setup_phase14_ci_env(usage_log=usage, root=root, creds=default_creds)
         scheduler = AdaptivePoolScheduler(
             initial_concurrency=initial_concurrency, max_concurrency=max_concurrency,
             docker_max_concurrency=docker_concurrency, max_budget_usd=remaining,
@@ -177,13 +177,14 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
             task = item["task"]
             condition = CONDITIONS[task.arm]
             driver = partial(Phase16Driver, library_image=image if condition.library else None)
+            creds = by_model.get(task.model, default_creds)
             rec = ci.run_single_phase14_task(task, run_dir=run_dir, creds=creds, root=root,
                 docker_semaphore=scheduler.docker_semaphore, driver_factory=driver,
                 addendum_override=condition.addendum(task.skill_family))
             ci.append_jsonl_atomic(out, rec)
             return rec
 
-        # Both aliases hit the same configured gateway, so they share a quota pool.
+        # Keep a shared quota pool: roles other than the evaluated seat still share the default gateway.
         items = [{"key": t.record_key, "pool": "shared_gateway", "est_cost_usd": t.est_cost_usd, "task": t}
                  for t in pending]
         result = scheduler.run_all(items, worker)
@@ -199,6 +200,6 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
 def code_hashes():
     folder = Path(__file__).parent
     files = [*folder.rglob("*.py"), *(folder.parent / "phase14").glob("*.py"),
-             folder.parent / "phase13/workspace.py", folder.parent / "phase3/docker_bash.py"]
+             folder.parent / "env.py", folder.parent / "phase13/workspace.py", folder.parent / "phase3/docker_bash.py"]
     return {str(f.relative_to(folder.parent)): hashlib.sha256(f.read_bytes()).hexdigest()
             for f in sorted(files)}

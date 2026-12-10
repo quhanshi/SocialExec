@@ -1,10 +1,10 @@
 """Offline coverage for the shared TOML credential loader."""
 import pytest
 
-from socialrsi.env import ModelCredentials, load_credentials
+from socialrsi.env import ModelCredentials, load_credentials, load_gateway_credentials
 
 
-TOML = 'base_url = "https://gateway.example/"\napi_key = "fixture-key"\nmodel = "fixture-model"\n'
+TOML = '[default]\nbase_url = "https://gateway.example/"\napi_key = "fixture-key"\nmodel = "fixture-model"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -13,9 +13,8 @@ def clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-@pytest.mark.parametrize("prefix", ["", "[llm]\n"])
-def test_load_toml_with_windows_bom(tmp_path, prefix):
-    (tmp_path / "llm.toml").write_text(prefix + TOML, encoding="utf-8-sig")
+def test_load_toml_with_windows_bom(tmp_path):
+    (tmp_path / "llm.toml").write_text(TOML, encoding="utf-8-sig")
     assert load_credentials(tmp_path) == ModelCredentials(
         "https://gateway.example/v1", "fixture-key", "fixture-model"
     )
@@ -46,8 +45,8 @@ def test_removed_txt_fallback_and_env_only(tmp_path, monkeypatch):
     ("content", "match"),
     [
         ('api_key = "unclosed-fixture-secret', "Invalid llm.toml"),
-        ("api_key = 123", "api_key.*quoted string"),
-        ('base_url = "https://a.example"\n[llm]\n' + TOML, "not both"),
+        ("[default]\napi_key = 123", "api_key.*quoted string"),
+        ('base_url = "https://a.example"\n[llm]\n' + TOML, r"under \[default\]"),
     ],
 )
 def test_invalid_toml_or_schema_is_reported_without_secrets(tmp_path, content, match):
@@ -56,3 +55,34 @@ def test_invalid_toml_or_schema_is_reported_without_secrets(tmp_path, content, m
         load_credentials(tmp_path)
     assert "fixture-secret" not in str(exc.value)
     assert exc.value.__cause__ is None
+
+
+def test_profile_inherits_default_and_can_override_per_field(tmp_path, monkeypatch):
+    (tmp_path / "llm.toml").write_text(TOML + """
+[profiles.qwen]
+model = "qwen4-max"
+
+[profiles.alt]
+model = "alt-model"
+base_url = "https://other.example/v1"
+api_key = "other-key"
+""", encoding="utf-8")
+    monkeypatch.setenv("SOCIALRSI_API_KEY", "env-key")
+    default, by_model = load_gateway_credentials(tmp_path)
+    assert default == ModelCredentials("https://gateway.example/v1", "env-key", "fixture-model")
+    assert by_model == {
+        "qwen4-max": ModelCredentials("https://gateway.example/v1", "env-key", "qwen4-max"),
+        "alt-model": ModelCredentials("https://other.example/v1", "other-key", "alt-model"),
+    }
+
+
+def test_duplicate_profile_models_are_rejected(tmp_path):
+    (tmp_path / "llm.toml").write_text(TOML + """
+[profiles.first]
+model = "same"
+
+[profiles.second]
+model = "same"
+""", encoding="utf-8")
+    with pytest.raises(ValueError, match="distinct model ID"):
+        load_gateway_credentials(tmp_path)

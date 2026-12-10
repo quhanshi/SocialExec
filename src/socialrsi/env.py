@@ -67,7 +67,17 @@ def load_credentials(
     *,
     normalize_v1: bool = True,
 ) -> ModelCredentials:
-    """Load credentials from llm.toml with per-field SOCIALRSI_* overrides."""
+    """Load [default] for callers not selecting a model-specific route."""
+    default, _ = load_gateway_credentials(root, normalize_v1=normalize_v1)
+    return default
+
+
+def load_gateway_credentials(
+    root: Path | str | None = None,
+    *,
+    normalize_v1: bool = True,
+) -> tuple[ModelCredentials, dict[str, ModelCredentials]]:
+    """Load [default] and index [profiles.*] by their exact model IDs."""
     ws_root = Path(root).resolve() if root is not None else DEFAULT_WORKSPACE_ROOT
     path = ws_root / "llm.toml"
     if not path.exists():
@@ -85,23 +95,51 @@ def load_credentials(
         "api_key": "SOCIALRSI_API_KEY",
         "model": "SOCIALRSI_MODEL",
     }
-    if "llm" in config:
-        if not isinstance(config["llm"], dict) or any(key in config for key in fields):
-            raise ValueError("In llm.toml, set credential fields either at the top level or in [llm], not both.")
-        config = config["llm"]
+    default_table = config.get("default", {})
+    if any(key in config for key in (*fields, "llm")) or not isinstance(default_table, dict):
+        raise ValueError("Put default credentials under [default] in llm.toml.")
+    profile_tables = config.get("profiles", {})
+    if not isinstance(profile_tables, dict):
+        raise ValueError("Use [profiles.<name>] tables in llm.toml.")
 
-    values = {}
-    for key, env_name in fields.items():
-        value = os.environ.get(env_name, "").strip() or config.get(key, "")
+    def string_value(table, key, label, fallback=""):
+        value = table.get(key, fallback)
         if not isinstance(value, str):
-            raise ValueError(f"llm.toml field {key!r} must be a quoted string.")
-        values[key] = value.strip()
+            raise ValueError(f"llm.toml {label}.{key} must be a quoted string.")
+        if key in table and not value.strip():
+            raise ValueError(f"llm.toml {label}.{key} must not be empty.")
+        return value.strip()
 
+    def credentials(values):
+        url = values["base_url"]
+        return ModelCredentials(
+            base_url=_normalize_openai_base_url(url) if normalize_v1 else url,
+            api_key=values["api_key"],
+            model=values["model"],
+        )
+
+    values = {
+        key: os.environ.get(env_name, "").strip() or string_value(default_table, key, "default")
+        for key, env_name in fields.items()
+    }
     missing = [key for key, value in values.items() if not value]
     if missing:
-        raise ValueError(f"Missing model credentials: {', '.join(missing)}. Set them in llm.toml or SOCIALRSI_* environment variables.")
+        names = ", ".join(missing)
+        raise ValueError(f"Missing model credentials: {names}. Set them in [default] in llm.toml or SOCIALRSI_* environment variables.")
 
-    base_url = values["base_url"]
-    if normalize_v1:
-        base_url = _normalize_openai_base_url(base_url)
-    return ModelCredentials(base_url=base_url, api_key=values["api_key"], model=values["model"])
+    by_model = {}
+    for name, profile in profile_tables.items():
+        if not isinstance(profile, dict):
+            raise ValueError("Each llm.toml profile must be a [profiles.<name>] table.")
+        label = f"profiles.{name}"
+        model = string_value(profile, "model", label)
+        if not model:
+            raise ValueError(f"llm.toml {label}.model is required.")
+        if model in by_model:
+            raise ValueError("Each llm.toml profile must declare a distinct model ID.")
+        by_model[model] = credentials({
+            "base_url": string_value(profile, "base_url", label, values["base_url"]),
+            "api_key": string_value(profile, "api_key", label, values["api_key"]),
+            "model": model,
+        })
+    return credentials(values), by_model
