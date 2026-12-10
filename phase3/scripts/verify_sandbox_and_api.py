@@ -43,7 +43,7 @@ def run_sandbox_acceptance(root: Path) -> dict[str, Any]:
             f"printenv SOCIALRSI_HOST_CANARY || true; "
             f"ls -la /var/run/docker.sock 2>&1 || true; "
             f"ls -la {canary_path} 2>&1 || true; "
-            f"ls -la /work/llm.txt llm.txt 2>&1 || true"
+            "if [ -e /work/llm.toml ] || [ -e llm.toml ]; then echo LLM_CONFIG_FOUND; fi"
         )
         c_to = sb1.exec_bash("sleep 30", timeout_s=2.0)
         still_alive_after_timeout = sb1.is_running()
@@ -63,6 +63,7 @@ def run_sandbox_acceptance(root: Path) -> dict[str, Any]:
         "network_disabled": ("DNS_OK" not in c_net.stdout) and ("IP_OK" not in c_net.stdout) and ("DNS_ERR" in c_net.stdout) and ("IP_ERR" in c_net.stdout),
         "host_secrets_unreachable": (
             ("HOST_SECRET_ENV_VALUE" not in c_iso.stdout)
+            and ("LLM_CONFIG_FOUND" not in c_iso.stdout)
             and ("No such file" in c_iso.stdout or "cannot access" in c_iso.stdout or c_iso.exit_code != 0)
         ),
         "zero_host_mounts": (posture.get("binds") == []) and (len(posture.get("mounts") or []) == 0),

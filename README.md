@@ -24,7 +24,7 @@ SocialRSI/
 ├── SUMMARY.md                        # 管理层/立项评审执行摘要
 ├── pyproject.toml                    # Python 3.12 + uv 依赖清单
 ├── uv.lock                           # 锁定的可复现依赖树
-├── .gitignore                        # 忽略 llm.txt、.venv/、.cache/ 等敏感或大体积目录
+├── .gitignore                        # 忽略 llm.toml、.venv/、.cache/ 等敏感或大体积目录
 ├── configs/                          # YAML 实验配置文件
 │   ├── exploratory_simpletom.yaml    # SimpleToM N=100 探索批（含 effort_low/sysp_star 等）
 │   ├── exploratory_avalon.yaml       # Avalon Rules=34 + ToM=100 探索批
@@ -32,7 +32,7 @@ SocialRSI/
 │   ├── full_avalon.yaml              # Avalon 全量 Rules=34 + ToM=408 实验（3,400 calls）
 │   └── full_tombench.yaml            # ToMBench 英文核心子集 N=340 实验（680 calls）
 ├── src/socialrsi/                    # 核心评测 Harness 源码
-│   ├── env.py                        # 工作区缓存隔离环境变量 & llm.txt 凭据读取
+│   ├── env.py                        # 工作区缓存隔离环境变量 & llm.toml 凭据读取
 │   ├── config.py                     # YAML 实验配置模型（Condition / BenchmarkSpec）
 │   ├── llm_client.py                 # 异步 OpenAI 客户端（限流/重试/思考参数/Token 解析）
 │   ├── storage.py                    # 线程安全只追加 JSONL 存储 & 幂等断点续跑键
@@ -104,12 +104,16 @@ uv sync --python 3.12
 
 ### 2. API 凭据管理
 
-API Base URL、Key 与模型 ID 从工作区根目录的本地忽略文件 `llm.txt` 读取（该文件已在 `.gitignore` 中排除，严禁提交至 Git 或输出到日志与报告中）。`llm.txt` 格式约定为三段非空文本：
-- 第 1 行：Base URL（例如 `https://api.galaxywaveai.com`）
-- 第 3 行：API Key
-- 第 5 行：模型名称（`deepseek-v4.1-flash-1017`）
+在仓库根目录创建本地 `llm.toml`（已被 Git 忽略）。不要提交真实凭据，也不要将其写入日志和报告。
 
-亦可通过环境变量覆盖（具体字段解析逻辑见 `src/socialrsi/env.py`）。
+```toml
+[llm]
+base_url = "https://your-gateway.example/v1"
+api_key = "YOUR_API_KEY"
+model = "deepseek-v4.1-flash-1017"
+```
+
+这三个字段也可直接放在 TOML 顶层。环境变量 `SOCIALRSI_BASE_URL`、`SOCIALRSI_API_KEY`、`SOCIALRSI_MODEL` 可分别覆盖对应值。
 
 ---
 

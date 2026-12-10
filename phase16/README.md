@@ -48,6 +48,8 @@ uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py smoke
 
 ## 实验入口
 
+付费运行使用仓库根目录的 [`llm.toml` 凭据配置](../README.md#2-api-凭据管理)。`preview` 和 Docker `smoke` 不需要凭据。
+
 `preview` 显示每组局数、缺少的场景和旧实验成本估计。默认 A3/A4/A5/A8；`smoke16` 共 16 局，`all88` 共 88 局（22 个原始场景-版本-种子块 × 4 组）。沿用历史 CI 条件仅作接口验证与对照，不能宣称外部泛化。可用 `--source-manifest` 指定新的兼容 CI 清单并在新 run ID 冻结。原生 CI 的共享代码沙箱任务不是这套文字回合适配器的有效样本，预检会阻止混用。
 
 ```sh

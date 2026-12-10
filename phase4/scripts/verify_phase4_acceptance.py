@@ -42,7 +42,7 @@ def verify_sandbox_posture(root: Path) -> dict[str, Any]:
 
             r_sec = sb1.exec_bash(
                 f"printenv SOCIALRSI_P4_ACCEPT_SECRET; test -e /var/run/docker.sock && echo SOCK; "
-                f"test -e {canary.as_posix()} && echo CANARY; test -e /work/llm.txt && echo LLM; echo OK"
+                f"test -e {canary.as_posix()} && echo CANARY; test -e /work/llm.toml && echo LLM; echo OK"
             )
             checks["host_secrets_unreachable"] = (
                 "CANARY_ENV_P4" not in r_sec.stdout

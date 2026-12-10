@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +13,7 @@ DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 
 @dataclass(frozen=True)
 class ModelCredentials:
-    """Runtime model API credentials loaded from env vars or llm.txt."""
+    """Runtime model API credentials loaded from env vars or llm.toml."""
 
     base_url: str
     api_key: str
@@ -66,45 +67,41 @@ def load_credentials(
     *,
     normalize_v1: bool = True,
 ) -> ModelCredentials:
-    """Load base URL, API key, and model ID from env overrides or llm.txt.
-
-    Expected non-empty lines in llm.txt:
-      line 1: base URL
-      line 2: API key
-      line 3: model ID
-    """
+    """Load credentials from llm.toml with per-field SOCIALRSI_* overrides."""
     ws_root = Path(root).resolve() if root is not None else DEFAULT_WORKSPACE_ROOT
-    env_base = os.environ.get("SOCIALRSI_BASE_URL", "").strip()
-    env_key = os.environ.get("SOCIALRSI_API_KEY", "").strip()
-    env_model = os.environ.get("SOCIALRSI_MODEL", "").strip()
+    path = ws_root / "llm.toml"
+    if not path.exists():
+        config = {}
+    else:
+        try:
+            # Windows PowerShell may write a UTF-8 byte-order mark.
+            config = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        except (tomllib.TOMLDecodeError, UnicodeError):
+            # Parser diagnostics can contain pieces of the source.
+            raise ValueError("Invalid llm.toml. Use UTF-8 TOML syntax with quoted string values.") from None
 
-    file_base = ""
-    file_key = ""
-    file_model = ""
-    llm_path = ws_root / "llm.txt"
-    if llm_path.exists():
-        lines = [
-            line.strip()
-            for line in llm_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        if len(lines) >= 1:
-            file_base = lines[0]
-        if len(lines) >= 2:
-            file_key = lines[1]
-        if len(lines) >= 3:
-            file_model = lines[2]
+    fields = {
+        "base_url": "SOCIALRSI_BASE_URL",
+        "api_key": "SOCIALRSI_API_KEY",
+        "model": "SOCIALRSI_MODEL",
+    }
+    if "llm" in config:
+        if not isinstance(config["llm"], dict) or any(key in config for key in fields):
+            raise ValueError("In llm.toml, set credential fields either at the top level or in [llm], not both.")
+        config = config["llm"]
 
-    base_url = env_base or file_base
-    api_key = env_key or file_key
-    model = env_model or file_model
+    values = {}
+    for key, env_name in fields.items():
+        value = os.environ.get(env_name, "").strip() or config.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError(f"llm.toml field {key!r} must be a quoted string.")
+        values[key] = value.strip()
 
-    if not base_url or not api_key or not model:
-        raise ValueError(
-            "Missing model credentials: ensure llm.txt or SOCIALRSI_* env vars provide base_url, api_key, and model."
-        )
+    missing = [key for key, value in values.items() if not value]
+    if missing:
+        raise ValueError(f"Missing model credentials: {', '.join(missing)}. Set them in llm.toml or SOCIALRSI_* environment variables.")
 
+    base_url = values["base_url"]
     if normalize_v1:
         base_url = _normalize_openai_base_url(base_url)
-
-    return ModelCredentials(base_url=base_url, api_key=api_key, model=model)
+    return ModelCredentials(base_url=base_url, api_key=values["api_key"], model=values["model"])
