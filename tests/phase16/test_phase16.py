@@ -357,3 +357,27 @@ def test_guidance_persistence_and_budget_controls():
     d.workspace.write_file("note.md", "temporary")
     d.workspace.end_round()
     assert not d.workspace.snapshot_files()
+
+
+def test_scheduler_progress_tracks_retries_and_final_errors():
+    from socialrsi.phase14.scheduler import AdaptivePoolScheduler, RateLimitSignal
+    scheduler = AdaptivePoolScheduler(initial_concurrency=1, max_concurrency=1,
+                                      max_task_retries=0, max_budget_usd=10)
+    snapshots = []
+
+    def worker(item):
+        if item["key"] == "retry" and item["_attempts"] == 0:
+            raise RateLimitSignal("429", retry_after_s=0.01)
+        if item["key"] == "bad":
+            raise ValueError("test failure")
+        return {"cost_usd": 0.0}
+
+    result = scheduler.run_all([{"key": "retry"}, {"key": "bad"}], worker,
+                               on_progress=snapshots.append)
+    assert result["completed_count"] == 1 and result["error_count"] == 1
+    assert any(s["active"] == 1 for s in snapshots)
+    assert all(s["completed"] + s["errors"] + s["active"] + s["pending"] == 2 for s in snapshots)
+    last = snapshots[-1]
+    assert last["completed"] == 1 and last["errors"] == 1
+    assert last["pending"] == last["active"] == 0
+    assert last["rate_limits"] == last["retries"] == 1

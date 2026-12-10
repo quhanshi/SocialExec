@@ -210,6 +210,8 @@ class AdaptivePoolScheduler:
         self,
         items: list[dict[str, Any]],
         worker_fn: Callable[[dict[str, Any]], dict[str, Any]],
+        *,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """Execute tasks concurrently with dynamic pool caps, work stealing, and full concurrency telemetry.
 
@@ -225,6 +227,29 @@ class AdaptivePoolScheduler:
         active_by_pool: dict[str, int] = {}
         results: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
+        retry_count = 0
+        rate_limit_count = 0
+
+        def _emit_progress():
+            if on_progress is None:
+                return
+            now = time.monotonic()
+            with self._lock:
+                pools = {
+                    name: {
+                        "target": pool.target_concurrency,
+                        "cooldown_s": max(0.0, pool.cooldown_until - now),
+                        "paused": pool.paused_fatal_reason is not None,
+                    }
+                    for name, pool in self._pools.items()
+                }
+            on_progress({
+                "total": len(items), "completed": len(results), "errors": len(errors),
+                "active": len(active), "pending": len(pending),
+                "retries": retry_count, "rate_limits": rate_limit_count,
+                "elapsed_s": now - t0, "pools": pools,
+                "budget": self.budget.snapshot(),
+            })
 
         def _can_dispatch(it: dict[str, Any], now: float) -> bool:
             pname = str(it.get("pool") or "default")
@@ -263,6 +288,7 @@ class AdaptivePoolScheduler:
                     else:
                         still_waiting.append(it)
                 pending = still_waiting
+                _emit_progress()
 
                 if not active:
                     # Either waiting on cooldown timer or budget exhausted
@@ -275,6 +301,7 @@ class AdaptivePoolScheduler:
                         # Release unrun items cleanly as budget_stopped
                         for x in pending:
                             errors.append({"key": x["key"], "pool": x.get("pool", "default"), "error": "budget_or_pool_stopped"})
+                        pending.clear()
                         break
                     time.sleep(max(0.01, min(wait_s, 0.25)))
                     continue
@@ -301,9 +328,11 @@ class AdaptivePoolScheduler:
                             self._on_fatal(pname, exc, t_rel)
                             errors.append({"key": it["key"], "pool": pname, "error": repr(exc)})
                         elif is_explicit_rate_limit_error(exc):
+                            rate_limit_count += 1
                             self._on_rate_limit(pname, exc, t_rel)
                             it["_attempts"] += 1
                             if it["_attempts"] <= self.max_task_retries + 2:
+                                retry_count += 1
                                 pending.insert(0, it)
                             else:
                                 errors.append({"key": it["key"], "pool": pname, "error": repr(exc)})
@@ -311,6 +340,7 @@ class AdaptivePoolScheduler:
                             # Single-task bounded retry without dropping global/pool concurrency
                             it["_attempts"] += 1
                             if it["_attempts"] <= self.max_task_retries:
+                                retry_count += 1
                                 self.timeline.append(
                                     {"t_s": round(t_rel, 4), "event": "task_retry", "key": it["key"], "pool": pname, "attempt": it["_attempts"]}
                                 )
@@ -318,6 +348,7 @@ class AdaptivePoolScheduler:
                             else:
                                 errors.append({"key": it["key"], "pool": pname, "error": repr(exc)})
 
+        _emit_progress()
         wall_s = round(time.monotonic() - t0, 3)
         throughput = round(len(results) / (wall_s / 60.0), 2) if wall_s > 0 else 0.0
         return {

@@ -9,6 +9,10 @@ from pathlib import Path
 import random
 from contextlib import contextmanager
 import re
+import sys
+import time
+
+from tqdm import tqdm
 
 from socialrsi.env import load_gateway_credentials
 from socialrsi.phase13.workspace import DockerSandboxUnavailableError, check_docker_sandbox_ready
@@ -138,7 +142,7 @@ def verify_ci_tasks(tasks, root):
 
 
 def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concurrency=24,
-            docker_concurrency=6, root=ROOT, budget=FROZEN_BUDGET):
+            docker_concurrency=6, root=ROOT, budget=FROZEN_BUDGET, show_progress=True):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
     if not max_budget_usd > 0 or max_budget_usd == float("inf"):
@@ -207,7 +211,36 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
         # Keep a shared quota pool: roles other than the evaluated seat still share the default gateway.
         items = [{"key": t.record_key, "pool": "shared_gateway", "est_cost_usd": t.est_cost_usd, "task": t}
                  for t in pending]
-        result = scheduler.run_all(items, worker)
+        if show_progress:
+            resumed = len(tasks) - len(pending)
+            with tqdm(total=len(tasks), initial=resumed, desc=f"Phase16 {run_id}", unit="ep",
+                      dynamic_ncols=True, mininterval=0.5, file=sys.stderr) as bar:
+                last_heartbeat = time.monotonic()
+
+                def update_progress(snapshot):
+                    nonlocal last_heartbeat
+                    done = resumed + snapshot["completed"]
+                    errors = snapshot["errors"]
+                    pools = snapshot["pools"]
+                    target = sum(pool["target"] for pool in pools.values() if not pool["paused"])
+                    cooldown = max((pool["cooldown_s"] for pool in pools.values()), default=0.0)
+                    bar.set_postfix_str(
+                        f"done={done}, err={errors}, active={snapshot['active']}/{target}, "
+                        f"queue={snapshot['pending']}, retry={snapshot['retries']}, "
+                        f"429={snapshot['rate_limits']}, cooldown={cooldown:.0f}s",
+                        refresh=False,
+                    )
+                    # Errors are resolved for this invocation, not successful episodes.
+                    bar.update(done + errors - bar.n)
+                    # Heartbeat during long episodes and cooldowns; avoid terminal spam.
+                    now = time.monotonic()
+                    if now - last_heartbeat >= 1.0:
+                        bar.refresh()
+                        last_heartbeat = now
+                result = scheduler.run_all(items, worker, on_progress=update_progress)
+                bar.refresh()
+        else:
+            result = scheduler.run_all(items, worker)
         for err in result["errors"]:
             ci.append_jsonl_atomic(out, {"record_key": err["key"], "error": err["error"]})
         telemetry = {k: v for k, v in result.items() if k not in {"results", "completed"}}

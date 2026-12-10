@@ -34,6 +34,7 @@ def main():
             c.add_argument("--concurrency", type=int, default=16)
             c.add_argument("--max-concurrency", type=int, default=24)
             c.add_argument("--docker-concurrency", type=int, default=6)
+            c.add_argument("--no-progress", action="store_true", help="Disable live stderr progress")
     cmd.add_parser("build-image")
     cmd.add_parser("smoke", help="Run a fixed synthetic program in the real Docker image; zero API calls")
     s = cmd.add_parser("summary")
@@ -55,7 +56,7 @@ def main():
             data = runner.preview(tasks, budget=budget) if args.command == "preview" else runner.execute(
                 tasks, run_id=args.run_id, max_budget_usd=args.max_budget_usd,
                 initial_concurrency=args.concurrency, max_concurrency=args.max_concurrency,
-                docker_concurrency=args.docker_concurrency, budget=budget,
+                docker_concurrency=args.docker_concurrency, budget=budget, show_progress=not args.no_progress,
             )
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         p.exit(2, f"Phase 16: {exc}\n")
