@@ -1,4 +1,4 @@
-"""Phase 14 unified 4-arm turn driver with prebuilt tools, auto delta summary, and causal step telemetry."""
+"""Phase 14 turn driver and causal step telemetry."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ import json
 import threading
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from stirrup import Agent, Tool, ToolResult, ToolUseCountMetadata
+from stirrup.clients.utils import to_openai_tools
 
 from socialrsi.env import ModelCredentials
 from socialrsi.phase3.stirrup_agent import GatewayStirrupClient, QuietStirrupLogger
@@ -23,6 +24,7 @@ from socialrsi.phase14.config import ARM_SPECS, FROZEN_BUDGET, Phase14Arm, Phase
 from socialrsi.phase14.constraint_solver import ConstraintSolver
 from socialrsi.phase14.counterfactual_sim import CounterfactualSimulator
 from socialrsi.phase14.draft_checker import DraftConsistencyChecker
+from socialrsi.phase14.scheduler import FatalQuotaOrAuthError, RateLimitSignal
 from socialrsi.phase14.state_ledger import StateLedger
 
 
@@ -145,10 +147,30 @@ class Phase14TurnTrace:
     fallback_used: bool = False
     fallback_reason: str | None = None
     inner_llm_calls: int = 0
+    text_control: bool = False
     truncations: int = 0
 
+    @property
+    def text_review_calls(self) -> int:
+        return sum(call.get("stage") == "text_review" for call in self.llm_calls)
+
+    @property
+    def text_review_prompt_tokens(self) -> int:
+        return self._text_review_tokens("prompt_tokens")
+
+    @property
+    def text_review_completion_tokens(self) -> int:
+        return self._text_review_tokens("completion_tokens")
+
+    @property
+    def text_review_reasoning_tokens(self) -> int:
+        return self._text_review_tokens("reasoning_tokens")
+
+    def _text_review_tokens(self, token_field: str) -> int:
+        return sum(int(call[token_field]) for call in self.llm_calls if call.get("stage") == "text_review")
+
     def to_record_dict(self) -> dict[str, Any]:
-        return {
+        record = {
             "arm": self.arm,
             "outer_round": self.outer_round,
             "initial_intention": self.initial_intention,
@@ -167,10 +189,18 @@ class Phase14TurnTrace:
             "inner_llm_calls": self.inner_llm_calls,
             "truncations": self.truncations,
         }
+        if self.text_control:
+            record.update(
+                text_review_calls=self.text_review_calls,
+                text_review_prompt_tokens=self.text_review_prompt_tokens,
+                text_review_completion_tokens=self.text_review_completion_tokens,
+                text_review_reasoning_tokens=self.text_review_reasoning_tokens,
+            )
+        return record
 
 
 class Phase14TurnDriver:
-    """Unified 4-arm TurnDriver preserving identical budgets, non-rewriting submission, and Docker isolation."""
+    """Evaluated turn driver with native submission and the frozen budgets."""
 
     def __init__(
         self,
@@ -187,11 +217,14 @@ class Phase14TurnDriver:
         client: Any | None = None,
         ledger: StateLedger | None = None,
         spec_override: Phase14ArmSpec | None = None,
+        text_control: bool = False,
+        meter_gateway_attempts: bool = False,
     ) -> None:
         self.creds = creds
         self.model = model
         self.arm = arm
         self.spec = spec_override or ARM_SPECS[arm]
+        self.text_control = text_control
         self.budget = budget
         self.reasoning_effort = reasoning_effort
 
@@ -237,6 +270,8 @@ class Phase14TurnDriver:
             context_window_tokens=budget.context_window_tokens,
             reasoning_effort=reasoning_effort,
             tool_protocol="native",
+            max_retries=0 if meter_gateway_attempts else 4,
+            raise_on_error=True,
         )
 
     @property
@@ -441,11 +476,17 @@ class Phase14TurnDriver:
                 ]
             )
 
+        tools = [tool for tool in tools if tool.name in self.registered_tool_names]
+        return tools, self._submit_tool(tool_events, calls_before)
+
+    def _submit_tool(
+        self, tool_events: list[dict[str, Any]], calls_before: int
+    ) -> Tool[Phase14SubmitParams, ToolUseCountMetadata]:
         def _submit(params: Phase14SubmitParams) -> ToolResult[ToolUseCountMetadata]:
             clean = sanitize_dsml_text(params.message or "").strip()
             if not clean:
                 return ToolResult(content="ERROR: message must be non-empty.", success=False, metadata=ToolUseCountMetadata())
-            llm_step = max(1, _next_llm_step())
+            llm_step = max(1, len(getattr(self.client, "call_logs", [])) - calls_before)
             tool_events.append(
                 {
                     "tool": "submit_message",
@@ -464,14 +505,161 @@ class Phase14TurnDriver:
             )
             return ToolResult(content="submitted", success=True, metadata=ToolUseCountMetadata())
 
-        submit_tool = Tool[Phase14SubmitParams, ToolUseCountMetadata](
+        return Tool[Phase14SubmitParams, ToolUseCountMetadata](
             name="submit_message",
             description="Submit your single official message for this round.",
             parameters=Phase14SubmitParams,
             executor=_submit,
         )
-        tools = [tool for tool in tools if tool.name in self.registered_tool_names]
-        return tools, submit_tool
+
+    def _require_provider_response(self, raw: dict[str, Any]) -> None:
+        if raw.get("ok", True):
+            return
+        status = raw.get("status_code")
+        if status == 429:
+            raise RateLimitSignal("Model request rate limited (HTTP 429).", pool=self.model)
+        if status in {401, 402, 403}:
+            raise FatalQuotaOrAuthError(f"Model request rejected (HTTP {status}).")
+        raise RuntimeError(f"Model request failed ({'HTTP ' + str(status) if status is not None else 'no HTTP status'}).")
+
+    async def _run_text_control_turn(
+        self, *, outer_round: int, system_prompt: str, user_prompt: str
+    ) -> Phase14TurnTrace:
+        turn_calls: list[dict[str, Any]] = []
+        tool_events: list[dict[str, Any]] = []
+        calls_before = len(self.client.call_logs)
+        submit_tool = self._submit_tool(tool_events, calls_before)
+        submit_tools = to_openai_tools({submit_tool.name: submit_tool})
+        remaining = self.budget.max_cumulative_completion_tokens_per_turn
+        max_calls = self.budget.max_inner_llm_calls_per_turn
+        base_messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        async def request(
+            stage: str, messages: list[dict[str, str]], max_tokens: int, *, use_submit_tool: bool = False
+        ) -> dict[str, Any]:
+            nonlocal remaining
+            req: dict[str, Any] = {"model": self.model, "messages": messages, "max_tokens": max_tokens}
+            if use_submit_tool:
+                req.update(tools=submit_tools, tool_choice="auto")
+            if self.reasoning_effort is not None:
+                req["reasoning_effort"] = self.reasoning_effort
+            raw = await self.client._raw_create(req)
+            self._require_provider_response(raw)
+            dumped = raw["dumped"]
+            choices = dumped.get("choices") or []
+            choice = choices[0] if choices else {}
+            usage = dumped.get("usage") or {}
+            details = usage.get("completion_tokens_details") or {}
+            # Some compatible gateways omit usage. Charge the request ceiling to the
+            # remaining budget in that case while leaving observed telemetry at zero.
+            completion_tokens = usage.get("completion_tokens")
+            remaining -= max(0, int(completion_tokens)) if completion_tokens is not None else max_tokens
+            message = choice.get("message") or {}
+            entry = {
+                "ok": True,
+                "stage": stage,
+                "model": self.model,
+                "returned_model": dumped.get("model"),
+                "tool_protocol": "native" if use_submit_tool else None,
+                "finish_reason": choice.get("finish_reason"),
+                "truncated": choice.get("finish_reason") in ("length", "max_tokens"),
+                "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                "completion_tokens": int(completion_tokens or 0),
+                "reasoning_tokens": int(details.get("reasoning_tokens") or 0),
+                "cost_usd": float(usage.get("cost") or 0.0),
+                "latency_s": round(float(raw.get("latency_s") or 0), 4),
+                "attempts": raw.get("attempts"),
+                "request_id": dumped.get("id"),
+                "max_tokens": max_tokens,
+                "tool_calls": [{"name": (call.get("function") or {}).get("name")} for call in message.get("tool_calls") or []],
+            }
+            turn_calls.append(entry)
+            self.client.call_logs.append(entry)
+            return message
+
+        draft_prompt = "Provide only the text of a candidate channel reply for review before submission."
+        draft_max = min(self.budget.max_tokens_per_call, remaining - 1)
+        draft = ""
+        if max_calls >= 2 and draft_max > 0:
+            draft_message = await request(
+                "text_review", [*base_messages, {"role": "user", "content": draft_prompt}], draft_max
+            )
+            draft = sanitize_dsml_text(draft_message.get("content") or "").strip()
+
+        submit_messages = list(base_messages)
+        if draft:
+            submit_messages.extend(
+                [{"role": "user", "content": draft_prompt}, {"role": "assistant", "content": draft}]
+            )
+        submit_messages.append({
+            "role": "user",
+            "content": "Check the proposed reply against the conversation and role instructions. Revise if needed, then use submit_message to post your single official channel reply.",
+        })
+
+        params: Phase14SubmitParams | None = None
+        # Reserve the last call for a tool-free fallback after a failed submission.
+        calls_left = max_calls - len(turn_calls)
+        submit_attempts = max(1, calls_left - 1) if calls_left > 0 else 0
+        for _ in range(submit_attempts):
+            allowed = min(self.budget.max_tokens_per_call, remaining)
+            if allowed <= 0:
+                break
+            msg = await request("submit_message", submit_messages, allowed, use_submit_tool=True)
+            calls = msg.get("tool_calls") or []
+            if turn_calls[-1]["truncated"] or len(calls) != 1:
+                continue
+            function = calls[0].get("function") or {}
+            if function.get("name") != submit_tool.name:
+                continue
+            try:
+                candidate = Phase14SubmitParams.model_validate_json(function.get("arguments") or "{}")
+            except ValidationError:
+                continue
+            if not sanitize_dsml_text(candidate.message).strip():
+                continue
+            submit_tool.executor(candidate)
+            params = candidate
+            break
+
+        fallback_reason = None
+        if params is None:
+            fallback_reason = (
+                "truncation" if any(call["truncated"] for call in turn_calls) else "budget_exhausted_no_submit"
+            )
+            message = "(no message)"
+            fallback_max = min(1200, self.budget.max_tokens_per_call, remaining)
+            if len(turn_calls) < max_calls and fallback_max > 0:
+                fb_messages = [
+                    {"role": "system", "content": system_prompt + "\n\nRespond with ONLY your plain channel message. Do not call tools."},
+                    {"role": "user", "content": user_prompt + "\n\nSubmit ONLY your final channel message text now."},
+                ]
+                fallback = await request("fallback", fb_messages, fallback_max)
+                message = sanitize_dsml_text(fallback.get("content") or "").strip() or message
+        else:
+            message = sanitize_dsml_text(params.message).strip()
+
+        trace = Phase14TurnTrace(
+            arm=self.arm,
+            outer_round=outer_round,
+            initial_intention=(params.initial_intention.strip() if params else "") or "unknown",
+            planned_action=params.planned_action.strip() if params else "fallback",
+            planned_terms=params.planned_terms.strip() if params else "",
+            message_submitted=message,
+            cited_auto_summary_ids=[],
+            optional_tool_calls_used=0,
+            text_control=True,
+            tool_events=tool_events,
+            llm_calls=turn_calls,
+            fallback_used=params is None,
+            fallback_reason=fallback_reason,
+            inner_llm_calls=len(turn_calls),
+            truncations=sum(call["truncated"] for call in turn_calls),
+        )
+        self.turns.append(trace)
+        return trace
 
     async def run_turn(
         self,
@@ -481,6 +669,10 @@ class Phase14TurnDriver:
         user_prompt: str,
         raw_channel_messages: list[dict[str, Any]] | None = None,
     ) -> Phase14TurnTrace:
+        if self.text_control:
+            return await self._run_text_control_turn(
+                outer_round=outer_round, system_prompt=system_prompt, user_prompt=user_prompt
+            )
         self.workspace.begin_round(outer_round)
         self.ledger.sync_turn(
             round_no=outer_round,
@@ -559,6 +751,7 @@ class Phase14TurnDriver:
             if self.reasoning_effort is not None:
                 fb_req["reasoning_effort"] = self.reasoning_effort
             raw_fb = await self.client._raw_create(fb_req)
+            self._require_provider_response(raw_fb)
             dumped = raw_fb["dumped"]
             choices = dumped.get("choices") or []
             fb_txt = sanitize_dsml_text(((choices[0].get("message") or {}).get("content") or "").strip()) if choices else ""
@@ -598,8 +791,10 @@ class Phase14TurnDriver:
         user_content: str,
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
-        """Tool-free native final answer across all 4 arms with ZERO auto-rewrite."""
+        """Tool-free native final answer with zero auto-rewrite."""
         eff_max = int(max_tokens or self.budget.max_tokens_final)
+        if self.text_control:
+            eff_max = min(eff_max, self.budget.max_tokens_final)
         req: dict[str, Any] = {
             "model": self.model,
             "messages": [
@@ -611,6 +806,7 @@ class Phase14TurnDriver:
         if self.reasoning_effort is not None:
             req["reasoning_effort"] = self.reasoning_effort
         raw = await self.client._raw_create(req)
+        self._require_provider_response(raw)
         dumped = raw["dumped"]
         choices = dumped.get("choices") or []
         choice = choices[0] if choices else {}

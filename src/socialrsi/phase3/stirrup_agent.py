@@ -197,6 +197,7 @@ class GatewayStirrupClient(StirrupLLMClient):
         tool_protocol: Literal["native", "structured_text"] = "native",
         timeout_s: float = 180.0,
         max_retries: int = 4,
+        raise_on_error: bool = False,
     ) -> None:
         self._creds = creds
         self._model = model
@@ -206,6 +207,7 @@ class GatewayStirrupClient(StirrupLLMClient):
         self._extra_body = extra_body
         self.tool_protocol = tool_protocol
         self._max_retries = max_retries
+        self._raise_on_error = raise_on_error
         self._client = openai.AsyncOpenAI(
             api_key=creds.api_key,
             base_url=creds.base_url,
@@ -292,6 +294,10 @@ class GatewayStirrupClient(StirrupLLMClient):
             req_kwargs["extra_body"] = self._extra_body
 
         raw = await self._raw_create(req_kwargs)
+        if self._raise_on_error and not raw.get("ok", True):
+            # Keep the reusable client independent of the Phase 14 scheduler.
+            status = raw.get("status_code")
+            raise RuntimeError(f"Model request failed ({'HTTP ' + str(status) if status is not None else 'no HTTP status'}).")
         dumped = raw["dumped"]
         choices = dumped.get("choices") or []
         choice = choices[0] if choices else {}

@@ -10,18 +10,25 @@ import sys
 ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
+sys.path.insert(0, str(ROOT_DIR / "src"))
 
 from socialrsi.phase13.workspace import check_docker_sandbox_ready
 from socialrsi.phase14.analysis import aggregate_phase14_run
 from socialrsi.phase14.replay_ablation import build_replay_preview, run_replay_ablation
-from socialrsi.phase14.runner import build_preview_and_budget, load_phase14_manifest, run_phase14_batch
+from socialrsi.phase14.runner import (
+    STAGE1_MANIFEST_PATH, STAGE1_NAME, build_preview_and_budget, load_phase14_manifest, run_phase14_batch,
+)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Phase 14 runner & analyzer (defaults to zero-call preview).")
     parser.add_argument("--run-id", default="p14_r1", help="Run directory name under phase14/runs/.")
-    parser.add_argument("--stage", default="all88", choices=["smoke16", "remaining72", "all88"], help="Stage slice.")
+    parser.add_argument("--stage", default="all88", choices=["smoke16", "remaining72", "all88", STAGE1_NAME], help="Stage slice.")
     parser.add_argument("--manifest", default=None, help="Optional path to phase14_manifest.json.")
+    parser.add_argument("--arm", action="append", help="Run only the specified arm(s); repeat to select several.")
+    parser.add_argument("--model", help="Override the evaluated model only.")
+    parser.add_argument("--reasoning-effort", help="Override evaluated reasoning effort (use 'none' to disable).")
+    parser.add_argument("--no-progress", action="store_true", help="Suppress per-episode progress on stderr.")
     parser.add_argument("--concurrency", type=int, default=16, help="Initial global worker concurrency.")
     parser.add_argument("--max-concurrency", type=int, default=24, help="Upper adaptive concurrency cap.")
     parser.add_argument("--docker-concurrency", type=int, default=6, help="Max concurrent Docker sandboxes.")
@@ -66,15 +73,24 @@ def main() -> int:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
-    manifest_path = Path(args.manifest) if args.manifest else None
+    manifest_path = Path(args.manifest) if args.manifest else (
+        STAGE1_MANIFEST_PATH if args.stage == STAGE1_NAME else None
+    )
+    overrides = {"arms_filter": args.arm, "model_override": args.model}
+    if args.reasoning_effort is not None:
+        overrides["reasoning_effort_override"] = args.reasoning_effort
     if args.preview or not args.execute:
-        manifest = load_phase14_manifest(manifest_path)
+        try:
+            manifest = load_phase14_manifest(manifest_path)
+        except FileNotFoundError as exc:
+            parser.error(str(exc))
         preview = build_preview_and_budget(
             manifest,
             stage=args.stage,
             concurrency=args.concurrency,
             docker_concurrency=args.docker_concurrency,
             root=ROOT_DIR,
+            **overrides,
         )
         print(json.dumps({"mode": "preview_only", **preview}, indent=2, ensure_ascii=False))
         return 0
@@ -89,6 +105,8 @@ def main() -> int:
         docker_concurrency=args.docker_concurrency,
         max_budget_usd=args.max_budget,
         execute=True,
+        show_progress=not args.no_progress,
+        **overrides,
     )
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0

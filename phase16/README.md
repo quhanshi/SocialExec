@@ -69,3 +69,23 @@ uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py summary phase16/r
 - 在固定上游 CI 版本，用固定模型响应和测试沙箱跑通原生整局入口；用真实标准库程序验证 native 工具与程序路径的五项等价输出。
 - 覆盖只见本席消息、跨局隔离、跨轮文件消融、混合接口、沙箱失败处理和不改写正式发言。云机器无 Docker CLI；真 Docker 的无 API 冒烟请按上面命令在本机补跑。
 - 未调用任何付费模型；未带旧实验数据和历史转录。
+
+### Coexistence with the local Phase 14 text control
+
+This branch keeps the Phase 16 driver/addendum injection points and the local
+Phase 14 text-review protocol, usage accounting, model/arm controls and UTF-8
+episode I/O. Phase 16 still takes its episode schedule from the original Phase
+14 manifest, not from the text-control pilot.
+
+The original Stage 1 inputs were not included with the two Python files. To
+replay it, supply its original `phase14/data/stage1_text22.json` and episode
+directories (including their checker definitions). When the local arm was
+registered in a separate config file, copy its exact name and permission note
+into the manifest as `text_control_arm` and `text_control_interface_note`.
+Do not substitute a new scenario list or guess the original note. Preview
+without model calls before deciding to execute:
+
+    uv run --no-sync python -X utf8 phase14/scripts/run_phase14.py --stage stage1_text22 --preview
+
+This is distinct from the Phase 16 smoke and requires no changes to your
+existing Phase 14 working copy.
