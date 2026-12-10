@@ -11,6 +11,8 @@ from contextlib import contextmanager
 import re
 import sys
 import time
+import os
+import traceback
 
 from tqdm import tqdm
 
@@ -119,15 +121,15 @@ def run_lock(run_dir):
 
 
 def verify_ci_tasks(tasks, root):
-    ci.ensure_ci_on_path(root)
-    from collab_intel.harness.episode import load_episode
+    # Preflight runs before gateway setup. Do not import CI here: its llm and
+    # judges modules read the gateway/rater environment at import time.
     seen = {}
     for t in tasks:
         key = (t.scenario_rel_path, t.version)
         if key in seen:
             continue
         folder = root / t.scenario_rel_path
-        meta, _, _ = load_episode(folder)
+        meta, _, _ = ci._load_utf8_episode(folder)
         if t.version not in meta.get("versions", []):
             raise ValueError(f"Unsupported version: {t.scenario_id}/{t.version}")
         if meta.get("environment") == "sandbox":
@@ -139,6 +141,55 @@ def verify_ci_tasks(tasks, root):
         files = list(folder.glob("*.yaml")) + list(folder.glob("*.json"))
         seen[key] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
     return {f"{path}::{version}": hashes for (path, version), hashes in seen.items()}
+
+
+def validate_ci_routes():
+    """Check the real imported CI configuration before making any paid requests."""
+    from collab_intel.harness import judges, llm
+
+    expected = json.loads(os.environ["HARNESS_OPENAI_COMPAT"])
+    judge = os.environ["HARNESS_JUDGE_MODEL"]
+    for alias in ("p14-partner", judge):
+        if alias not in expected or llm.OPENAI_COMPAT.get(alias) != expected[alias]:
+            raise RuntimeError(
+                f"CI route {alias!r} is not initialized. Start a fresh Python process "
+                "and initialize the gateway before importing the CI harness."
+            )
+    for attr, env_name in (("JUDGE_MODEL", "HARNESS_JUDGE_MODEL"),
+                           ("SECOND_RATER", "HARNESS_SECOND_RATER"),
+                           ("TIEBREAK_RATER", "HARNESS_TIEBREAK_RATER")):
+        if getattr(judges, attr) != os.environ[env_name]:
+            raise RuntimeError(f"CI judge {attr} is not initialized; start a fresh Python process.")
+
+
+def record_attempt_error(run_dir, item, exc, *, secrets=(), show_progress=True):
+    """Persist errors immediately, including retries; redact configured keys."""
+    task = item["task"]
+
+    def redact(value):
+        for secret in secrets:
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+        return value
+
+    message = redact(str(exc))
+    record = {
+        "ts": time.time(),
+        "record_key": task.record_key,
+        "model": task.model,
+        "reasoning_effort": task.reasoning_effort,
+        "arm": task.arm,
+        "attempt": item.get("_attempts", 0) + 1,
+        "error_type": type(exc).__name__,
+        "status_code": getattr(exc, "status_code", None),
+        "error": message,
+        "traceback": redact(traceback.format_exc()),
+    }
+    ci.append_jsonl_atomic(run_dir / "attempt_errors.jsonl", record)
+    if show_progress:
+        # tqdm.write serializes terminal writes from concurrent workers.
+        tqdm.write(f"[Phase16 {run_dir.name}] {task.record_key} attempt={record['attempt']} "
+                   f"{record['error_type']}: {message[:400]}", file=sys.stderr)
 
 
 def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concurrency=24,
@@ -192,6 +243,7 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
                     "run_dir": str(run_dir)}
         default_creds, by_model = load_gateway_credentials(root)
         ci.setup_phase14_ci_env(usage_log=usage, root=root, creds=default_creds)
+        validate_ci_routes()
         scheduler = AdaptivePoolScheduler(
             initial_concurrency=initial_concurrency, max_concurrency=max_concurrency,
             docker_max_concurrency=docker_concurrency, max_budget_usd=remaining,
@@ -202,9 +254,15 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
             condition = CONDITIONS[task.arm]
             driver = partial(Phase16Driver, library_image=image if condition.library else None)
             creds = by_model.get(task.model, default_creds)
-            rec = ci.run_single_phase14_task(task, run_dir=run_dir, creds=creds, root=root,
-                docker_semaphore=scheduler.docker_semaphore, driver_factory=driver, budget=budget,
-                addendum_override=condition.addendum(task.skill_family))
+            try:
+                rec = ci.run_single_phase14_task(task, run_dir=run_dir, creds=creds, root=root,
+                    docker_semaphore=scheduler.docker_semaphore, driver_factory=driver, budget=budget,
+                    addendum_override=condition.addendum(task.skill_family))
+            except Exception as exc:
+                record_attempt_error(run_dir, item, exc,
+                    secrets=(default_creds.api_key, *(c.api_key for c in by_model.values())),
+                    show_progress=show_progress)
+                raise
             ci.append_jsonl_atomic(out, rec)
             return rec
 

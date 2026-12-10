@@ -287,6 +287,7 @@ def test_phase16_routes_only_evaluated_seat_to_matching_profile(tmp_path, monkey
     monkeypatch.setattr(runner, "preview", lambda *_, **__: {"missing_scenarios": []})
     monkeypatch.setattr(runner, "verify_ci_tasks", lambda *_: {})
     harness, evaluated = [], {}
+    monkeypatch.setattr(runner, "validate_ci_routes", lambda: harness and None)
 
     def fake_ci_setup(**kwargs):
         harness.append(kwargs["creds"])
@@ -381,3 +382,47 @@ def test_scheduler_progress_tracks_retries_and_final_errors():
     assert last["completed"] == 1 and last["errors"] == 1
     assert last["pending"] == last["active"] == 0
     assert last["rate_limits"] == last["retries"] == 1
+
+
+def test_phase16_preflight_does_not_import_ci(tmp_path, monkeypatch):
+    import builtins
+    import json
+    from types import SimpleNamespace
+    from socialrsi.phase16 import runner
+
+    folder = tmp_path / "scenario"
+    folder.mkdir()
+    (folder / "episode.yaml").write_text(
+        "versions: [control]\nseats:\n  - name: Agent\n  - name: Partner\n",
+        encoding="utf-8",
+    )
+    (folder / "record.json").write_text("{}", encoding="utf-8")
+    original_import = builtins.__import__
+
+    def guard(name, *args, **kwargs):
+        if name.startswith("collab_intel"):
+            raise AssertionError("CI imported before gateway setup")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guard)
+    task = SimpleNamespace(scenario_rel_path="scenario", scenario_id="scenario", version="control")
+    result = runner.verify_ci_tasks([task], tmp_path)
+    assert "scenario::control" in result
+
+
+def test_phase16_records_attempt_error_immediately_and_redacts_keys(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from socialrsi.phase16.runner import record_attempt_error
+
+    task = SimpleNamespace(record_key="ep", model="qwen4-max", reasoning_effort="low", arm="A5_library")
+    try:
+        raise ValueError("unknown provider: p14-partner; token=private-key")
+    except ValueError as exc:
+        record_attempt_error(tmp_path, {"task": task, "_attempts": 1}, exc,
+                             secrets=("private-key",), show_progress=False)
+    raw = (tmp_path / "attempt_errors.jsonl").read_text(encoding="utf-8")
+    row = json.loads(raw)
+    assert row["record_key"] == "ep" and row["attempt"] == 2
+    assert row["error_type"] == "ValueError" and "p14-partner" in row["traceback"]
+    assert "private-key" not in raw

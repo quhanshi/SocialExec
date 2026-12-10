@@ -111,3 +111,10 @@ existing Phase 14 working copy.
 `run` 默认在 stderr 显示 tqdm 进度条（stdout 保留最终 JSON），包含已处理/总局数、耗时、ETA、已完成局数、最终错误数、在途/目标并发、等待队列、整局重试次数、调度器收到的 429 次数、剩余冷却秒数。请求客户端内部自行消化的 429 不计入此数字。进度含已经续跑跳过的完成局，最终错误也计入已处理进度，但不计入 done。可用 `--no-progress` 关闭。
 
 本次进度改动仍会改变冻结清单中的代码指纹；旧版本已开始的 run 请继续用旧版本完成，不要为显示进度而中断并混用版本。
+
+
+### Gateway preflight and retry diagnostics
+
+CI scenario validation uses the local UTF-8 YAML/JSON loader, avoiding import of the upstream harness before gateway environment setup. The actual partner/judge routing and judge aliases are checked before paid execution. Always start a fresh Python process for each run.
+
+Each failed episode attempt is written immediately to `attempt_errors.jsonl` with its model, arm, effort, attempt number, exception type, message and traceback (configured API keys redacted). When progress is enabled, a short error line also appears in the terminal. This log is separate from completed episode results and is retained even if a batch is interrupted. Use a new run ID after updating from an earlier code fingerprint.
