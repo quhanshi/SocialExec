@@ -9,6 +9,37 @@ IMPORT_EXAMPLE = (
     "import sys; sys.path.insert(0, '/opt/socialexec/library'); "
     "from socialexec_library.session import Session; s=Session()"
 )
+RAW_QUICKSTART = (
+    IMPORT_EXAMPLE + "\n"
+    "Read library docs via run_python, not workspace_read: print(open('/opt/socialexec/library/README.md').read()). "
+    "Use print(s.state_query()) for visible message IDs. "
+    "Examples on s: state_update(updates=[dict(op='add',kind='offer',actor='Partner',subject='meeting',key='slot',value='15:00',source_msg_id='M0001')]); "
+    "solve_options(mode='integer_split',params={'items':{'A':3},'self_values':{'A':5},'partner_values':{'A':2}}); "
+    "solve_options(mode='options',params={'issues':{'slot':{'AM':[10,8],'PM':[4,12]}}}); "
+    "solve_options(mode='schedule',params={'start_place':'Hub','start_time':'09:00','travel_minutes':{'Hub':{'P':10}},"
+    "'tasks':[{'name':'T','place':'P','window':['09:00','10:00'],'duration_min':20,'required':True}]}); "
+    "check_draft(draft_message='Please confirm.',planned_action='ask'); "
+    "simulate_branches(actions=[{'name':'ask','kind':'ask_and_wait'}],hypotheses=[{'hypothesis_id':'H1','partner_reaction':'counter'}]). "
+    "Use print(s.method(...)) to see the result. Examples are synthetic, not task facts. "
+    "Reuse existing components when useful; write new code only for unmet needs. No tool use is mandatory."
+)
+EASY_QUICKSTART = (
+    "Ready-to-use Python library. No path setup or installation needed. "
+    "Use run_python(code=\"from socialexec import Session; s=Session(); s.state().show()\") "
+    "to inspect entries and visible message IDs. Use one Session per execution. "
+    "workspace_read(path='@library/QUICKSTART.md') reads copy-ready examples. "
+    "run_python(script_path='@library/examples/inspect_state.py') directly inspects current visible state. "
+    "Common methods on s: record(kind='offer',actor='Partner',subject='meeting',key='slot',value='15:00',source='M0001'); "
+    "solve_allocation(items={'A':3},self_values={'A':5},partner_values={'A':2}); "
+    "solve_choices(issues={'slot':{'AM':[10,8],'PM':[4,12]}}); "
+    "solve_schedule(start_place='Hub',start_time='09:00',travel_minutes={'Hub':{'P':10}},"
+    "tasks=[{'name':'T','place':'P','window':['09:00','10:00'],'duration_min':20,'required':True}]); "
+    "review('Please confirm.',planned_action='ask'); "
+    "compare(actions=[{'name':'ask','kind':'ask_and_wait'}],hypotheses=[{'hypothesis_id':'H1','partner_reaction':'counter'}]). "
+    "Each convenience method returns a dict-like result: append .show() for concise output; index for full fields. "
+    "Examples are synthetic, not task facts. Keep unknown values unknown; never invent message IDs. "
+    "Reuse existing components when useful; write new code only for unmet needs. No tool use is mandatory."
+)
 WORKSPACE_GUIDE = (
     "When useful, maintain changing facts, commitments, open questions and plans in your private workspace. "
     "Inspect and update earlier work rather than recreating it. Do not write files just to satisfy a quota."
@@ -38,6 +69,8 @@ class Condition:
     guidance: str = "none"
     persist: bool = True
     dynamic_inventory: bool = False
+    easy_library: bool = False
+    quickstart: bool = False
 
     def spec(self) -> Phase14ArmSpec:
         names = (*FILES,) if self.files else ()
@@ -58,8 +91,12 @@ class Condition:
                         ("are retained this episode." if self.persist else "are reset at each new round."))
         if self.python:
             note.append("run_python executes Python in an offline container. No interpreter state persists between calls.")
-        if self.library:
+        if self.easy_library:
+            note.append(EASY_QUICKSTART)
+        elif self.library:
             note.append(f"Read-only preset Python capabilities are available at {LIBRARY_ROOT}. See README.md.")
+            if self.quickstart:
+                note.append(RAW_QUICKSTART)
         if self.guidance != "none":
             note.append(GUIDES[self.guidance])
         if self.dynamic_inventory:
@@ -90,5 +127,9 @@ CONDITIONS = {
         Condition("A11_empty_guided_inventory", python=True, guidance="guide", dynamic_inventory=True),
         Condition("A12_notes_guided", guidance="guide"),
         Condition("C3_empty_round_local", python=True, persist=False),
+        Condition("A13_library_quickstart", python=True, library=True, quickstart=True),
+        Condition("A14_easy_library", python=True, library=True, easy_library=True),
+        Condition("A15_easy_guided", python=True, library=True, easy_library=True,
+                  guidance="guide", dynamic_inventory=True),
     )
 }

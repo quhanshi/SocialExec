@@ -118,3 +118,29 @@ existing Phase 14 working copy.
 CI scenario validation uses the local UTF-8 YAML/JSON loader, avoiding import of the upstream harness before gateway environment setup. The actual partner/judge routing and judge aliases are checked before paid execution. Always start a fresh Python process for each run.
 
 Each failed episode attempt is written immediately to `attempt_errors.jsonl` with its model, arm, effort, attempt number, exception type, message and traceback (configured API keys redacted). When progress is enabled, a short error line also appears in the terminal. This log is separate from completed episode results and is retained even if a batch is interrupted. Use a new run ID after updating from an earlier code fingerprint.
+
+
+### Low-friction executable library
+
+A13_library_quickstart uses the original image/API with complete prompt examples.
+A14_easy_library uses a separate image with direct import, convenience APIs,
+concise results, and allowlisted documentation and executable examples.
+A15_easy_guided adds optional workspace guidance and dynamic file metadata.
+Old A5/A6/B conditions keep their existing prompt, docs, and library bundle.
+The wrappers reuse the existing algorithms and journal. They do not invent
+facts, assign evidence automatically, or predict actual partner reactions.
+
+Build and zero-API smoke (both variants by default):
+
+    uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py build-image
+    uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py smoke
+
+Use --variant easy to build/test only the new image. Use fresh run IDs.
+Suggested next comparison, matching the previous 12-call budget:
+
+    uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py preview --stage all88 --arms A1_skill A2_notes A6_guided A11_empty_guided_inventory A13_library_quickstart A14_easy_library A15_easy_guided --models deepseek-v4.1-flash-1017 --efforts low high --tool-budget 12
+
+Add A5_library/A8_native_exec for same-batch baselines. Summary now includes
+inline code characters, execution errors, document reads, observed library-use
+episodes, executions until first observed library use, and token usage.
+A14 versus A13 is a bundled usability intervention, not a pure API-only contrast.

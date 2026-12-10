@@ -48,6 +48,7 @@ class Phase16Driver(Phase14TurnDriver):
             executor = LibraryExecutor(docker, self, with_library=self.condition.library)
         self.workspace = Phase16Workspace(arm=workspace_arm, episode_id=old.episode_id,
                                           role_name=old.role_name, budget=old.budget, executor=executor)
+        self.workspace.easy_library = self.condition.easy_library
 
     def _workspace_prompt_suffix(self) -> str:
         if not self.condition.dynamic_inventory:

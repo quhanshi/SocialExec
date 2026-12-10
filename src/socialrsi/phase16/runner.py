@@ -99,6 +99,8 @@ def preview(tasks, root=ROOT, *, budget=FROZEN_BUDGET):
         seen[t.arm] = seen.get(t.arm, 0) + 1
     return {
         "phase": 16, "episodes": len(tasks), "arms": seen, "library_sha256": fingerprint_bundle(),
+        **({"easy_library_sha256": fingerprint_bundle(easy=True)}
+           if any(CONDITIONS[t.arm].easy_library for t in tasks) else {}),
         "missing_scenarios": sorted({t.scenario_rel_path for t in tasks
                                      if not (root / t.scenario_rel_path / "episode.yaml").is_file()}),
         "estimate_usd_legacy_unvalidated": round(sum(t.est_cost_usd for t in tasks), 4),
@@ -208,8 +210,9 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
         status = check_docker_sandbox_ready(FROZEN_BUDGET.docker_image)
         if not status["ready"]:
             raise DockerSandboxUnavailableError(status["reason"])
-    image = require_library_image() if any(CONDITIONS[t.arm].library for t in tasks) else None
-    frozen.update({"library_image_id": image, "code": code_hashes(),
+    image = require_library_image() if any(CONDITIONS[t.arm].library and not CONDITIONS[t.arm].easy_library for t in tasks) else None
+    easy_image = require_library_image(easy=True) if any(CONDITIONS[t.arm].easy_library for t in tasks) else None
+    frozen.update({"library_image_id": image, "easy_library_image_id": easy_image, "code": code_hashes(),
                    "ci_scenarios": verify_ci_tasks(tasks, root),
                    "addenda_hashes": {f"{t.arm}/{t.skill_family}": hashlib.sha256(
                        CONDITIONS[t.arm].addendum(t.skill_family).encode()).hexdigest() for t in tasks}})
@@ -252,7 +255,8 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
         def worker(item):
             task = item["task"]
             condition = CONDITIONS[task.arm]
-            driver = partial(Phase16Driver, library_image=image if condition.library else None)
+            selected_image = easy_image if condition.easy_library else (image if condition.library else None)
+            driver = partial(Phase16Driver, library_image=selected_image)
             creds = by_model.get(task.model, default_creds)
             try:
                 rec = ci.run_single_phase14_task(task, run_dir=run_dir, creds=creds, root=root,

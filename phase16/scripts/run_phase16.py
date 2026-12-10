@@ -35,19 +35,29 @@ def main():
             c.add_argument("--max-concurrency", type=int, default=24)
             c.add_argument("--docker-concurrency", type=int, default=6)
             c.add_argument("--no-progress", action="store_true", help="Disable live stderr progress")
-    cmd.add_parser("build-image")
-    cmd.add_parser("smoke", help="Run a fixed synthetic program in the real Docker image; zero API calls")
+    build = cmd.add_parser("build-image")
+    build.add_argument("--variant", choices=("raw", "easy", "both"), default="both")
+    smoke = cmd.add_parser("smoke", help="Run fixed synthetic programs in Docker; zero API calls")
+    smoke.add_argument("--variant", choices=("raw", "easy", "both"), default="both")
     s = cmd.add_parser("summary")
     s.add_argument("episodes", type=Path)
     args = p.parse_args()
     try:
         if args.command == "build-image":
-            data = {"image": build_library_image()}
+            data = {}
+            if args.variant in ("raw", "both"):
+                data["image"] = build_library_image()
+            if args.variant in ("easy", "both"):
+                data["easy_image"] = build_library_image(easy=True)
         elif args.command == "summary":
             data = summarize(args.episodes)
         elif args.command == "smoke":
-            from socialrsi.phase16.smoke import smoke_image
-            data = smoke_image()
+            from socialrsi.phase16.smoke import smoke_image, smoke_easy_image
+            data = {}
+            if args.variant in ("raw", "both"):
+                data.update(smoke_image())
+            if args.variant in ("easy", "both"):
+                data.update(smoke_easy_image())
         else:
             source = runner.ci.load_phase14_manifest(args.source_manifest)
             tasks = runner.plan(source=source, stage=args.stage, arms=args.arms,

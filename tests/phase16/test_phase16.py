@@ -426,3 +426,55 @@ def test_phase16_records_attempt_error_immediately_and_redacts_keys(tmp_path):
     assert row["record_key"] == "ep" and row["attempt"] == 2
     assert row["error_type"] == "ValueError" and "p14-partner" in row["traceback"]
     assert "private-key" not in raw
+
+
+def test_easy_bundle_keeps_raw_baseline_and_supports_convenience_methods(tmp_path, monkeypatch):
+    from socialrsi.phase16.sandbox import fingerprint_bundle
+    raw = bundle_files()
+    easy = bundle_files(easy=True)
+    assert all(easy[k] == v for k, v in raw.items())
+    assert "socialexec/__init__.py" not in raw
+    assert fingerprint_bundle() != fingerprint_bundle(easy=True)
+    for rel, content in easy.items():
+        dest = tmp_path / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    from socialexec import Session as EasySession
+    n = driver(client=object())
+    sync(n)
+    d = export_context(n.ledger, n.solver, n.simulator)
+    s = EasySession(json.loads(json.dumps(d)), tmp_path / JOURNAL)
+    expected = Session(json.loads(json.dumps(d)))
+    assert not s.record(kind="offer", actor="Partner", subject="meeting", key="slot",
+                        value="15:00", source="made-up")["ok"]
+    assert canonical(s.record(kind="offer", actor="Partner", subject="meeting", key="slot",
+                              value="15:00", source="M0001")) == canonical(expected.state_update([OFFER]))
+    assert canonical(s.state(kind="offer")) == canonical(expected.state_query(kind="offer"))
+    assert canonical(s.solve_choices(issues=SOLVE["params"]["issues"])) == canonical(expected.solve_options(**SOLVE))
+    alloc = dict(items={"A":3},self_values={"A":5},partner_values={"A":2})
+    assert canonical(s.solve_allocation(**alloc)) == canonical(expected.solve_options(mode="integer_split",params=alloc))
+    sched = dict(start_place="Hub",start_time="09:00",travel_minutes={"Hub":{"P":10}},
+                 tasks=[dict(name="T",place="P",window=["09:00","10:00"],duration_min=20,required=True)])
+    assert canonical(s.solve_schedule(**sched)) == canonical(expected.solve_options(mode="schedule",params=sched,objective="schedule_best"))
+    assert canonical(s.review("Please confirm", planned_action="ask")) == canonical(expected.check_draft(draft_message="Please confirm",planned_action="ask"))
+    assert canonical(s.compare(actions=ACTIONS,hypotheses=HYPOTHESES)) == canonical(expected.simulate_branches(actions=ACTIONS,hypotheses=HYPOTHESES))
+    assert "M0001" in s.state().summary()
+    assert "SECRET-HIDDEN" not in s.state().summary()
+    assert len(s.state().summary()) <= 2800
+    assert json.loads((tmp_path / JOURNAL).read_text())["events"]
+    assert not CONDITIONS["A13_library_quickstart"].easy_library
+    assert CONDITIONS["A14_easy_library"].easy_library
+
+
+def test_easy_document_alias_and_example_run(tmp_path):
+    d = driver("A14_easy_library",client=object(),sandbox_executor=FixedFixtureDocker(tmp_path))
+    sync(d)
+    w = d.workspace
+    w.begin_round(1)
+    assert w.read_file("@library/QUICKSTART.md")["library_document"]
+    assert not w.read_file("@library/../_phase16_context.json")["ok"]
+    assert not w.write_file("@library/QUICKSTART.md","overwrite")["ok"]
+    assert w.run_python(script_path="@library/examples/inspect_state.py")["ok"]
+    plain = driver("A5_library",client=object(),sandbox_executor=object())
+    assert not plain.workspace.read_file("@library/QUICKSTART.md")["ok"]

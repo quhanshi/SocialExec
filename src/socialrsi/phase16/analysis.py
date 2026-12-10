@@ -27,9 +27,11 @@ def summarize(path: Path) -> dict:
         stat["episodes"] += 1
         stat["strict_pass"] += int(rec["pass"] is True)
         stat["pass_missing"] += int(rec["pass"] is None)
-        for k in ("prompt_tokens", "completion_tokens", "total_ci_cost_usd"):
+        for k in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "inner_llm_calls", "total_ci_cost_usd"):
             stat[k] += rec.get(k) or 0
         reused = False
+        used_library = False
+        exec_count = 0
         for t in rec["turns_trace"]:
             stat["turns"] += 1
             stat["fallback_turns"] += int(t.get("fallback_used", False))
@@ -38,13 +40,23 @@ def summarize(path: Path) -> dict:
                     stat["budget_exhausted_tool_attempts"] += 1
                     continue
                 stat["tool_" + e["tool"]] += 1
+                if e["tool"] == "workspace_read":
+                    stat["workspace_read_errors"] += int(not e.get("ok", True))
+                    stat["library_doc_reads"] += int(bool((e.get("output") or {}).get("library_document")))
                 if e["tool"] == "run_python":
+                    exec_count += 1
                     stat["python_calls"] += 1
+                    code = str((e.get("input") or {}).get("code") or "")
+                    stat["inline_python_chars"] += len(code)
+                    stat["python_errors"] += int(not e.get("ok"))
                     stat["python_ok"] += int(bool(e.get("ok")))
                     data = e.get("output") or {}
                     lib = data.get("library") or {}
                     calls = lib.get("guest_reported_calls") or {}
                     if calls:
+                        if not used_library:
+                            stat["execs_until_first_observed_library_use_sum"] += exec_count
+                            used_library = True
                         stat["observed_library_execs"] += 1
                         stat["observed_multi_operation_execs"] += int(len(calls) > 1)
                         for name, n in calls.items():
@@ -59,6 +71,7 @@ def summarize(path: Path) -> dict:
                 if e["tool"] in ("workspace_read", "run_python"):
                     reused |= bool((e.get("output") or {}).get("reused_from_earlier_round"))
         stat["episodes_with_explicit_reuse"] += int(reused)
+        stat["episodes_with_observed_library_use"] += int(used_library)
     comparisons = [("A5_library", "A4_native"), ("A5_library", "A8_native_exec"),
                    ("A6_guided", "A5_library"), ("A7_hybrid", "A8_native_exec"),
                    ("A5_library", "A3_empty"), ("C1_persistent", "C0_round_local"),
@@ -68,7 +81,14 @@ def summarize(path: Path) -> dict:
                    ("A11_empty_guided_inventory", "A10_empty_inventory"),
                    ("A12_notes_guided", "A2_notes"), ("A9_empty_guided", "A12_notes_guided"),
                    ("A3_empty", "C3_empty_round_local"),
-                   ("B9_combined_inventory", "B6_combined")]
+                   ("B9_combined_inventory", "B6_combined"),
+                   ("A13_library_quickstart", "A5_library"),
+                   ("A14_easy_library", "A13_library_quickstart"),
+                   ("A14_easy_library", "A5_library"),
+                   ("A14_easy_library", "A8_native_exec"),
+                   ("A15_easy_guided", "A14_easy_library"),
+                   ("A15_easy_guided", "A11_empty_guided_inventory"),
+                   ("A14_easy_library", "A1_skill")]
     comparisons += [(name, "B0_none") for name in (
         "B1_inventory", "B2_guide", "B3_templates", "B4_catalog", "B5_examples",
         "B6_combined", "B7_check", "B8_dynamic_inventory", "B9_combined_inventory")]

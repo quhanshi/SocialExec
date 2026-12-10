@@ -23,18 +23,22 @@ IMAGE_LABEL = "org.socialexec.phase16.library.sha256"
 OPERATIONS = {"state_update", "simulate_branches"} | {"state_query", "solve_options", "check_draft"}
 
 
-def bundle_files() -> dict[str, bytes]:
+def bundle_files(*, easy=False) -> dict[str, bytes]:
     """Use the same actual Phase 14 source files as the native tools, no data or secrets."""
     out = {"socialrsi/__init__.py": b"", "socialrsi/phase14/__init__.py": b""}
     out.update({f"socialrsi/phase14/{f}": (SRC / "socialrsi/phase14" / f).read_bytes() for f in PHASE14})
     folder = SRC / "socialrsi/phase16/library"
     out.update({f"socialexec_library/{f}": (folder / f).read_bytes() for f in ("__init__.py", "session.py")})
     out.update({f: (folder / f).read_bytes() for f in ("README.md", "guide.md")})
+    if easy:
+        out["socialexec/__init__.py"] = (folder / "easy.py").read_bytes()
+        for rel in ("QUICKSTART.md", "examples/inspect_state.py", "examples/demo_solvers.py"):
+            out[rel] = (folder / rel).read_bytes()
     return out
 
 
-def fingerprint_bundle() -> str:
-    entries = {p: hashlib.sha256(b).hexdigest() for p, b in bundle_files().items()}
+def fingerprint_bundle(*, easy=False) -> str:
+    entries = {p: hashlib.sha256(b).hexdigest() for p, b in bundle_files(easy=easy).items()}
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -47,11 +51,11 @@ def inspect_image(image: str) -> dict:
         raise DockerSandboxUnavailableError(f"Required local image {image!r} unavailable: {exc}") from exc
 
 
-def image_name() -> str:
-    return "socialexec-phase16:" + fingerprint_bundle()[:20]
+def image_name(*, easy=False) -> str:
+    return "socialexec-phase16:" + fingerprint_bundle(easy=easy)[:20]
 
 
-def build_library_image() -> str:
+def build_library_image(*, easy=False) -> str:
     # Pin a locally available base, and build from an allowlisted temporary context.
     base = inspect_image(FROZEN_BUDGET.docker_image)
     base_id = base["Id"]
@@ -59,25 +63,32 @@ def build_library_image() -> str:
         raise ValueError("Docker did not return an immutable base ID")
     with tempfile.TemporaryDirectory(prefix="phase16-build-") as d:
         folder = Path(d)
-        for rel, data in bundle_files().items():
+        for rel, data in bundle_files(easy=easy).items():
             dest = folder / "library" / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
         # Use the same local base tag as the legacy sandbox, then verify it did not move.
+        # A system-site .pth works with the executor's python3 -I, unlike PYTHONPATH.
+        install = ""
+        if easy:
+            install = ("USER root\n"
+                       "RUN python3 -c \"import site,pathlib; pathlib.Path(site.getsitepackages()[0],"
+                       "'socialexec.pth').write_text('/opt/socialexec/library'+chr(10))\"\n"
+                       "RUN python3 -I -B -c \"from socialexec import Session\"\n")
         (folder / "Dockerfile").write_text(
             f"FROM {FROZEN_BUDGET.docker_image}\n"
-            f'LABEL {IMAGE_LABEL}="{fingerprint_bundle()}"\n'
-            "COPY library/ /opt/socialexec/library/\n", encoding="utf-8")
-        subprocess.run(["docker", "build", "--pull=false", "--network=none", "-t", image_name(), str(folder)],
+            f'LABEL {IMAGE_LABEL}="{fingerprint_bundle(easy=easy)}"\n'
+            "COPY library/ /opt/socialexec/library/\n" + install, encoding="utf-8")
+        subprocess.run(["docker", "build", "--pull=false", "--network=none", "-t", image_name(easy=easy), str(folder)],
                        check=True, timeout=180)
     if inspect_image(FROZEN_BUDGET.docker_image)["Id"] != base_id:
         raise DockerSandboxUnavailableError("Base tag changed during build; rerun before using this image")
-    return image_name()
+    return image_name(easy=easy)
 
 
-def require_library_image() -> str:
-    info = inspect_image(image_name())
-    if (info.get("Config", {}).get("Labels") or {}).get(IMAGE_LABEL) != fingerprint_bundle():
+def require_library_image(*, easy=False) -> str:
+    info = inspect_image(image_name(easy=easy))
+    if (info.get("Config", {}).get("Labels") or {}).get(IMAGE_LABEL) != fingerprint_bundle(easy=easy):
         raise DockerSandboxUnavailableError("Phase 16 library image does not match the checkout; run build-image")
     return info["Id"]
 
@@ -175,13 +186,35 @@ class LibraryExecutor:
 
 
 class Phase16Workspace(Phase13Workspace):
+    easy_library = False
+    _readable_library = ("QUICKSTART.md", "README.md", "guide.md",
+                         "examples/inspect_state.py", "examples/demo_solvers.py")
+
+    def read_file(self, path):
+        if self.easy_library and path.startswith("@library/"):
+            self.stats.read_count += 1
+            rel = path[len("@library/"):]
+            if rel not in self._readable_library:
+                return {"ok": False, "error": "Unknown library document; read @library/QUICKSTART.md"}
+            content = bundle_files(easy=True)[rel].decode("utf-8")
+            limit = min(4000, self.budget.max_tool_output_chars)
+            return {"ok": True, "path": path, "library_document": True,
+                    "content": content[:limit], "truncated": len(content) > limit}
+        return super().read_file(path)
+
     def run_python(self, *, code=None, script_path=None, timeout_s=None):
+        if self.easy_library and script_path and script_path.startswith("@library/"):
+            rel = script_path[len("@library/"):]
+            if code is not None or rel not in ("examples/inspect_state.py", "examples/demo_solvers.py"):
+                return {"ok": False, "error": "Use an allowlisted @library example as script_path, without code."}
+            code = f"import runpy; runpy.run_path('/opt/socialexec/library/{rel}', run_name='__main__')"
+            script_path = None
         old_reuses = self.stats.reused_files_across_turns
         result = super().run_python(code=code, script_path=script_path, timeout_s=timeout_s)
         result["reused_from_earlier_round"] = self.stats.reused_files_across_turns > old_reuses
         return result
 
     def write_file(self, path, content):
-        if _reserved(path):
-            return {"ok": False, "error": "Reserved infrastructure file name"}
+        if _reserved(path) or (self.easy_library and path.startswith("@library/")):
+            return {"ok": False, "error": "Reserved infrastructure or read-only library file name"}
         return super().write_file(path, content)
