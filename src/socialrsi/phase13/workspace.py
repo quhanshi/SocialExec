@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import io
 import json
 import posixpath
+import shlex
 import subprocess
 import tarfile
 from typing import Any
@@ -170,6 +171,13 @@ class DockerPythonExecutor:
     def __init__(self, budget: Phase13BudgetConfig = FROZEN_BUDGET) -> None:
         self.budget = budget
 
+    def _check_ready(self) -> dict[str, Any]:
+        return check_docker_sandbox_ready(self.budget.docker_image)
+
+    def _extraction_policy(self, path: str) -> str:
+        """Standard workspace data by default; subclasses can skip/archive reserved files."""
+        return "workspace"
+
     def execute(
         self,
         *,
@@ -178,7 +186,7 @@ class DockerPythonExecutor:
         script_path: str | None = None,
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        status = check_docker_sandbox_ready(self.budget.docker_image)
+        status = self._check_ready()
         if not status.get("ready"):
             raise DockerSandboxUnavailableError(
                 f"Refusing host execution because Docker sandbox is not ready: {status.get('reason')}"
@@ -216,7 +224,7 @@ class DockerPythonExecutor:
         try:
             posture = sandbox.start()
             self._inject_raw_tar(sandbox, inject_payload)
-            cmd = f"PYTHONDONTWRITEBYTECODE=1 python3 -I {target_rel}"
+            cmd = f"python3 -I -B {shlex.quote('./' + target_rel)}"
             exec_res = sandbox.exec_bash(cmd, timeout_s=t_lim, max_output_chars=self.budget.max_tool_output_chars)
             extracted = self._extract_work_tar(sandbox)
             return {
@@ -287,6 +295,7 @@ class DockerPythonExecutor:
             return {}
         out: dict[str, bytes] = {}
         total_bytes = 0
+        workspace_count = 0
         with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tf:
             for m in tf.getmembers():
                 if m.issym() or m.islnk() or not m.isreg():
@@ -298,17 +307,22 @@ class DockerPythonExecutor:
                     clean = sanitize_workspace_rel_path(raw_name, self.budget.allowed_extensions)
                 except WorkspaceValidationError:
                     continue
-                if len(out) >= self.budget.max_workspace_files:
-                    break
+                policy = self._extraction_policy(clean)
+                if policy == "skip":
+                    continue
+                if policy == "workspace" and workspace_count >= self.budget.max_workspace_files:
+                    continue
                 f = tf.extractfile(m)
                 if f is None:
                     continue
                 data = f.read()
                 if len(data) > self.budget.max_file_bytes:
                     continue
-                if total_bytes + len(data) > self.budget.max_workspace_total_bytes:
-                    continue
-                total_bytes += len(data)
+                if policy == "workspace":
+                    if total_bytes + len(data) > self.budget.max_workspace_total_bytes:
+                        continue
+                    total_bytes += len(data)
+                    workspace_count += 1
                 out[clean] = data
         return out
 

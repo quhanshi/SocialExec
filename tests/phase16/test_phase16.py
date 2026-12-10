@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+from stirrup.core.models import AssistantMessage, TokenUsage, ToolCall
+
+from socialrsi.env import ModelCredentials
+from socialrsi.phase14.config import PREBUILT_TOOL_NAMES
+from socialrsi.phase16.analysis import summarize
+from socialrsi.phase16.config import CONDITIONS
+from socialrsi.phase16.driver import Phase16Driver
+from socialrsi.phase16.library.session import CONTEXT, JOURNAL, Session, export_context
+from socialrsi.phase16.runner import ROOT, plan, preview
+from socialrsi.phase16.sandbox import LibraryExecutor, bundle_files
+
+CREDS = ModelCredentials(base_url="http://localhost:1/v1", api_key="fake", model="mock")
+OFFER = {"op": "add", "kind": "offer", "actor": "Partner", "subject": "meeting",
+         "key": "slot", "value": "15:00", "source_msg_id": "M0001"}
+SOLVE = {"mode": "options", "params": {"issues": {"slot": {"A": [10, 8], "B": [5, 5]}}}}
+ACTIONS = [{"name": "ask", "kind": "ask_and_wait", "standing_payoff": 8}]
+HYPOTHESES = [{"hypothesis_id": "H1", "partner_reaction": "counter", "reaction_payoff": 6}]
+
+
+class FakeStirrup:
+    max_tokens = 16384
+    context_window_tokens = 128000
+    model_slug = "mock"
+
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.call_logs = []
+        self.schemas = []
+
+    async def generate(self, messages, tools):
+        self.schemas.append(tuple(tools))
+        n = len(self.call_logs)
+        self.call_logs.append({"prompt_tokens": 120, "completion_tokens": 30, "truncated": False})
+        return AssistantMessage(blocks=[
+            ToolCall(call_id=f"fake{n}", name=name, arguments=json.dumps(args))
+            for name, args in [next(self.responses)]
+        ], token_usage=TokenUsage(input=120, answer=30))
+
+    async def _raw_create(self, req):
+        return {"dumped": {"choices": [{"message": {"content": "final"}, "finish_reason": "stop"}]}}
+
+
+def driver(arm="A4_native", **kwargs):
+    return Phase16Driver(arm=arm, creds=CREDS, model="mock", episode_id=kwargs.pop("episode_id", "test"),
+                         role_name="Self", all_seats=["Self", "Partner", "Third"], **kwargs)
+
+
+def sync(d):
+    d.ledger.sync_turn(round_no=1, system_prompt="You are Self. Max 4 rounds.",
+        raw_channel_messages=[
+            {"seat": "Partner", "text": "15:00 works", "round": 1},
+            {"seat": "Third", "text": "SECRET-HIDDEN", "round": 1, "recipients": ["Third", "Partner"]},
+        ])
+
+
+def canonical(x):
+    if isinstance(x, dict):
+        return {k: canonical(v) for k, v in x.items() if k not in {"elapsed_s", "elapsed_ms", "wall_time_s"}}
+    if isinstance(x, (list, tuple)):
+        return [canonical(v) for v in x]
+    return x
+
+
+def test_native_and_program_share_functions_and_filtered_state(tmp_path):
+    n = driver(client=object())
+    sync(n)
+    d = export_context(n.ledger, n.solver, n.simulator)
+    assert "SECRET-HIDDEN" not in json.dumps(d)
+    assert "fake" not in json.dumps(d)
+    s = Session(json.loads(json.dumps(d)), tmp_path / JOURNAL)
+    tool_events = []
+    native, _ = n._build_tools(tool_events=tool_events, calls_before=0,
+                               k_state={"used": 0}, fatal_sandbox_err=[])
+    native = {t.name: t for t in native}
+
+    def call(name, args):
+        t = native[name]
+        t.executor(t.parameters.model_validate(args))
+        return tool_events[-1]["output"]
+
+    calls = [
+        ("state_update", {"updates": [OFFER]}),
+        ("state_query", {"kind": "offer"}),
+        ("solve_options", SOLVE),
+        ("simulate_branches", {"actions": ACTIONS, "hypotheses": HYPOTHESES}),
+        ("check_draft", {"draft_message": "Please confirm 15:00", "planned_action": "ask"}),
+    ]
+    for name, args in calls:
+        assert canonical(getattr(s, name)(**args)) == canonical(call(name, args))
+    assert s.state_query(kind="offer")["matched_entries"][0]["value"] == "15:00"
+    assert (tmp_path / JOURNAL).is_file()
+
+
+class FixedFixtureDocker:
+    """Simulate transport only; execute prewritten trusted fixtures, never supplied code."""
+    def __init__(self, tmp_path):
+        self.temp = tmp_path
+        self.calls = 0
+
+    def execute(self, *, files, code, script_path, timeout_s):
+        assert "SECRET-HIDDEN" not in files.get(CONTEXT, b"").decode()
+        self.calls += 1
+        if self.calls == 1 and CONTEXT in files:
+            journal = self.temp / JOURNAL
+            j = Session(json.loads(files[CONTEXT]), journal)
+            j.state_update([OFFER])
+            j.solve_options(**SOLVE)
+            j.simulate_branches(actions=ACTIONS, hypotheses=HYPOTHESES)
+            return {"ok": True, "updated_files": {JOURNAL: journal.read_bytes(), CONTEXT: b"{}", "helper.py": b"print(1)"}}
+        return {"ok": True, "stdout": "1", "updated_files": {"helper.py": files.get("helper.py", b"# new")}}
+
+
+@pytest.mark.parametrize(("arm", "expected_tools"), [
+    ("A0_bare", set()), ("A4_native", set(PREBUILT_TOOL_NAMES)), ("A5_library", {"run_python"}),
+    ("A7_hybrid", set(PREBUILT_TOOL_NAMES) | {"run_python"}),
+])
+def test_interface_symmetry(arm, expected_tools):
+    d = driver(arm, client=object(), sandbox_executor=object())
+    assert set(d.registered_tool_names) - {"workspace_list", "workspace_read", "workspace_write", "submit_message"} == expected_tools
+    assert d.spec.auto_delta_summary is False
+    if arm.startswith("A0"):
+        assert set(d.registered_tool_names) == {"submit_message"}
+    if arm == "A5_library":
+        assert "state_update" not in d.registered_tool_names
+
+
+@pytest.mark.parametrize(("arm", "persistent"), [("C0_round_local", False), ("C1_persistent", True)])
+def test_workspace_lifecycle_bridge_and_independent_seats(tmp_path, arm, persistent):
+    d = driver(arm, client=object(), sandbox_executor=FixedFixtureDocker(tmp_path))
+    sync(d)
+    w = d.workspace
+    w.begin_round(1)
+    assert not w.write_file("./_phase16_context.json", "bad")["ok"]
+    first = w.run_python(code="# fixture is implemented in docker test double")
+    assert first["library"]["host_replayed_edits"] == {"state_update": 1, "simulate_branches": 1}
+    assert list(w.snapshot_files()) == ["helper.py"]
+    assert d.solver.cached_inputs["_mode"] == "options"
+    assert d.ledger.query(kind="offer")["matched_entries"][0]["value"] == "15:00"
+    assert d.simulator.hypotheses["H1"].partner_reaction == "counter"
+    w.end_round()
+    assert bool(w.snapshot_files()) is persistent
+    w.begin_round(2)
+    if persistent:
+        second = w.run_python(script_path="helper.py")
+        assert second["reused_from_earlier_round"]
+    else:
+        assert "helper.py" not in w.files
+    other = driver(arm, client=object(), episode_id="next", sandbox_executor=object())
+    assert other.workspace.snapshot_files() == {}
+    assert other.ledger.entries == {}
+
+
+def test_malformed_guest_journal_does_not_commit_partial_state():
+    n = driver(client=object())
+    sync(n)
+    bridge = LibraryExecutor(object(), n, with_library=True)
+    journal = {"events": [{"name": "state_update", "ok": True, "updates": [OFFER]},
+                          {"name": "bad", "ok": True}], "cache": {}}
+    with pytest.raises(ValueError, match="invalid library operation"):
+        bridge._commit(json.dumps(journal).encode())
+    assert not n.ledger.entries
+
+
+def test_stirrup_interface_and_actual_unchanged_submission(tmp_path):
+    client = FakeStirrup([("run_python", {"code": "# fixed fixture"}),
+                          ("submit_message", {"message": "I accept 15:00.", "planned_action": "accept"})])
+    d = driver("A5_library", client=client, sandbox_executor=FixedFixtureDocker(tmp_path))
+    t = asyncio.run(d.run_turn(outer_round=1, system_prompt="Max 4 rounds.", user_prompt="Discuss.",
+        raw_channel_messages=[{"seat": "Partner", "text": "15:00 works", "round": 1}]))
+    assert t.message_submitted == "I accept 15:00."
+    assert t.auto_delta_text is None and t.optional_tool_calls_used == 1
+    assert set(client.schemas[0]) >= {"run_python", "submit_message"}
+    assert set(client.schemas[0]).isdisjoint(PREBUILT_TOOL_NAMES)
+    assert t.tool_events[0]["result_seen_before_submit"]
+
+
+def test_allowlisted_archive_runs_in_isolated_python(tmp_path):
+    for rel, content in bundle_files().items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+    script = (
+        f"import sys; sys.path.insert(0, {str(tmp_path)!r}); "
+        "from socialexec_library.session import Session; "
+        "from socialrsi.phase14.state_ledger import StateLedger; "
+        "assert Session.__name__=='Session'; assert 'phase14' in sys.modules[StateLedger.__module__].__file__"
+    )
+    out = subprocess.run([sys.executable, "-I", "-B", "-c", script], cwd=tmp_path,
+                         capture_output=True, text=True, timeout=10)
+    assert out.returncode == 0, out.stderr
+
+
+def test_cli_preview_historical_blocks_and_multiple_efforts(tmp_path):
+    tasks = plan(stage="smoke16", models=("deepseek-v4.1-flash-1017", "qwen4-max"), efforts=("low", "high"))
+    assert len(tasks) == len({x.record_key for x in tasks}) == 64
+    out = subprocess.run([sys.executable, str(ROOT / "phase16/scripts/run_phase16.py"),
+                          "preview", "--stage", "smoke16"], cwd=tmp_path, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout)["episodes"] == 16
+
+
+def test_offline_summary_keeps_missing_unpaired(tmp_path):
+    p = tmp_path / "episodes.jsonl"
+    base = {"model": "m", "reasoning_effort": "low", "condition_id": "c", "seed": 0, "turns_trace": []}
+    data = [base | {"arm": "A4_native", "pass": False, "record_key": "a"},
+            base | {"arm": "A5_library", "pass": True, "record_key": "b"}]
+    p.write_text("\n".join(json.dumps(x) for x in data), encoding="utf-8")
+    assert summarize(p)["paired_strict_pass"]["m/low/A5_library-A4_native"]["win"] == 1
+
+
+def test_pinned_ci_entrypoint_no_api_calls(monkeypatch):
+    """Use the actual pinned CI engine (with fixed model replies), not a fake episode."""
+    from tempfile import TemporaryDirectory
+    from socialrsi.phase16 import runner
+    if not (ROOT / "external/collaborative-intelligence/src/collab_intel").exists():
+        pytest.skip("requires optional pinned CI checkout")
+    runner.ci.ensure_ci_on_path(ROOT)
+    from collab_intel.harness import episode, llm
+    from collab_intel.harness import judges
+
+    def fixed(*args, **kwargs):
+        tag = kwargs.get("tag", "")
+        msg = '{"answer": "no agreement", "reasoning": "fixed transport fixture"}' if "/final" in tag else "agrees"
+        if tag.startswith("judge"):
+            msg = '{"label":"asks_teammate","confidence":1,"evidence":"fixture"}'
+        return {"text": msg, "cost_usd": 0.0, "tool_calls": [], "meta": {}, "model": "fixture"}
+
+    monkeypatch.setattr(llm, "call_model", fixed)
+    monkeypatch.setattr(episode, "call_model", fixed)
+    monkeypatch.setattr(llm, "_log", lambda *_: None)
+    monkeypatch.setattr(episode, "load_episode", episode.load_episode)
+    monkeypatch.setattr(runner.ci, "_PATCHED", False)
+    if hasattr(judges, "call_model"):
+        monkeypatch.setattr(judges, "call_model", fixed)
+    def fake_final(req):
+        return {"dumped": {"choices": [{"message": {"content": '{"answer":"no agreement","reasoning":"fixture"}'}}]}}
+    class NativeClient(FakeStirrup):
+        async def _raw_create(self, req):
+            return fake_final(req)
+    source = runner.plan(arms=("A5_library",))
+    task = next(t for t in source if "d221" in t.scenario_id and t.version == "control")
+    with TemporaryDirectory(dir=ROOT) as temp:
+        def create(**kw):
+            reply_script = [("run_python", {"code": "# fixed"}),
+                            ("submit_message", {"message": "Please confirm this slot."})]
+            reply_script += [("submit_message", {"message": "Please confirm this slot."}) for _ in range(10)]
+            return Phase16Driver(**kw, client=NativeClient(reply_script), sandbox_executor=FixedFixtureDocker(Path(temp)))
+        # Keep the fixture stable independent of natural-language ledger parsing.
+        rec = runner.ci.run_single_phase14_task(
+            task, run_dir=Path(temp), creds=CREDS, driver_factory=create, root=ROOT,
+            addendum_override=CONDITIONS[task.arm].addendum(task.skill_family),
+        )
+        assert rec["outer_rounds"] > 0
+        assert rec["turns_trace"][0]["message_submitted"] == "Please confirm this slot."
+        assert rec["turns_trace"][0]["tool_events"][0]["tool"] == "run_python"
+        assert (ROOT / rec["transcript_path"]).is_file()

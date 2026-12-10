@@ -19,7 +19,7 @@ from socialrsi.phase13.workspace import (
     DockerSandboxUnavailableError,
     Phase13Workspace,
 )
-from socialrsi.phase14.config import ARM_SPECS, FROZEN_BUDGET, Phase14Arm, Phase14BudgetConfig
+from socialrsi.phase14.config import ARM_SPECS, FROZEN_BUDGET, Phase14Arm, Phase14ArmSpec, Phase14BudgetConfig
 from socialrsi.phase14.constraint_solver import ConstraintSolver
 from socialrsi.phase14.counterfactual_sim import CounterfactualSimulator
 from socialrsi.phase14.draft_checker import DraftConsistencyChecker
@@ -186,11 +186,12 @@ class Phase14TurnDriver:
         docker_semaphore: threading.Semaphore | None = None,
         client: Any | None = None,
         ledger: StateLedger | None = None,
+        spec_override: Phase14ArmSpec | None = None,
     ) -> None:
         self.creds = creds
         self.model = model
         self.arm = arm
-        self.spec = ARM_SPECS[arm]
+        self.spec = spec_override or ARM_SPECS[arm]
         self.budget = budget
         self.reasoning_effort = reasoning_effort
 
@@ -469,6 +470,7 @@ class Phase14TurnDriver:
             parameters=Phase14SubmitParams,
             executor=_submit,
         )
+        tools = [tool for tool in tools if tool.name in self.registered_tool_names]
         return tools, submit_tool
 
     async def run_turn(

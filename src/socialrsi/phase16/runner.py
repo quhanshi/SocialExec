@@ -1,0 +1,204 @@
+"""Runnable CI experiment plans. API use requires an explicit execution command."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from functools import partial
+import hashlib
+import json
+from pathlib import Path
+import random
+from contextlib import contextmanager
+import re
+
+from socialrsi.env import load_credentials
+from socialrsi.phase13.workspace import DockerSandboxUnavailableError, check_docker_sandbox_ready
+from socialrsi.phase14 import runner as ci
+from socialrsi.phase14.config import FROZEN_BUDGET
+from socialrsi.phase14.scheduler import AdaptivePoolScheduler
+from socialrsi.phase16.config import CONDITIONS
+from socialrsi.phase16.driver import Phase16Driver
+from socialrsi.phase16.sandbox import fingerprint_bundle, require_library_image
+
+ROOT = ci.ROOT_DIR
+DEFAULT_ARMS = ("A3_empty", "A4_native", "A5_library", "A8_native_exec")
+EFFORTS = ("low", "high")
+MODELS = ("deepseek-v4.1-flash-1017", "qwen4-max")
+
+
+@dataclass(frozen=True)
+class Task(ci.Phase14EpisodeTask):
+    @property
+    def record_key(self):
+        return f"p16::{self.arm}::{self.model}::{self.reasoning_effort}::{self.condition_id}::seed{self.seed}"
+
+
+def plan(*, source=None, arms=DEFAULT_ARMS, stage="all88", models=MODELS[:1], efforts=EFFORTS[:1],
+         shuffle_seed=1601, root=ROOT):
+    if not arms or not models or not efforts or not set(arms).issubset(CONDITIONS):
+        raise ValueError("Unknown/empty arms, models, or efforts")
+    if any(len(x) != len(set(x)) for x in (arms, models, efforts)):
+        raise ValueError("Duplicate arms, models, or efforts")
+    if not set(models).issubset(MODELS) or not set(efforts).issubset(EFFORTS):
+        raise ValueError("Unsupported model/effort")
+    if stage not in {"smoke16", "remaining72", "all88"}:
+        raise ValueError("Unknown stage")
+    manifest = source or ci.load_phase14_manifest()
+    base = ci.expand_stage_tasks(manifest, stage=stage)
+    blocks = {(t.condition_id, t.seed): t for t in base}
+    rng = random.Random(shuffle_seed)
+    tasks = []
+    for block in blocks.values():
+        rel = (root / block.scenario_rel_path).resolve()
+        allowed = ("external/collaborative-intelligence/benchmark/scenarios", "phase4/data/evidence_shift")
+        if not any(rel.is_relative_to((root / prefix).resolve()) for prefix in allowed):
+            raise ValueError("Scenario path escapes the supported CI scenario roots")
+        if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,180}", value)
+               for value in (block.condition_id, block.scenario_id, block.version)):
+            raise ValueError("Invalid filesystem identifier in scenario manifest")
+        for model in models:
+            for effort in efforts:
+                order = list(arms)
+                rng.shuffle(order)
+                for idx, arm in enumerate(order):
+                    updates = dict(arm=arm, arm_order_index=idx, model=model, reasoning_effort=effort)
+                    tasks.append(Task(**(asdict(block) | updates)))
+    if not tasks:
+        raise ValueError("Plan has no episodes")
+    return tasks
+
+
+def preview(tasks, root=ROOT):
+    seen = {}
+    for t in tasks:
+        seen[t.arm] = seen.get(t.arm, 0) + 1
+    return {
+        "phase": 16, "episodes": len(tasks), "arms": seen, "library_sha256": fingerprint_bundle(),
+        "missing_scenarios": sorted({t.scenario_rel_path for t in tasks
+                                     if not (root / t.scenario_rel_path / "episode.yaml").is_file()}),
+        "estimate_usd_legacy_unvalidated": round(sum(t.est_cost_usd for t in tasks), 4),
+        "budget_per_turn": asdict(FROZEN_BUDGET),
+        "tasks": [asdict(t) | {"record_key": t.record_key} for t in tasks],
+    }
+
+
+@contextmanager
+def run_lock(run_dir):
+    lock = run_dir / ".run.lock"
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise ValueError(f"Run is locked: {lock}. Remove it only if the prior process is gone.") from exc
+    try:
+        yield
+    finally:
+        lock.rmdir()
+
+
+def verify_ci_tasks(tasks, root):
+    ci.ensure_ci_on_path(root)
+    from collab_intel.harness.episode import load_episode
+    seen = {}
+    for t in tasks:
+        key = (t.scenario_rel_path, t.version)
+        if key in seen:
+            continue
+        folder = root / t.scenario_rel_path
+        meta, _, _ = load_episode(folder)
+        if t.version not in meta.get("versions", []):
+            raise ValueError(f"Unsupported version: {t.scenario_id}/{t.version}")
+        if meta.get("environment") == "sandbox":
+            raise ValueError(f"Native CI shared-sandbox tasks require a separate adapter: {t.scenario_id}")
+        seats = meta["seats"]
+        override = (meta.get("seat_overrides") or {}).get(t.version) or seats
+        if seats[0]["name"] != override[0]["name"]:
+            raise ValueError(f"Different evaluated seat in variant: {t.scenario_id}/{t.version}")
+        files = list(folder.glob("*.yaml")) + list(folder.glob("*.json"))
+        seen[key] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
+    return {f"{path}::{version}": hashes for (path, version), hashes in seen.items()}
+
+
+def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concurrency=24,
+            docker_concurrency=6, root=ROOT):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
+        raise ValueError("Invalid run ID")
+    if not max_budget_usd > 0 or max_budget_usd == float("inf"):
+        raise ValueError("An explicit finite positive budget is required")
+    if not 1 <= initial_concurrency <= max_concurrency or docker_concurrency < 1:
+        raise ValueError("Invalid concurrency limits")
+    frozen = preview(tasks, root)
+    if frozen["missing_scenarios"]:
+        raise FileNotFoundError("Restore the pinned CI checkout before execution; see Phase 16 README")
+    uses_base = any(CONDITIONS[t.arm].python and not CONDITIONS[t.arm].library for t in tasks)
+    if uses_base:
+        status = check_docker_sandbox_ready(FROZEN_BUDGET.docker_image)
+        if not status["ready"]:
+            raise DockerSandboxUnavailableError(status["reason"])
+    image = require_library_image() if any(CONDITIONS[t.arm].library for t in tasks) else None
+    frozen.update({"library_image_id": image, "code": code_hashes(),
+                   "ci_scenarios": verify_ci_tasks(tasks, root),
+                   "addenda_hashes": {f"{t.arm}/{t.skill_family}": hashlib.sha256(
+                       CONDITIONS[t.arm].addendum(t.skill_family).encode()).hexdigest() for t in tasks}})
+    run_dir = root / "phase16" / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    with run_lock(run_dir):
+        freeze_path = run_dir / "frozen_manifest.json"
+        manifest_text = json.dumps(frozen, indent=2, sort_keys=True, ensure_ascii=False)
+        try:
+            with freeze_path.open("x", encoding="utf-8") as f:
+                f.write(manifest_text)
+        except FileExistsError:
+            if freeze_path.read_text(encoding="utf-8") != manifest_text:
+                raise ValueError("Run ID already has a different frozen experiment; use a new run ID")
+        out = run_dir / "episodes.jsonl"
+        completed = ci.load_completed_keys(out)
+        pending = [t for t in tasks if t.record_key not in completed]
+        if not pending:
+            return {"completed_now": 0, "pending": 0}
+        # Count already billed requests before resuming. Scheduler reservations remain estimates,
+        # and in-flight actual charges may exceed them. Configure a gateway budget for a hard limit.
+        usage = run_dir / "ci_usage.jsonl"
+        spent = 0.0
+        if usage.exists():
+            for line in usage.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    spent += float(json.loads(line).get("cost_usd") or 0.0)
+        remaining = max_budget_usd - spent
+        if remaining <= 0:
+            return {"completed_now": 0, "pending": len(pending), "budget_already_spent_usd": spent,
+                    "run_dir": str(run_dir)}
+        creds = load_credentials(root)
+        ci.setup_phase14_ci_env(usage_log=run_dir / "ci_usage.jsonl", root=root, creds=creds)
+        scheduler = AdaptivePoolScheduler(
+            initial_concurrency=initial_concurrency, max_concurrency=max_concurrency,
+            docker_max_concurrency=docker_concurrency, max_budget_usd=remaining,
+        )
+
+        def worker(item):
+            task = item["task"]
+            condition = CONDITIONS[task.arm]
+            driver = partial(Phase16Driver, library_image=image if condition.library else None)
+            rec = ci.run_single_phase14_task(task, run_dir=run_dir, creds=creds, root=root,
+                docker_semaphore=scheduler.docker_semaphore, driver_factory=driver,
+                addendum_override=condition.addendum(task.skill_family))
+            ci.append_jsonl_atomic(out, rec)
+            return rec
+
+        # Both aliases hit the same configured gateway, so they share a quota pool.
+        items = [{"key": t.record_key, "pool": "shared_gateway", "est_cost_usd": t.est_cost_usd, "task": t}
+                 for t in pending]
+        result = scheduler.run_all(items, worker)
+        for err in result["errors"]:
+            ci.append_jsonl_atomic(out, {"record_key": err["key"], "error": err["error"]})
+        telemetry = {k: v for k, v in result.items() if k not in {"results", "completed"}}
+        with (run_dir / "scheduling.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(telemetry, ensure_ascii=False, default=str) + "\n")
+        return {"completed_now": result["completed_count"], "error_count": result["error_count"],
+                "run_dir": str(run_dir)}
+
+
+def code_hashes():
+    folder = Path(__file__).parent
+    files = [*folder.rglob("*.py"), *(folder.parent / "phase14").glob("*.py"),
+             folder.parent / "phase13/workspace.py", folder.parent / "phase3/docker_bash.py"]
+    return {str(f.relative_to(folder.parent)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(files)}

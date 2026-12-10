@@ -415,6 +415,8 @@ def run_single_phase14_task(
     docker_semaphore: threading.Semaphore | None = None,
     budget: Phase14BudgetConfig = FROZEN_BUDGET,
     root: Path | None = None,
+    driver_factory: Any = Phase14TurnDriver,
+    addendum_override: str | None = None,
 ) -> dict[str, Any]:
     root_dir = root or ROOT_DIR
     if task.arm in {"D_exec", "F_full"}:
@@ -437,7 +439,7 @@ def run_single_phase14_task(
     safe_key = task.record_key.replace(":", "__")
     per_ep_usage = run_dir / "usage" / f"{safe_key}.jsonl"
 
-    driver = Phase14TurnDriver(
+    driver = driver_factory(
         creds=creds,
         model=task.model,
         arm=task.arm,
@@ -448,7 +450,8 @@ def run_single_phase14_task(
         reasoning_effort=task.reasoning_effort,
         docker_semaphore=docker_semaphore,
     )
-    addendum = build_phase14_addendum(task.arm, task.skill_family)
+    addendum = (build_phase14_addendum(task.arm, task.skill_family)
+                if addendum_override is None else addendum_override)
     loop = asyncio.new_event_loop()
     runtime_ctx = _P14_CTX_VAR.set(
         _P14RuntimeContext(

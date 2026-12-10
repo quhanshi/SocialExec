@@ -1,0 +1,71 @@
+# SocialExec Phase 16：同一能力，原生工具还是沙箱程序？
+
+本阶段改的是**能力的提供方式**。原生工具和沙箱程序共用 Phase 14 的账本、约束求解、草稿检查和条件推演的源文件，不升级推演算法，不上线 RSI，不提供全知状态，也不修改实际提交的发言。两组统一关闭自动状态摘要，沿用相同 SKILL 和回合预算。
+
+## 条件与对比
+
+| 条件 | 模型能用什么 |
+| --- | --- |
+| A0/A1 | 无工作区；无 SKILL / 有 SKILL；均以 `submit_message` 结束社交回合 |
+| A2 | SKILL + 跨轮笔记 |
+| A3 | SKILL + 空白 Python 工作区 |
+| A4 | SKILL + 笔记 + 原生社交工具 |
+| A5 | SKILL + Python 工作区 + 只读预制程序库 |
+| A6 | A5 + 工作区使用引导，不要求每轮写文件 |
+| A7 | A5 + 原生工具，原生与程序方式共用状态 |
+| A8 | SKILL + Python 工作区 + 原生工具，不提供程序库 |
+| B0–B7 | A5 的发现与使用引导消融：位置提示、文件清单、指南、示例模板、能力目录、组合示例、组合引导、提交前检查 |
+| C0/C1 | 自建文件只在同一轮保留 / 在同一局内跨轮保留；两者的受管社交账本相同 |
+
+A5 对 A4 是整体产品比较。**A5 对 A8** 控制两边都有交互式 Python，适合区分暴露方式；两边仍各有接口特有的描述和组合能力。外层模型调用与工具调用预算相同，单次 Python 可组合多个操作，不能说两组内部操作次数也相同。C0/C1 测的是**自建文件**存续，不是账本存续或 REPL 存续。每轮新建 Agent 会话，每次 Python 调用用新容器；跨局、跨席位不继承文件。持久 REPL、Calendar/Decrypto 适配器与已运行的新结果均不在本包里。
+
+## 安装与离线验收
+
+从 SocialExec 仓库根运行（Windows PowerShell 或 Linux，Python 3.12）。
+
+```sh
+uv sync --frozen
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py preview --stage smoke16
+uv run --no-sync pytest -q tests/phase16
+```
+
+干净 GitHub checkout 的 `external/collaborative-intelligence` 只有 gitlink，没有 `.gitmodules`。若目录为空，恢复固定上游版本；不要覆盖你已有的外部目录。
+
+```sh
+git clone https://github.com/zou-group/collaborative-intelligence.git external/collaborative-intelligence
+git -C external/collaborative-intelligence checkout --detach 6b2689952d8b6412eac41fd09caf8342c43d923c
+```
+
+Docker Desktop 要使用 Linux 容器。已有 Phase 13/14 镜像时跳过第一条：
+
+```sh
+docker build -t socialrsi-bash:py312 phase3/docker
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py build-image
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py smoke
+```
+
+`build-image` 从现有基础镜像构建，只复制白名单程序和文档；不复制仓库数据、私有记录或密钥。`smoke` 不联网、不使用 API，验证预制程序组合、程序库不可写和跨轮脚本复用。正式容器沿用无网络、无宿主挂载、非 root、只读根文件系统和资源限制。程序的 `Session` 在容器内使用当前席位的可见记录；程序只能通过有界 JSON 记录回传状态更新。宿主在可见账本重新应用合法更新，不执行模型生成的代码，也不接纳其替换的消息、角色或回合。脚本记录是模型工作区的诊断数据，不是独立正确性证明。
+
+## 实验入口
+
+`preview` 显示每组局数、缺少的场景和旧实验成本估计。默认 A3/A4/A5/A8；`smoke16` 共 16 局，`all88` 共 88 局（22 个原始场景-版本-种子块 × 4 组）。沿用历史 CI 条件仅作接口验证与对照，不能宣称外部泛化。可用 `--source-manifest` 指定新的兼容 CI 清单并在新 run ID 冻结。原生 CI 的共享代码沙箱任务不是这套文字回合适配器的有效样本，预检会阻止混用。
+
+```sh
+# 零调用预览：四个 discovery 条件和两个文件持久性条件也可单独跑
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py preview --stage smoke16 --arms B0_none B1_inventory B5_examples B7_check C0_round_local C1_persistent
+
+# 仅在确认额度与网关模型后执行；这一条会产生实际费用
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py run --run-id p16_interface_ci --stage smoke16 --max-budget-usd 10
+
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py summary phase16/runs/p16_interface_ci/episodes.jsonl
+```
+
+`--models` 支持 `deepseek-v4.1-flash-1017`（默认）以及 `qwen4-max`；`--efforts low high` 可以同一份清单对照两档（网关实际支持需先验证）。同池并发，限流、失败与恢复由现有调度器记录；模型/档位各自配对，同一场景/种子并行。用同一组参数和 run ID 续跑，拒绝覆盖不同冻结清单。调度额度按历史估计预约新局，续跑会计入已记录费用；并发的在途请求并非用 `--max-budget-usd` 做硬截断，硬上限仍应由网关设置。
+
+输出：冻结清单（含实现、场景、提示词和程序库指纹）、原生评分、逐轮外层实际提交、工具结果是否在提交前展示、工作区文件增删改、显式脚本跨轮复用、程序组合的自报事件、调用和成本。**展示不等于采用；调用不等于算对；无日志不等于没读文件。** 用保存轨迹核查识别、计划和实际动作，不从工具次数推断心智能力。历史推演的反馈覆盖局限原样保留。
+
+## 这次验收覆盖
+
+- 在固定上游 CI 版本，用固定模型响应和测试沙箱跑通原生整局入口；用真实标准库程序验证 native 工具与程序路径的五项等价输出。
+- 覆盖只见本席消息、跨局隔离、跨轮文件消融、混合接口、沙箱失败处理和不改写正式发言。云机器无 Docker CLI；真 Docker 的无 API 冒烟请按上面命令在本机补跑。
+- 未调用任何付费模型；未带旧实验数据和历史转录。
