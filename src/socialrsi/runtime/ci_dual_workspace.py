@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import subprocess
+import shlex
+import stat
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -64,8 +66,8 @@ NOTES_TOOLS = (
 SYNC_TOOL = tool("private_sync", "Import full visible task files into task/. Pass paths, all=true, or neither to refresh previously selected files. Import is logged; no hidden tests or private roles are accessible.",
                  {"paths": {"type": "array", "items": STR, "maxItems": MAX_IMPORT_FILES},
                   "all": {"type": "boolean"}})
-EXEC_TOOL = tool("private_run_python", "Run offline Python from /work. Use code OR script_path relative to private/. Imported files refresh first. Changes in task/ are staged, not published; private/ outputs persist on success.",
-                 {"code": STR, "script_path": STR})
+EXEC_TOOL = tool("private_run_python", "Run offline Python from /work. First use imports visible task files; import solution directly or use Path(\"task/...\"). Use code OR script_path relative to private/. Write task/... to stage an edit; optionally specify publish_paths to publish named outputs after success. Private/ outputs persist on success.",
+                 {"code": STR, "script_path": STR, "publish_paths": {"type": "array", "items": STR, "maxItems": MAX_PUBLISH_FILES}})
 MANUAL_EXEC_TOOL = tool("private_run_python", "Run offline Python; imported files refresh first. Only private/ outputs persist. Use native edit_file to publish.",
                         {"code": STR, "script_path": STR})
 AUTO_EXEC_TOOL = tool("private_run_python", "Run offline Python. Optionally pass publish_paths (relative task paths) to publish only those changed outputs after successful execution and version checks. Other task changes remain staged.",
@@ -109,7 +111,7 @@ def interface_note(mode):
         note += (" private_run_python(code=\"from pathlib import Path; print(list(Path('task').rglob('*.csv')))\") "
                  "runs offline Python. Read task/ and save reusable work in private/ (create the directory if absent). "
                  "First Python execution imports all visible task text within quotas unless you selected files first; subsequent executions refresh selected files. "
-                 "Prefer simple scripts and reuse useful prior work rather than recreating it.")
+                 "Working directory is /work. Use Path('task/<path>') for task files, Path('private/...') for your own files; import solution or import task.solution works for a root solution.py. Save reusable scripts under private/ and call script_path='helper.py'. Return concise findings, not full files. ")
         if mode == "exec_manual":
             note += " Task/ changes are discarded; publish via the original edit_file."
         else:
@@ -120,8 +122,7 @@ def interface_note(mode):
                      "Pending changes appear under staged/; task/ always shows authoritative snapshots. "
                      "A changed source version blocks publication; refresh and regenerate rather than overwrite. "
                      "No deletion or implicit submit.")
-            if mode == "exec_auto":
-                note += " For one-call execution and publication, pass publish_paths=['inventory.csv'] to private_run_python; only named changes from that execution are published."
+            note += " To execute and publish in one call, pass publish_paths=['inventory.csv'] to private_run_python; only explicitly named changes from that execution are published."
     return note
 
 
@@ -130,6 +131,13 @@ class PrivateExecutor(DockerPythonExecutor):
 
     def _workspace_directories(self):
         return ("task", "private")
+
+    def _python_command(self, target_rel):
+        # Retain isolated Python and its standard-library precedence. Only
+        # add the guest workspace paths; never add a host path or credentials.
+        bootstrap = ("import sys, runpy; sys.path.extend(['/work/task', '/work/private', '/work']); "
+                     "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')")
+        return f"python3 -I -B -c {shlex.quote(bootstrap)} {shlex.quote('./'+target_rel)}"
 
     def _extract_work_tar(self, sandbox):
         # The shared archive reader rejects traversal, duplicates and oversized
@@ -164,6 +172,8 @@ class DualWorkspace:
     selected: set[str] = field(default_factory=set)
     staged: dict[str, StagedFile] = field(default_factory=dict)
     native_names: dict[str, str] = field(default_factory=dict)
+    native_versions: dict[str, tuple] = field(default_factory=dict)
+    native_identity: Any = None
     events: list[dict] = field(default_factory=list)
     round_no: int = 0
     revision: int = 0
@@ -201,6 +211,36 @@ class DualWorkspace:
             raise ValueError("Ambiguous native file names on Windows")
         return names
 
+    def invalidate(self, path=None):
+        if path is None:
+            self.native_versions.clear()
+        else:
+            try:
+                rel=safe_path(path)
+            except ValueError:
+                self.native_versions.clear()
+                return
+            for key in list(self.native_versions):
+                if key==rel or (os.name=="nt" and key.casefold()==rel.casefold()):
+                    self.native_versions.pop(key,None)
+
+    def _native_version(self, sb, raw):
+        # Only inspect metadata of paths returned by the original list_files.
+        # Bytes are always obtained via native read_file; unsupported adapters
+        # fall back to reading instead of trusting unverifiable metadata.
+        if sb is None or not callable(getattr(sb,"_safe",None)) or not hasattr(sb,"dir"):
+            return None
+        try:
+            p=sb._safe(raw)
+            if not p.resolve().is_relative_to(sb.dir.resolve()):
+                return None
+            info=p.stat()
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+        except (OSError,ValueError,AttributeError):
+            return None
+
     def _sync(self, native, sb, paths=None, all_files=False, *, reason="explicit"):
         if not isinstance(all_files, bool):
             raise ValueError("all must be boolean")
@@ -215,8 +255,18 @@ class DualWorkspace:
             raise ValueError("Import file limit exceeded; choose a smaller set")
         if requested - names.keys():
             raise ValueError("Requested task file is absent from the native file list")
-        fresh = {}
+        fresh,versions = {},{}
+        cached=0
+        if self.native_identity is not sb:
+            self.native_versions.clear()
+            self.native_identity=sb
         for rel in sorted(selected & names.keys()):
+            version=self._native_version(sb,names[rel])
+            if version is not None and self.native_versions.get(rel)==version and rel in self.imported:
+                fresh[rel]=self.imported[rel]
+                versions[rel]=version
+                cached+=1
+                continue
             self._event("native_import_read", path=rel, reason=reason, native_read_calls=1)
             text = native(sb, "read_file", {"path": names[rel]})
             if not isinstance(text, str):
@@ -225,6 +275,9 @@ class DualWorkspace:
             if len(data) > MAX_IMPORT_FILE:
                 raise ValueError(f"Imported file too large: {rel}")
             fresh[rel] = data
+            # A changed-during-read file is not cached.
+            if version is not None and self._native_version(sb,names[rel])==version:
+                versions[rel]=version
         total = sum(map(len, fresh.values()))
         if total > MAX_IMPORT_BYTES:
             raise ValueError("Imported data exceeds total byte quota")
@@ -233,11 +286,12 @@ class DualWorkspace:
         if changed or deleted:
             self.revision += 1
         self.selected, self.imported, self.native_names = selected, fresh, names
+        self.native_versions=versions
         self._event("sync", reason=reason, revision=self.revision, bytes=total,
-                    changed=changed, deleted=deleted,
+                    changed=changed, deleted=deleted, cache_hits=cached,
                     files={k: digest(v) for k,v in fresh.items()})
         return {"ok": True, "revision": self.revision, "files": len(fresh), "bytes": total,
-                "changed_count": len(changed), "deleted_count": len(deleted),
+                "changed_count": len(changed), "deleted_count": len(deleted), "cache_hits":cached,
                 "changed": changed[:12], "deleted": deleted[:12],
                 "note": "Use private_list(prefix='task/') for hashes and file names."}
 
@@ -305,8 +359,8 @@ class DualWorkspace:
 
     def _execute(self, native, sb, code=None, script_path=None, publish_paths=None):
         if publish_paths is not None:
-            if self.mode != "exec_auto":
-                raise ValueError("publish_paths is only available in exec_auto; use private_publish")
+            if self.mode not in ("exec","exec_auto"):
+                raise ValueError("publish_paths requires a publication-enabled Exec condition")
             publish_paths = self._publish_paths(publish_paths)
         if (code is None) == (script_path is None):
             raise ValueError("Provide exactly one of code or script_path")
@@ -472,6 +526,7 @@ class DualWorkspace:
                 return {"ok":False,"published":published,"failed_path":rel,
                         "remaining":paths[len(published):],
                         "error":"Native write or verification failed; inspect authoritative files before retrying."}
+            self.invalidate(rel)
             self.selected.add(rel)
             self.imported[rel] = actual
             del self.staged[rel]

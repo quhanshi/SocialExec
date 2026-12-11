@@ -9,9 +9,9 @@ Only the live evaluated seat's native sandbox turns receive private tools, never
 - base/skill/solo/control: native tools only
 - notes: private list/read/write
 - mirror_notes: notes plus explicit task snapshot import
-- exec: mirror plus Python and explicit version-checked file publication (default)
+- exec: mirror plus Python and explicit version-checked file publication (default; named one-call publication supported)
 - exec_manual (optional): original discard/manual edit_file control
-- exec_auto (optional): exec plus one-call publication of explicitly named Python outputs
+- exec_auto (legacy arm label): same publication capability as current exec; do not compare the two as independent methods
 
 private_sync(paths=[...]) or private_sync(all=true) imports full visible text through native list/read, never the scenario record or hidden tests directly. Limits: 128 files, 512 KiB/file, 4 MiB total. Count the underlying list/read calls (including failed sync attempts), SHA256, revisions and changed/deleted paths. Previously selected names refresh before Python; new files must be discovered explicitly. This first version re-reads selected files and compares hashes; not an optimized delta transport.
 
@@ -70,3 +70,19 @@ Optional: uv pip install plotext
 
 The preview uses synthetic values only. No changes to budget, transport,
 scheduler, sandbox or shutdown behavior are made by this visual update.
+
+## Screen12: next-stage stratified screen
+
+Use twelve prespecified official scenarios, excluding both Phase17 pilot tasks and the pilot takeover mother task. Four code takeovers (two special-case, two test-edit; distinct gate paths), all four noncode record takeovers, four noncode initiative tasks (two backup/coordination, one opportunity, one urgency class; chosen by manifest order within the classes). No pilot scores are used in selection. Default arms: solo, base, skill, mirror_notes, exec; one seed and DeepSeek Low, 60 episodes (12 distinct gates). All official checks and predecessor histories are unchanged. This is a screening study, not confirmation of RSI or a leaderboard score.
+
+    uv run --no-sync pytest -q tests/phase17 tests/runtime
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py smoke
+    uv run --no-sync python -m socialrsi.runtime balance
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py preview --stage screen12
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --stage screen12 --run-id p17_screen12 --max-balance-drop 10 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+
+The 10-unit account drawdown cap is an adjustable example, not a cost forecast. Optional token budget remains off. New run IDs are required. No Docker image rebuild is necessary. Sync now reuses cached file contents when native metadata is unchanged, invalidates edited files and the cache after native tests, and falls back to native reads if metadata is unavailable. This reduces redundant host reads, not the per-container snapshot injection. Publication still checks fresh content hashes. Python can import task and private modules directly inside the isolated container. Exec accepts explicit publish_paths in the same call; no automatic publish-all or implicit submit. The legacy optional exec_auto arm is now capability-equivalent to exec; do not include both as independent contrasts.
+
+Analyze strict pass and gate-conditioned pass by stratum, matched arm differences, native changes versus inherited replay, evidence of recognition / explicit plan / actual action / verification, task-level token usage, tool adoption, publication attempts and outcomes, and cache hit counts. Distinguish detecting a contradiction from taking a justified action. Do not use official score feedback to revise prompts or scripts during this screen. Treat ambiguous specification/checker conflicts separately; do not change official scores. Archive failed attempt traces and balance history as well as completed results.
+
+`summary` now reports by-stratum metrics and matched Exec-versus-other pass counts, with gate-conditioned counts and token totals (including failed attempts for completed keys). Global usage still includes unfinished/failed keys.

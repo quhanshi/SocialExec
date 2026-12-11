@@ -212,3 +212,42 @@ def test_new_file_and_all_or_none_conflict_preflight():
     del sb.files["out.csv"]
     assert call(w,sb,"private_publish",{"paths":["in.csv","out.csv"]})["ok"]
     assert sb.files=={"in.csv":"new","out.csv":"created"}
+
+
+def test_metadata_cache_and_native_invalidation(tmp_path):
+    class Disk:
+        dir=tmp_path
+        def _safe(self,rel):
+            p=(self.dir/rel).resolve()
+            if not p.is_relative_to(self.dir):
+                raise ValueError("escape")
+            return p
+        def call(self,name,args):
+            if name=="list_files":
+                return "\n".join(p.name for p in self.dir.iterdir() if p.is_file())
+            if name=="read_file":
+                return self._safe(args["path"]).read_text()
+            raise ValueError(name)
+    (tmp_path/"a.txt").write_text("old")
+    (tmp_path/"b.txt").write_text("stable")
+    sb=Disk()
+    w=DualWorkspace("mirror")
+    assert json.loads(w.dispatch(Disk.call,sb,"private_sync",{"all":True}))["ok"]
+    out=json.loads(w.dispatch(Disk.call,sb,"private_sync",{}))
+    assert out["cache_hits"]==2
+    (tmp_path/"a.txt").write_text("new value")
+    out=json.loads(w.dispatch(Disk.call,sb,"private_sync",{}))
+    assert out["cache_hits"]==1 and w.imported["a.txt"]==b"new value"
+    w.invalidate("a.txt")
+    assert json.loads(w.dispatch(Disk.call,sb,"private_sync",{}))["cache_hits"]==1
+    assert sum(e.get("native_read_calls",0) for e in w.events)==4
+    (tmp_path/"b.txt").unlink()
+    assert json.loads(w.dispatch(Disk.call,sb,"private_sync",{}))["deleted_count"]==1
+
+
+def test_default_exec_one_call_publish():
+    sb=Native({"in.csv":"latest"})
+    w=DualWorkspace("exec",executor=FakeExecutor())
+    out=call(w,sb,"private_run_python",{"code":"pass","publish_paths":["in.csv"]})
+    assert out["ok"] and out["publication"]["published"]==["in.csv"]
+    assert sb.files["in.csv"]=="guest change"

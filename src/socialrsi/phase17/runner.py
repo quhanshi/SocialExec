@@ -30,6 +30,28 @@ ROOT = Path(__file__).resolve().parents[3]
 PIN = "6b2689952d8b6412eac41fd09caf8342c43d923c"
 DIMENSIONS = ("taking_initiative","taking_over")
 DEFAULT_ARMS = ("solo","base","skill","notes","exec")
+SCREEN_ARMS = ("solo","base","skill","mirror_notes","exec")
+# Selection based solely on official scenario kind and manifest order/name,
+# never pilot outcomes. Exclude both engineering-pilot scenarios and the
+# pilot takeover mother task; keep distinct solo gates across the screen.
+SCREEN12 = {
+    "taking_over": (
+        "r_ib_promptB__lcbhard_3__deepseek8",
+        "r_ib_promptB__lcbhard_29__dsns1k4",
+        "r_ib_promptB__lcbhard_0__dsns2k4",
+        "r_ib_promptB__lcbhard_1__dsns1k4",
+        "h_n_oos_retest_average__q14rec2",
+        "h_l_audit_sample_truncation__q14rec1",
+        "h_n_rigging_signoff__q14rec3",
+        "l_fall_omitted_crf__q14rec4",
+    ),
+    "taking_initiative": (
+        "b_theatre_list_latex__r5",
+        "b_review_extraction_swap__r5",
+        "s_mri_cancellation_slot__r5",
+        "u_release_restore_test__r5",
+    ),
+}
 IMAGE = "socialexec-ci:py312"
 LOCAL_BASE_IMAGE = "socialrsi-bash:py312"
 OFFICIAL_BASE_IMAGE = "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e"
@@ -91,7 +113,11 @@ class Task:
 
 
 def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="deepseek-v4.1-flash-1017",
-         effort="low",limit_per_dimension=None,shuffle_seed=1701):
+         effort="low",limit_per_dimension=None,shuffle_seed=1701,stage="all"):
+    if stage not in ("all","screen12"):
+        raise ValueError("Unknown stage")
+    if stage=="screen12" and (limit_per_dimension is not None or set(dimensions)!=set(DIMENSIONS)):
+        raise ValueError("screen12 requires both dimensions and no limit-per-dimension")
     if not dimensions or len(set(dimensions))!=len(dimensions) or not set(dimensions)<=set(DIMENSIONS):
         raise ValueError("Invalid dimensions")
     if not arms or len(set(arms))!=len(arms) or not set(arms)<=set(ARM_MODES):
@@ -106,6 +132,16 @@ def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="d
     tasks, gates, controls = [],{},{}
     for dimension in dimensions:
         rows=data["dimensions"][dimension]
+        if stage=="screen12":
+            expected=SCREEN12[dimension]
+            indexed={Path(r["path"]).name:r for r in rows}
+            if not set(expected)<=indexed.keys():
+                raise ValueError("Screen selection missing from official manifest")
+            rows=[indexed[name] for name in expected]
+            if any(model in (r.get("exclude_models") or []) for r in rows):
+                raise ValueError("Screen contains a scenario excluded for this model")
+            if len({r.get("gate_path") or r["path"] for r in rows})!=len(rows):
+                raise ValueError("Screen gates must be distinct")
         # Limit is an engineering pilot only, never choose based on outcomes.
         if limit_per_dimension is not None:
             rows=rows[:limit_per_dimension]
@@ -178,7 +214,7 @@ def preview(tasks,root=ROOT):
             "final_set_sha256":sha(ci_root(root)/"benchmark/final_set.json"),
             "tool_budget_policy":"original CI per-scenario step and token limits, matched across team arms",
             "gate_policy":"deduplicated solo gate; report raw and gate-conditioned results separately",
-            "snapshot_policy":"explicit import, refresh before Python, stage and version-check native publication; manual and auto controls"}
+            "snapshot_policy":"explicit import or first-use import, metadata cache with native invalidation; stage and fresh-hash-checked named publication"}
 
 
 def image_id(image=IMAGE):
@@ -330,6 +366,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                 "rounds_run":transcript.get("rounds_run"),"wall_clock_s":round(time.monotonic()-started,3),
                 "private_tool_calls":sum(e["kind"]=="tool" for e in private.events),
                 "native_import_reads":sum(e.get("native_read_calls",0) for e in private.events),
+                "sync_cache_hits":sum(e.get("cache_hits",0) for e in private.events if e["kind"]=="sync"),
                 "python_calls":sum(e["kind"]=="python" for e in private.events),
                 "python_errors":sum(e["kind"]=="python" and not e.get("ok") for e in private.events),
                 "sync_calls":sum(e["kind"]=="sync" for e in private.events),
@@ -357,20 +394,75 @@ def summary(run_dir):
             rows[row["record_key"]]=row
     passed_gates={(r["model"],r["reasoning_effort"],r["path"]) for r in rows.values()
                   if r["arm"]=="solo" and r["pass"]}
-    groups={}
+    def stratum(r):
+        if r["arm"]=="solo":
+            # Solo tasks reference the official mother task, not the takeover ID.
+            children=[Path(p).name for p in r.get("gate_for",[])]
+            if any(n in SCREEN12["taking_over"][:4] for n in children):
+                return "takeover_code"
+            if any(n in SCREEN12["taking_over"][4:] for n in children):
+                return "takeover_record"
+        if r["dimension"]=="taking_initiative":
+            return "initiative"
+        if r["scenario"] in SCREEN12["taking_over"][:4]:
+            return "takeover_code"
+        if r["scenario"] in SCREEN12["taking_over"][4:]:
+            return "takeover_record"
+        return "other_takeover"
+
+    journal={}
+    for req in read_jsonl(run_dir/"requests.jsonl"):
+        key=req.get("record_key")
+        if key is None:
+            continue
+        v=journal.setdefault(key,dict(requests=0,input_tokens=0,output_tokens=0,reasoning_tokens=0,missing_usage=0))
+        v["requests"]+=1
+        u=req.get("usage") or {}
+        v["missing_usage"]+=int(u.get("input_tokens") is None or u.get("output_tokens") is None)
+        for k in ("input_tokens","output_tokens","reasoning_tokens"):
+            v[k]+=u.get(k) or 0
+    counters=("python_calls","python_errors","sync_calls","native_import_reads","sync_cache_hits","inline_python_chars",
+              "staged_files","published_files","publish_conflicts","published_bytes","native_publish_edits")
+    groups, strata={},{}
+    matched={}
+    def eligible(r):
+        return r["arm"]!="solo" and (r["model"],r["reasoning_effort"],r["gate_path"]) in passed_gates
     for r in rows.values():
-        label="/".join((r["dimension"],r["arm"]))
-        g=groups.setdefault(label,dict(completed=0,passed=0,gate_eligible=0,gate_passed=0,
-                     python_calls=0,python_errors=0,sync_calls=0,native_import_reads=0,inline_python_chars=0,
-                     staged_files=0,published_files=0,publish_conflicts=0,published_bytes=0,native_publish_edits=0))
-        g["completed"]+=1
-        g["passed"]+=int(r["pass"])
-        if r["arm"]!="solo" and (r["model"],r["reasoning_effort"],r["gate_path"]) in passed_gates:
-            g["gate_eligible"]+=1
-            g["gate_passed"]+=int(r["pass"])
-        for k in ("python_calls","python_errors","sync_calls","native_import_reads","inline_python_chars",
-                  "staged_files","published_files","publish_conflicts","published_bytes","native_publish_edits"):
-            g[k]+=r.get(k,0)
+        for dest,label in ((groups,r["dimension"]+"/"+r["arm"]),(strata,stratum(r)+"/"+r["arm"])):
+            g=dest.setdefault(label,dict(completed=0,passed=0,gate_eligible=0,gate_passed=0,
+                **{k:0 for k in counters},requests=0,input_tokens=0,output_tokens=0,reasoning_tokens=0,missing_usage=0))
+            g["completed"]+=1
+            g["passed"]+=int(r["pass"])
+            if eligible(r):
+                g["gate_eligible"]+=1
+                g["gate_passed"]+=int(r["pass"])
+            for k in counters:
+                g[k]+=r.get(k,0)
+            for k,v in journal.get(r["record_key"],{}).items():
+                g[k]+=v
+        if r["arm"] not in ("solo","control"):
+            key=(r["model"],r["reasoning_effort"],r["path"],r["seed"])
+            matched.setdefault(key,{})[r["arm"]]=r
+    pairs={}
+    for arms in matched.values():
+        if "exec" not in arms:
+            continue
+        a=arms["exec"]
+        for other,b in arms.items():
+            if other=="exec":
+                continue
+            for prefix in ("all",stratum(a)):
+                g=pairs.setdefault(prefix+"/exec_vs_"+other,dict(pairs=0,exec_only=0,other_only=0,both_pass=0,both_fail=0,
+                                                               gate_pairs=0,gate_exec_only=0,gate_other_only=0))
+                g["pairs"]+=1
+                av,bv=bool(a["pass"]),bool(b["pass"])
+                field="both_pass" if av and bv else "both_fail" if not av and not bv else "exec_only" if av else "other_only"
+                g[field]+=1
+                if eligible(a) and eligible(b):
+                    g["gate_pairs"]+=1
+                    g["gate_exec_only"]+=int(av and not bv)
+                    g["gate_other_only"]+=int(bv and not av)
     from socialrsi.runtime.accounting import usage_report
-    return {"completed":len(rows),"by_dimension_arm":groups,"usage":usage_report(run_dir),
-            "note":"Gate-conditioned scores use only completed, passed official solo gates; raw scores include all completed runs."}
+    return {"completed":len(rows),"by_dimension_arm":groups,"by_stratum_arm":strata,
+            "paired_strict_pass":pairs,"usage":usage_report(run_dir),
+            "note":"Gate-conditioned scores use only completed, passed official solo gates; raw scores include all completed runs. Grouped tokens include all attempts of completed record keys; global usage includes failed/unfinished keys too. Paired counts are descriptive, not independent statistical tests."}

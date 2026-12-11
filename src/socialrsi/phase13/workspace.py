@@ -224,7 +224,7 @@ class DockerPythonExecutor:
         try:
             posture = sandbox.start()
             self._inject_raw_tar(sandbox, inject_payload)
-            cmd = f"python3 -I -B {shlex.quote('./' + target_rel)}"
+            cmd = self._python_command(target_rel)
             exec_res = sandbox.exec_bash(cmd, timeout_s=t_lim, max_output_chars=self.budget.max_tool_output_chars)
             extracted = self._extract_work_tar(sandbox)
             return {
@@ -246,6 +246,9 @@ class DockerPythonExecutor:
                 raise DockerSandboxUnavailableError(
                     f"Failed to verify removal of ephemeral container {sandbox.container_name}"
                 )
+
+    def _python_command(self, target_rel: str) -> str:
+        return f"python3 -I -B {shlex.quote('./' + target_rel)}"
 
     def _workspace_directories(self) -> tuple[str, ...]:
         return ()

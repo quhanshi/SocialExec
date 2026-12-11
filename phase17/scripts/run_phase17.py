@@ -25,7 +25,7 @@ def smoke():
         rc,out=native(path,[],False,False,30)
         if rc!=0 or (path/"result.txt").read_text(encoding="utf-8")!="ok":
             raise RuntimeError("Native Docker test/copy-back failed: "+out[-1000:])
-    files={"in.csv":"id,value\n1,old\n"}
+    files={"in.csv":"id,value\n1,old\n","solution.py":"def value():\n    return 42\n"}
     def native_call(sb,name,args):
         if name=="list_files":
             return "\n".join(files)
@@ -39,7 +39,7 @@ def smoke():
     assert json.loads(private.dispatch(native_call,None,"private_sync",{"all":True}))["ok"]
     files["in.csv"]="id,value\n1,new\n"
     result=json.loads(private.dispatch(native_call,None,"private_run_python",{"code":
-        "from pathlib import Path\np=Path('task/in.csv')\nassert 'new' in p.read_text()\np.write_text('guest')\nPath('private').mkdir(exist_ok=True)\nPath('private/draft.txt').write_text('proposal')\nprint('sync-ok')"}))
+        "from pathlib import Path\nimport solution\nassert solution.value()==42\np=Path('task/in.csv')\nassert 'new' in p.read_text()\np.write_text('guest')\nPath('private').mkdir(exist_ok=True)\nPath('private/draft.txt').write_text('proposal')\nprint('sync-ok')"}))
     if not result.get("ok") or "sync-ok" not in result.get("stdout",""):
         raise RuntimeError("Private Docker smoke failed: "+str(result))
     assert files["in.csv"]=="id,value\n1,new\n"
@@ -49,7 +49,9 @@ def smoke():
     assert json.loads(private.dispatch(native_call,None,"private_publish",{"paths":["in.csv"]}))["ok"]
     assert files["in.csv"]=="guest"
     assert not private.staged
-    return {"native_docker":"pass","private_docker":"pass","publish":"pass","api_calls":0}
+    auto=json.loads(private.dispatch(native_call,None,"private_run_python",{"code":"from pathlib import Path\nPath('task/in.csv').write_text('direct')","publish_paths":["in.csv"]}))
+    assert auto["ok"] and files["in.csv"]=="direct"
+    return {"native_docker":"pass","private_docker":"pass","module_import":"pass","publish":"pass","one_call_publish":"pass","api_calls":0}
 
 
 def main():
@@ -58,7 +60,8 @@ def main():
     for name in ("preview","run"):
         c=cmds.add_parser(name)
         c.add_argument("--dimensions",nargs="+",choices=runner.DIMENSIONS,default=runner.DIMENSIONS)
-        c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=runner.DEFAULT_ARMS)
+        c.add_argument("--stage",choices=("all","screen12"),default="all")
+        c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=None)
         c.add_argument("--seeds",nargs="+",type=int,default=[0])
         c.add_argument("--model",default="deepseek-v4.1-flash-1017",choices=("deepseek-v4.1-flash-1017","qwen4-max"))
         c.add_argument("--effort",choices=("low","high"),default="low")
@@ -87,9 +90,10 @@ def main():
         elif args.command=="summary":
             result=runner.summary(args.run_dir)
         else:
-            tasks=runner.plan(dimensions=args.dimensions,arms=args.arms,seeds=args.seeds,
+            arms=args.arms or (runner.SCREEN_ARMS if args.stage=="screen12" else runner.DEFAULT_ARMS)
+            tasks=runner.plan(dimensions=args.dimensions,arms=arms,seeds=args.seeds,
                  model=args.model,effort=args.effort,limit_per_dimension=args.limit_per_dimension,
-                 shuffle_seed=args.shuffle_seed)
+                 shuffle_seed=args.shuffle_seed,stage=args.stage)
             if args.command=="preview":
                 result=runner.preview(tasks)
             else:

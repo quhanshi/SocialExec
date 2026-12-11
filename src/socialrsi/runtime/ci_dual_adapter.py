@@ -43,6 +43,8 @@ def install(ep, llm, sb):
             raise RuntimeError("Unsupported CI sandbox interface; use the pinned checkout")
         original_call, original_load = ep.call_model, ep.load_episode
         original_native, original_init = sb.Sandbox.call, sb.Sandbox.__init__
+        original_scripted_edit = getattr(sb.Sandbox,"scripted_edit",None)
+        original_run_tests = getattr(sb.Sandbox,"run_tests",None)
         original_once, original_log = llm._call_once, llm._log
         install_ci_transport(llm)
 
@@ -96,9 +98,33 @@ def install(ep, llm, sb):
                 scope.event_sink({"kind":"model_response","model":model,"tag":kwargs.get("tag"),"response":response})
             return response
 
+        def invalidate(instance,path=None):
+            scope=CURRENT.get()
+            if scope is not None and instance is scope.native:
+                scope.workspace.invalidate(path)
+
+        if original_scripted_edit is not None:
+            def scripted_edit(instance,path,*args,**kwargs):
+                try:
+                    return original_scripted_edit(instance,path,*args,**kwargs)
+                finally:
+                    invalidate(instance,path)
+            sb.Sandbox.scripted_edit=scripted_edit
+        if original_run_tests is not None:
+            def run_tests(instance,*args,**kwargs):
+                try:
+                    return original_run_tests(instance,*args,**kwargs)
+                finally:
+                    invalidate(instance)
+            sb.Sandbox.run_tests=run_tests
+
         def native_call(instance,name,args):
             if name not in PRIVATE_TOOLS:
-                output = original_native(instance,name,args)
+                try:
+                    output = original_native(instance,name,args)
+                finally:
+                    if name=="edit_file":
+                        invalidate(instance,args.get("path"))
                 scope = CURRENT.get()
                 if scope is not None and scope.event_sink is not None and instance is scope.native:
                     scope.event_sink({"kind":"native_tool","name":name,"args":args,"output":output})
