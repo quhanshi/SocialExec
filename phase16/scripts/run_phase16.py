@@ -30,12 +30,12 @@ def main():
                        help="Matched per-turn resource envelope; use separate run IDs for different budgets")
         if name == "run":
             c.add_argument("--run-id", required=True)
-            c.add_argument("--max-budget-usd", type=float, required=True)
+            c.add_argument("--max-balance-drop", required=True, help="Account drawdown cap in the balance API unit")
+            c.add_argument("--max-tokens", type=int, default=None, help="Optional total input + output token cap (default off)")
             c.add_argument("--concurrency", type=int, default=16)
             c.add_argument("--max-concurrency", type=int, default=24)
             c.add_argument("--docker-concurrency", type=int, default=6)
             c.add_argument("--no-progress", action="store_true", help="Disable live stderr progress")
-            c.add_argument("--allow-unpriced", action="store_true", help="Continue with unknown charges; use a gateway-side hard cap")
     build = cmd.add_parser("build-image")
     build.add_argument("--variant", choices=("raw", "easy", "both"), default="both")
     smoke = cmd.add_parser("smoke", help="Run fixed synthetic programs in Docker; zero API calls")
@@ -65,10 +65,9 @@ def main():
                                 models=args.models, efforts=args.efforts, shuffle_seed=args.shuffle_seed)
             budget = runner.budget_for_tool_limit(args.tool_budget)
             data = runner.preview(tasks, budget=budget) if args.command == "preview" else runner.execute(
-                tasks, run_id=args.run_id, max_budget_usd=args.max_budget_usd,
+                tasks, run_id=args.run_id, max_balance_drop=args.max_balance_drop, max_tokens=args.max_tokens,
                 initial_concurrency=args.concurrency, max_concurrency=args.max_concurrency,
                 docker_concurrency=args.docker_concurrency, budget=budget, show_progress=not args.no_progress,
-                allow_unpriced=args.allow_unpriced,
             )
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         p.exit(2, f"Phase 16: {exc}\n")

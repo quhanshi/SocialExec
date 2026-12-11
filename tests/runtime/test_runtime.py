@@ -2,6 +2,16 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from decimal import Decimal
+from socialrsi.runtime.billing import BalanceReading
+
+
+class ConstantBalance:
+    url="https://mock.invalid/v1/usage"
+    timeout=1
+    poll_seconds=60
+    def read(self):
+        return BalanceReading(Decimal("100"),"USD")
 
 import pytest
 
@@ -58,7 +68,7 @@ def test_live_pause_resume_includes_cost_of_failed_attempt(tmp_path):
             assert request_pause(tmp_path)["requested"]
         return {"record_key":task.record_key,"error":None,"total_ci_cost_usd":9999}
     opts = dict(tasks=tasks,run_dir=tmp_path,frozen=frozen,prepare=lambda _:None,worker=worker,
-                prices={},max_budget_usd=10,initial_concurrency=1,max_concurrency=1,show_progress=False)
+                prices={},billing_provider=ConstantBalance(),max_balance_drop=10,initial_concurrency=1,max_concurrency=1,show_progress=False)
     first = execute_batch(**opts)
     assert first["state"] == "paused" and first["completed_now"] == 1
     second = execute_batch(**opts)
@@ -78,23 +88,23 @@ def test_failed_episode_request_still_accounted(tmp_path):
             raise RuntimeError("transient")
         return {"record_key":"a","error":None}
     result = execute_batch(tasks=[task], run_dir=tmp_path, frozen={"episodes":1,"tasks":[{"record_key":"a"}]},
-        prepare=lambda _:None,worker=worker,prices={},max_budget_usd=10,
+        prepare=lambda _:None,worker=worker,prices={},billing_provider=ConstantBalance(),max_balance_drop=10,
         initial_concurrency=1,max_concurrency=1,show_progress=False)
     assert result["completed_now"] == 1
     assert result["usage"]["provider_reported_usd"] == pytest.approx(.2)
     assert len(list(read_jsonl(tmp_path/"attempt_errors.jsonl"))) == 1
 
 
-def test_unknown_charge_stops_further_dispatch(tmp_path):
+def test_token_budget_stops_further_dispatch_even_with_unknown_charge(tmp_path):
     tasks = [SimpleNamespace(record_key=str(i), model="m") for i in range(2)]
     def worker(task, scheduler):
         record_request(model="m", role="judge", usage={"input_tokens":10,"output_tokens":5})
         return {"record_key":task.record_key,"error":None}
     result = execute_batch(tasks=tasks, run_dir=tmp_path, frozen={"episodes":2,"tasks":[{"record_key":t.record_key} for t in tasks]},
-        prepare=lambda _:None,worker=worker,prices={},max_budget_usd=10,
+        prepare=lambda _:None,worker=worker,prices={},billing_provider=ConstantBalance(),max_balance_drop=10,max_tokens=15,
         initial_concurrency=1,max_concurrency=1,show_progress=False)
     assert result["state"] == "paused"
-    assert result["stop_reason"] == "unpriced_requests"
+    assert result["stop_reason"] == "token_budget_reached"
     assert result["pending"] == 1
 
 

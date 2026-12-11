@@ -61,12 +61,12 @@ uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py smoke
 uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py preview --stage smoke16 --arms B0_none B1_inventory B5_examples B7_check C0_round_local C1_persistent
 
 # 仅在确认额度与网关模型后执行；这一条会产生实际费用
-uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py run --run-id p16_interface_ci --stage smoke16 --max-budget-usd 10
+uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py run --run-id p16_interface_ci --stage smoke16 --max-balance-drop 10
 
 uv run --no-sync python -X utf8 phase16/scripts/run_phase16.py summary phase16/runs/p16_interface_ci/episodes.jsonl
 ```
 
-`--models` 支持 `deepseek-v4.1-flash-1017`（默认）以及 `qwen4-max`；按模型 ID 匹配 TOML 的 `[profiles.*]`，未配置的模型沿用默认网关；搭档和裁判不受被测模型 profile 影响。`--efforts low high` 可以同一份清单对照两档（网关实际支持需先验证）。同池并发，限流、失败与恢复由现有调度器记录；模型/档位各自配对，同一场景/种子并行。用同一组参数和 run ID 续跑，拒绝覆盖不同冻结清单。调度额度按历史估计预约新局，续跑会计入已记录费用；并发的在途请求并非用 `--max-budget-usd` 做硬截断，硬上限仍应由网关设置。
+`--models` 支持 `deepseek-v4.1-flash-1017`（默认）以及 `qwen4-max`；按模型 ID 匹配 TOML 的 `[profiles.*]`，未配置的模型沿用默认网关；搭档和裁判不受被测模型 profile 影响。`--efforts low high` 可以同一份清单对照两档（网关实际支持需先验证）。同池并发，限流、失败与恢复由现有调度器记录；模型/档位各自配对，同一场景/种子并行。用同一组参数和 run ID 续跑，拒绝覆盖不同冻结清单。使用账号余额查询和累计观测余额下降量控制批次；达到 `--max-balance-drop` 后禁止新的模型请求，已发出的请求和延迟结算仍可能使实际下降量超过阈值。续跑保持原始余额基线。可选 `--max-tokens` 默认为关闭。配置和单位见 docs/runtime.md。
 
 完整覆盖不需要修改代码。可通过 `--arms` 选择全部或任意条件。建议并行运行匹配的空白沙箱/程序库/原生工具/文本基线、指南与持久化对照；历史 22 个块上的结果不是完整 CI 基准结果。
 

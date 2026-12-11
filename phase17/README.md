@@ -31,9 +31,9 @@ Build prefers the existing local socialrsi-bash:py312 image used by Phase3/16, o
 
 Reusing the base avoids Docker Hub downloads with the local Docker driver, but installing missing Python packages still requires package-index access. Smoke verifies native pytest copy-back, private refresh, staging isolation and explicit publication, without LLM calls. Engineering pilot: one scenario per dimension; use six arms including mirror_notes to separate sync effects:
 
-    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --run-id p17_pilot --limit-per-dimension 1 --arms solo base skill notes mirror_notes exec --max-budget-usd 10 --concurrency 8 --max-concurrency 24 --docker-concurrency 4
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --run-id p17_pilot --limit-per-dimension 1 --arms solo base skill notes mirror_notes exec --max-balance-drop 10 --concurrency 8 --max-concurrency 24 --docker-concurrency 4
 
-The shared runtime controls concurrency, pause, resume, rate limits and per-request usage. Configure prices in llm.toml, or use --allow-unpriced only if the gateway has an independent hard account limit. Budget is not an invoice or hard account cap. Different model/effort pairs use separate processes and run IDs. Use fresh IDs after a changed frozen plan/image/code. Status: uv run --no-sync python -m socialrsi.runtime status phase17/runs/p17_pilot
+The shared runtime controls concurrency, pause, resume, rate limits and per-request usage. Configure the account balance endpoint in llm.toml as documented in docs/runtime.md. The account drawdown cap blocks further LLM calls after a measured threshold; in-flight requests and settlement delay can overshoot. Optional --max-tokens is disabled by default. Different model/effort pairs use separate processes and run IDs. Use fresh IDs after a changed frozen plan/image/code. Status: uv run --no-sync python -m socialrsi.runtime status phase17/runs/p17_pilot
 Summary: uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py summary phase17/runs/p17_pilot
 
 After validating pilot, remove --limit-per-dimension for the full screen with a new ID; add --seeds 0 1 2 only for replication. Keep official Solo gates once. Output includes official.json, private.json (sync/tool events, native Docker runs, final private files/hashes), episodes.jsonl and request journals. Do not equate a failed solo gate with a social failure. This phase has no automatic repair, hard-coded task checks or domain-specific solver additions.
@@ -49,3 +49,7 @@ The common controller defaults to streamed OpenAI-compatible requests for both a
     uv run --no-sync python -m socialrsi.runtime.stream_probe --model deepseek-v4.1-flash-1017
 
 The TUI uses Rich if available (already transitive in the current environment), otherwise plain terminal progress. It displays actual active scenario, role, WAIT_CHUNK / STREAM / WAIT_REPLY / BACKOFF / Python and Docker activity, completed output throughput (not estimated live generation speed), provider-reported cost, and unknown requests. SOCIALEXEC_WARN_SECONDS and SOCIALEXEC_STALL_SECONDS default to 30 and 120; silence is only a suspicion, not proof of a stalled model. Ctrl+C requests graceful drain, including repeated presses; no forced os._exit. progress.json also contains active_status. All older run IDs retain their original frozen manifests; use a new run ID for v2.
+
+## Account balance budget
+
+The common controller uses the account balance API, not per-request cost. `uv run --no-sync python -m socialrsi.runtime balance` verifies the extractor without sending a model request. `--max-balance-drop` uses the provider's returned unit; `--max-tokens` is optional. No `--allow-unpriced` or `--max-budget-usd` is accepted by the new Phase16/17 entrypoints. Resume retains the run's initial and lowest observed balance; increase the cap explicitly to continue after reaching it. See docs/runtime.md.

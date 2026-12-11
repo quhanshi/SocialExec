@@ -66,11 +66,11 @@ def main():
         c.add_argument("--shuffle-seed",type=int,default=1701)
         if name=="run":
             c.add_argument("--run-id",required=True)
-            c.add_argument("--max-budget-usd",required=True,type=float)
+            c.add_argument("--max-balance-drop",required=True,help="Account drawdown cap in the balance API unit")
+            c.add_argument("--max-tokens",type=int,default=None,help="Optional total input + output token cap (default off)")
             c.add_argument("--concurrency",type=int,default=8)
             c.add_argument("--max-concurrency",type=int,default=24)
             c.add_argument("--docker-concurrency",type=int,default=4)
-            c.add_argument("--allow-unpriced",action="store_true")
             c.add_argument("--no-progress",action="store_true")
     build=cmds.add_parser("build-image")
     build.add_argument("--base-image",help="Override base; default prefers local socialrsi-bash:py312")
@@ -93,9 +93,9 @@ def main():
             if args.command=="preview":
                 result=runner.preview(tasks)
             else:
-                result=runner.execute(tasks,run_id=args.run_id,max_budget_usd=args.max_budget_usd,
+                result=runner.execute(tasks,run_id=args.run_id,max_balance_drop=args.max_balance_drop,max_tokens=args.max_tokens,
                      concurrency=args.concurrency,max_concurrency=args.max_concurrency,
-                     docker_concurrency=args.docker_concurrency,allow_unpriced=args.allow_unpriced,
+                     docker_concurrency=args.docker_concurrency,
                      show_progress=not args.no_progress)
     except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
         p.exit(2,f"Phase17: {exc}\n")

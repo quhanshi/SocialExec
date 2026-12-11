@@ -62,18 +62,18 @@ class BudgetTracker:
     """Thread-safe atomic reservation + settlement tracker enforcing shared paid-queue budget caps."""
 
     def __init__(self, max_budget_usd: float) -> None:
-        self.max_budget_usd = float(max_budget_usd)
+        self.max_budget_usd = float(max_budget_usd) if max_budget_usd is not None else None
         self._lock = threading.Lock()
         self.spent_usd: float = 0.0
         self.reserved_usd: float = 0.0
 
     def can_afford(self, est_cost_usd: float) -> bool:
         with self._lock:
-            return self.spent_usd + self.reserved_usd + est_cost_usd <= self.max_budget_usd
+            return self.max_budget_usd is None or self.spent_usd + self.reserved_usd + est_cost_usd <= self.max_budget_usd
 
     def try_reserve(self, est_cost_usd: float) -> bool:
         with self._lock:
-            if self.spent_usd + self.reserved_usd + est_cost_usd > self.max_budget_usd:
+            if self.max_budget_usd is not None and self.spent_usd + self.reserved_usd + est_cost_usd > self.max_budget_usd:
                 return False
             self.reserved_usd += est_cost_usd
             return True
@@ -86,7 +86,7 @@ class BudgetTracker:
     def snapshot(self) -> dict[str, float]:
         with self._lock:
             return {
-                "max_budget_usd": round(self.max_budget_usd, 6),
+                "max_budget_usd": round(self.max_budget_usd, 6) if self.max_budget_usd is not None else None,
                 "spent_usd": round(self.spent_usd, 6),
                 "reserved_usd": round(self.reserved_usd, 6),
             }
@@ -326,7 +326,10 @@ class AdaptivePoolScheduler:
                         results.append(res)
                     except Exception as exc:  # noqa: BLE001
                         self.budget.settle(est, 0.0)
-                        if getattr(exc,"nonretryable",False):
+                        if getattr(exc,"budget_stop",False):
+                            stopped_reason=stopped_reason or str(exc)
+                            pending.append(it)
+                        elif getattr(exc,"nonretryable",False):
                             errors.append({"key":it["key"],"pool":pname,"error":repr(exc)})
                         elif is_fatal_auth_or_balance_error(exc):
                             self._on_fatal(pname, exc, t_rel)

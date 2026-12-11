@@ -119,19 +119,21 @@ def usage_report(run_dir: Path) -> dict:
     return {"mode": "request_journal", **total, "by_role": dict(roles), "by_model": dict(models)}
 
 
-@dataclass(frozen=True)
+@dataclass
 class RequestScope:
     journal: "UsageJournal"
     record_key: str
     attempt: int
     evaluated_model: str
     attempt_id: str
+    blocked_reason: str | None = None
 
 
 class UsageJournal:
     def __init__(self, run_dir: Path, prices: dict, *, streaming=False):
         self.streaming = streaming
         self.observer = None
+        self.admission = None
         self.run_dir, self.prices = run_dir, prices
         self.path = run_dir / "requests.jsonl"
         self.lock = threading.RLock()
@@ -230,3 +232,13 @@ def diagnostic_error(exc):
     if isinstance(stderr, bytes):
         stderr = stderr.decode("utf-8", "replace")
     return (f"{type(exc).__name__}: {exc}" + (f"; stderr: {stderr}" if stderr else ""))[:3000]
+
+
+def guard_paid_request():
+    scope=ACTIVE_REQUEST.get()
+    if scope is not None and scope.journal.admission is not None:
+        reason=scope.journal.admission()
+        if reason:
+            from socialrsi.runtime.billing import BudgetStop
+            scope.blocked_reason=reason
+            raise BudgetStop(reason)

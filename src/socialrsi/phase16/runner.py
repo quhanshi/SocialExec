@@ -23,6 +23,7 @@ from socialrsi.phase14.config import FROZEN_BUDGET
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
 from socialrsi.runtime.controller import execute_batch, record_attempt_error
 from socialrsi.runtime.accounting import load_prices
+from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.storage import run_lock
 from socialrsi.phase16.config import CONDITIONS
 from socialrsi.phase16.driver import Phase16Driver
@@ -154,12 +155,10 @@ def validate_ci_routes():
             raise RuntimeError(f"CI judge {attr} is not initialized; start a fresh Python process.")
 
 
-def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concurrency=24,
-            docker_concurrency=6, root=ROOT, budget=FROZEN_BUDGET, show_progress=True, allow_unpriced=False):
+def execute(tasks, *, run_id, max_balance_drop, max_tokens=None, initial_concurrency=16, max_concurrency=24,
+            docker_concurrency=6, root=ROOT, budget=FROZEN_BUDGET, show_progress=True):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
-    if not max_budget_usd > 0 or max_budget_usd == float("inf"):
-        raise ValueError("An explicit finite positive budget is required")
     if not 1 <= initial_concurrency <= max_concurrency or docker_concurrency < 1:
         raise ValueError("Invalid concurrency limits")
     frozen = preview(tasks, root, budget=budget)
@@ -178,6 +177,7 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
                        CONDITIONS[t.arm].addendum(t.skill_family).encode()).hexdigest() for t in tasks}})
     run_dir = root / "phase16" / "runs" / run_id
     default_creds, by_model = load_gateway_credentials(root)
+    billing=load_billing(root,default_creds,evaluated_credentials=[by_model.get(t.model,default_creds) for t in tasks])
 
     def prepare(directory):
         ci.setup_phase14_ci_env(usage_log=directory / "ci_usage.jsonl", root=root, creds=default_creds)
@@ -193,11 +193,11 @@ def execute(tasks, *, run_id, max_budget_usd, initial_concurrency=16, max_concur
                     addendum_override=condition.addendum(task.skill_family))
 
     return execute_batch(tasks=tasks, run_dir=run_dir, frozen=frozen, prepare=prepare,
-        worker=worker, prices=load_prices(root), max_budget_usd=max_budget_usd,
+        worker=worker, prices=load_prices(root), billing_provider=billing, max_balance_drop=max_balance_drop, max_tokens=max_tokens,
         initial_concurrency=initial_concurrency, max_concurrency=max_concurrency,
         docker_concurrency=docker_concurrency, show_progress=show_progress,
         secrets=(default_creds.api_key, *(c.api_key for c in by_model.values())),
-        allow_unpriced=allow_unpriced, scheduler_factory=AdaptivePoolScheduler)
+        scheduler_factory=AdaptivePoolScheduler)
 
 
 def code_hashes():

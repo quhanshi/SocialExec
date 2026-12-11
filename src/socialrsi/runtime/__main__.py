@@ -16,6 +16,8 @@ def main():
         command.add_argument("run_dir", type=Path)
         if name == "status":
             command.add_argument("--watch", type=float, metavar="SECONDS")
+    billing = commands.add_parser("balance", help="Read account balance without a model request")
+    billing.add_argument("--config-root", type=Path, default=Path.cwd())
     task = commands.add_parser("task")
     task.add_argument("run_dir", type=Path)
     task.add_argument("record_key")
@@ -25,7 +27,14 @@ def main():
     repricer.add_argument("--alias", action="append", default=[], metavar="ALIAS=MODEL")
     args = parser.parse_args()
     try:
-        if args.command == "pause":
+        if args.command == "balance":
+            from socialrsi.env import load_gateway_credentials
+            from socialrsi.runtime.billing import load_billing
+            credentials, _ = load_gateway_credentials(args.config_root)
+            reading=load_billing(args.config_root,credentials).read()
+            result={"remaining":str(reading.remaining),"unit":reading.unit,
+                    "quota":str(reading.quota) if reading.quota is not None else None,"mode":reading.mode}
+        elif args.command == "pause":
             result = request_pause(args.run_dir)
         elif args.command == "usage":
             result = usage_report(args.run_dir)

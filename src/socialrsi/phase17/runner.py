@@ -16,6 +16,7 @@ import yaml
 
 from socialrsi.env import load_gateway_credentials
 from socialrsi.runtime.accounting import load_prices, ACTIVE_REQUEST, diagnostic_error
+from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.storage import append_jsonl_atomic
 from socialrsi.runtime.controller import execute_batch
 from socialrsi.runtime.ci_gateway import configure_ci_env
@@ -215,8 +216,8 @@ def load_ci(root):
     return episode,llm,sandbox,judges
 
 
-def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrency=24,
-            docker_concurrency=4,allow_unpriced=False,show_progress=True):
+def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrency=8,max_concurrency=24,
+            docker_concurrency=4,show_progress=True):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}",run_id):
         raise ValueError("Invalid run ID")
     if len({(t.model,t.reasoning_effort) for t in tasks})!=1:
@@ -228,6 +229,7 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
     default,profiles=load_gateway_credentials(root)
     model,effort=tasks[0].model,tasks[0].reasoning_effort
     evaluated=profiles.get(model,default)
+    billing=load_billing(root,default,evaluated_credentials=[evaluated])
     # Match Phase16 role models/efforts without borrowing its driver or scheduler.
     roles=json.loads((root/"phase14/data/phase14_manifest.json").read_text(encoding="utf-8-sig"))
     partner,judge=roles["partner_config"],roles["judge_config"]
@@ -249,7 +251,7 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
         if os.environ.get("HARNESS_DRY_RUN"):
             raise ValueError("Unset HARNESS_DRY_RUN for scored experiments")
         configure_ci_env(credentials=default,usage_log=directory/"ci_usage.jsonl",
-                         compat=compat,judge_alias="p17-judge",budget_usd=max_budget_usd)
+                         compat=compat,judge_alias="p17-judge",budget_usd=1)
         ep,llm,sb,judges=load_ci(root)
         if any(llm.OPENAI_COMPAT.get(k)!=v for k,v in compat.items()):
             raise RuntimeError("CI routes loaded too early; use a fresh Python process")
@@ -341,9 +343,9 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
                 "private_trace_path":str((out/"private.json").relative_to(root))}
 
     return execute_batch(tasks=tasks,run_dir=run_dir,frozen=frozen,prepare=prepare,worker=worker,
-               prices=load_prices(root),max_budget_usd=max_budget_usd,initial_concurrency=concurrency,
+               prices=load_prices(root),billing_provider=billing,max_balance_drop=max_balance_drop,max_tokens=max_tokens,initial_concurrency=concurrency,
                max_concurrency=max_concurrency,docker_concurrency=docker_concurrency,
-               allow_unpriced=allow_unpriced,show_progress=show_progress,
+               show_progress=show_progress,
                secrets=(default.api_key,evaluated.api_key))
 
 

@@ -16,7 +16,8 @@ from types import SimpleNamespace
 from openai.types.chat import ChatCompletion
 from socialrsi.runtime.streaming import collect_sync, StreamInterruptedError
 
-from socialrsi.runtime.accounting import ACTIVE_REQUEST, record_request, pulse, streaming_enabled
+from socialrsi.runtime.accounting import ACTIVE_REQUEST, record_request, pulse, streaming_enabled, guard_paid_request
+from socialrsi.runtime.billing import budget_cause
 
 _CAPTURE = ContextVar("ci_request_capture", default=None)
 _CLIENTS = {}
@@ -24,6 +25,7 @@ _LOCK = threading.Lock()
 
 
 def _on_request(request):
+    guard_paid_request()
     if _CAPTURE.get() is not None:
         request.extensions["socialrsi_started"] = time.perf_counter()
         cap = _CAPTURE.get()
@@ -75,6 +77,7 @@ class StreamingClient:
             return self.client.chat.completions.create(**kwargs)
         if kwargs.get("stream"):
             raise ValueError("Scoped CI client expects reconstructed completions")
+        guard_paid_request()
         cap["streaming_request"]=True
         cap["stream_accepted"]=False
         started=time.perf_counter()
@@ -95,6 +98,9 @@ class StreamingClient:
                 cap["rows"].append(row)
             return response
         except Exception as exc:
+            blocked=budget_cause(exc)
+            if blocked is not None:
+                raise blocked
             accepted=cap.get("stream_accepted",False)
             if accepted:
                 row=record_request(model=cap["model"],alias=cap["alias"],role=cap["role"],
@@ -132,7 +138,7 @@ def install_ci_transport(llm_mod):
         with _LOCK:
             if cache_key not in _CLIENTS:
                 _CLIENTS[cache_key] = openai.OpenAI(
-                    base_url=cfg["base_url"], api_key=key, max_retries=4, timeout=300,
+                    base_url=cfg["base_url"], api_key=key, max_retries=0, timeout=300,
                     http_client=openai.DefaultHttpxClient(event_hooks={"request": [_on_request], "response": [_on_response]}),
                 )
             cached = _CLIENTS[cache_key]
@@ -157,6 +163,7 @@ def install_ci_transport(llm_mod):
 def metered_ci_call(llm_mod, original, model, provider, *args, **kwargs):
     if ACTIVE_REQUEST.get() is None:
         return original(model, provider, *args, **kwargs)
+    guard_paid_request()
     cfg = llm_mod.openai_compat_config(model) if provider == "openai_compat" else {}
     actual = cfg.get("model", model)
     scope = ACTIVE_REQUEST.get()
@@ -183,7 +190,10 @@ def metered_ci_call(llm_mod, original, model, provider, *args, **kwargs):
         result["cost_usd"] = sum(r["cost_usd"] or 0 for r in cap["rows"])
         return result, {**extra, "cost_origins": [r["cost_origin"] for r in cap["rows"]],
                         "actual_model": actual}
-    except Exception:
+    except Exception as exc:
+        blocked=budget_cause(exc)
+        if blocked is not None:
+            raise blocked
         if not cap["rows"]:
             record_request(model=actual, alias=model, role=role, success=False,
                            elapsed_s=time.perf_counter()-cap["started"])

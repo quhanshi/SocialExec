@@ -7,7 +7,7 @@ not a guarantee about unreported charges or already in-flight requests.
 from __future__ import annotations
 
 from collections import defaultdict
-from contextlib import nullcontext
+from contextlib import ExitStack
 import json
 import math
 import os
@@ -19,7 +19,8 @@ import traceback
 from tqdm import tqdm
 from socialrsi.runtime.monitor import RuntimeMonitor
 
-from socialrsi.runtime.accounting import UsageJournal, usage_report
+from socialrsi.runtime.accounting import UsageJournal, usage_report, ACTIVE_REQUEST
+from socialrsi.runtime.billing import BalanceBudget, BudgetStop
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
 from socialrsi.runtime.storage import append_jsonl_atomic, load_completed_keys, read_jsonl, run_lock, save_snapshot, repair_jsonl_tail
 
@@ -112,18 +113,18 @@ def record_attempt_error(run_dir, item, exc, *, secrets=(), show_progress=True):
 
 
 def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
-                  max_budget_usd, initial_concurrency=16, max_concurrency=24,
+                  billing_provider, max_balance_drop, max_tokens=None, initial_concurrency=16, max_concurrency=24,
                   docker_concurrency=6, show_progress=True, secrets=(),
-                  allow_unpriced=False, scheduler_factory=AdaptivePoolScheduler):
+                  scheduler_factory=AdaptivePoolScheduler):
     """prepare(run_dir) configures transports; worker(task, scheduler) returns a result."""
-    if not math.isfinite(max_budget_usd) or max_budget_usd <= 0:
-        raise ValueError("Expected finite positive budget")
+    if max_tokens is not None and (isinstance(max_tokens,bool) or not isinstance(max_tokens,int) or max_tokens<=0):
+        raise ValueError("Token budget must be a positive integer or omitted")
     if not 1 <= initial_concurrency <= max_concurrency or docker_concurrency < 1:
         raise ValueError("Invalid concurrency limits")
     run_dir = Path(run_dir)
     streaming = os.environ.get("SOCIALEXEC_STREAM", "1").lower() not in ("0","false","no","off")
     frozen = {**frozen,"transport_streaming":streaming}
-    with run_lock(run_dir):
+    with run_lock(run_dir), ExitStack() as stack:
         manifest = run_dir / "frozen_manifest.json"
         if manifest.exists():
             if json.loads(manifest.read_text(encoding="utf-8")) != json.loads(json.dumps(frozen, default=str)):
@@ -138,9 +139,19 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
         pending = [t for t in tasks if t.record_key not in completed]
         resumed = len(tasks)-len(pending)
         journal = UsageJournal(run_dir, prices, streaming=streaming)
+        balance = stack.enter_context(BalanceBudget(run_dir,billing_provider,max_balance_drop))
+        def hard_stop():
+            reason=balance.stop_reason()
+            if reason:
+                return reason
+            usage=journal.snapshot()
+            if max_tokens is not None and usage["input_tokens"]+usage["output_tokens"]>=max_tokens:
+                return "token_budget_reached"
+            return None
+        journal.admission=hard_stop
         scheduler = scheduler_factory(initial_concurrency=initial_concurrency,
                      max_concurrency=max_concurrency, docker_max_concurrency=docker_concurrency,
-                     max_budget_usd=max_budget_usd)
+                     max_budget_usd=None)
         pause_reason = None
         monitor = RuntimeMonitor(run_dir.name,tasks,enabled=show_progress)
         journal.observer = monitor.event
@@ -156,11 +167,8 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                 pause_reason = "keyboard_interrupt"
             elif (run_dir / ".pause.request").exists():
                 pause_reason = "operator_pause"
-            elif journal.snapshot()["accounted_usd"] >= max_budget_usd:
-                pause_reason = "accounted_budget_reached"
-            elif not allow_unpriced and journal.snapshot()["unpriced_successes"] > 0:
-                # Prior unknown charges also require explicit acknowledgement.
-                pause_reason = "unpriced_requests"
+            else:
+                pause_reason = hard_stop()
             return pause_reason
 
         def publish(snapshot, *, state=None, force=False):
@@ -169,8 +177,8 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
             live = {**snapshot, "total": len(tasks), "completed": resumed+snapshot["completed"],
                     "state": state or ("draining" if pause_reason else "running"),
                     "stop_reason": pause_reason, "pid": os.getpid(), "started_at": started,
-                    "updated_at": now, "budget_cap_usd": max_budget_usd,
-                    "budget_policy": "dispatch_ceiling_not_hard_cap",
+                    "updated_at": now, "balance": balance.snapshot(), "token_budget": max_tokens,
+                    "budget_policy": "account_drawdown_admission_stop",
                     "usage": journal.snapshot(),
                     "active_status": monitor.active_status(snapshot.get("active_keys",[]))}
             if force or now-last_write >= 1:
@@ -183,11 +191,16 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                                evaluated_model=getattr(task,"model","unknown")):
                 try:
                     rec = worker(task, scheduler)
+                    if ACTIVE_REQUEST.get().blocked_reason:
+                        raise BudgetStop(ACTIVE_REQUEST.get().blocked_reason)
                     if rec.get("record_key") != item["key"] or rec.get("error") is not None:
                         raise ValueError("Worker did not return a completed record for this task")
                     append_jsonl_atomic(out, rec)
                     return rec
                 except Exception as exc:
+                    blocked=ACTIVE_REQUEST.get().blocked_reason
+                    if blocked or isinstance(exc,BudgetStop):
+                        raise BudgetStop(blocked or str(exc)) from exc
                     record_attempt_error(run_dir, item, exc, secrets=secrets,
                                          show_progress=False)
                     if show_progress:
@@ -206,10 +219,12 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                 def update(snapshot):
                     stop_reason()
                     publish(snapshot)
-                    monitor.update(snapshot, journal.snapshot(), resumed, pause_reason)
+                    monitor.update(snapshot, journal.snapshot(), resumed, pause_reason, balance=balance.snapshot(), token_limit=max_tokens)
                 result = scheduler.run_all(items, wrapped, on_progress=update,
                                            should_stop=stop_reason, account_result_cost=False)
             journal.observer = None
+            balance.close()
+            stop_reason()
             def redact_record(value):
                 if isinstance(value, dict):
                     return {k: redact_record(v) for k, v in value.items()}
@@ -234,8 +249,9 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
             publish(final, state=state, force=True)
             return {"completed_now": result["completed_count"], "error_count": result["error_count"],
                     "pending": final["pending"], "state": state, "stop_reason": pause_reason,
-                    "run_dir": str(run_dir), "usage": journal.snapshot()}
+                    "run_dir": str(run_dir), "usage": journal.snapshot(), "balance": balance.snapshot(), "token_budget": max_tokens}
         except BaseException:
+            balance.close()
             # Completed episodes and billed requests are already durable.
             snapshot = {**initial, "completed": len(load_completed_keys(out))-resumed,
                         "active": 0, "active_keys": [], "elapsed_s": time.time()-started}

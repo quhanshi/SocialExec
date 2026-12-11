@@ -125,11 +125,11 @@ class RuntimeMonitor:
                     {"idle_s":round(now-s["last"],1),"elapsed_s":round(now-s["start"],1)}
                     for key in keys for s in [self._state(key,now)]}
 
-    def update(self,snapshot,usage,resumed,pause_reason):
+    def update(self,snapshot,usage,resumed,pause_reason,*,balance,token_limit):
         if not self.enabled:
             return
         try:
-            self._update(snapshot,usage,resumed,pause_reason)
+            self._update(snapshot,usage,resumed,pause_reason,balance,token_limit)
         except Exception:
             # Rendering must never invalidate a paid run.
             if self.live is not None:
@@ -139,7 +139,7 @@ class RuntimeMonitor:
                     pass
                 self.live=None
 
-    def _update(self,snapshot,usage,resumed,pause_reason):
+    def _update(self,snapshot,usage,resumed,pause_reason,balance,token_limit):
         now=time.monotonic()
         if now-self.last_render<0.5 and snapshot.get("active"):
             return
@@ -173,8 +173,12 @@ class RuntimeMonitor:
         done=resumed+snapshot["completed"]
         header=(f"{self.name}  {done}/{self.total} | active {snapshot['active']}/{target} | queue {snapshot['pending']} "
                 f"| errors {snapshot['errors']} | retries {snapshot['retries']} | 429 {snapshot['rate_limits']}\n"
-                "Accounted $%.4f (reported $%.4f) | unknown %s | completed output %.0f tok/s [60s %s]" %
-                (usage['accounted_usd'],usage['provider_reported_usd'],usage['unpriced_requests'],rate,chart))
+                f"Account {balance.get('remaining') or '--'} {balance.get('unit') or ''} | "
+                f"Drawdown {balance.get('drawdown') or '--'}/{balance['limit']} | "
+                f"Input {usage['input_tokens']:,} | Output {usage['output_tokens']:,} | "
+                f"Token budget {token_limit if token_limit is not None else 'off'} | {rate:.0f} tok/s [60s {chart}]")
+        if balance.get("error"):
+            header+="\nBalance query: "+balance["error"]
         if pause_reason or self.interrupt_requested:
             header+="\nDraining: "+str(pause_reason or "keyboard_interrupt")
         if self.live is None:
@@ -184,11 +188,11 @@ class RuntimeMonitor:
                 self.stream.flush()
             return
         table=Table(expand=True)
-        for col in ("Arm","Scenario","State","Role","Idle","Req","Out tokens","Cost"):
+        for col in ("Arm","Scenario","State","Role","Idle","Req","Out tokens"):
             table.add_column(col,overflow="fold" if col=="Scenario" else "ellipsis")
         rows.sort(key=lambda r:r[4],reverse=True)
         for arm,label,phase,role,idle,req,tokens,cost in rows:
             style="red" if phase.startswith("SUSPECT") else "yellow" if phase.startswith("QUIET") else "cyan" if phase=="STREAM" else ""
             table.add_row(Text(str(arm)),Text(str(label)),Text(phase,style=style),Text(str(role)),
-                          f"{idle:.1f}s",str(req),str(tokens),"$%.4f"%cost)
+                          f"{idle:.1f}s",str(req),str(tokens))
         self.live.update(Panel(Group(Text(header),table,Text("\n".join(logs))),title="SocialExec runtime"),refresh=True)

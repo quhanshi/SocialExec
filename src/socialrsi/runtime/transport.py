@@ -11,7 +11,7 @@ import time
 import httpx
 import openai
 
-from socialrsi.runtime.accounting import record_request, pulse, streaming_enabled
+from socialrsi.runtime.accounting import record_request, pulse, streaming_enabled, guard_paid_request
 from socialrsi.runtime.streaming import collect_async, StreamInterruptedError
 
 
@@ -88,6 +88,7 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
     started = time.perf_counter()
     model = kwargs.get("model","unknown")
     for attempt in range(1, max_retries+2):
+        guard_paid_request()
         t0 = time.perf_counter()
         status, headers, exc, kind = None, {}, None, None
         stream = streaming_enabled() and not kwargs.get("stream")
