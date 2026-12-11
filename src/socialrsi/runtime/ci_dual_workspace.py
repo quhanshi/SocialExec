@@ -1,6 +1,7 @@
 """CI task workspace -> private snapshot bridge, with explicit permissions.
 
-The task sandbox is authoritative. Guest changes to task/ never write back.
+The task sandbox is authoritative. Successful Python changes are staged;
+only explicit, version-checked publication invokes native edit_file.
 Native read/list/edit/submit remain under the original CI harness.
 """
 from __future__ import annotations
@@ -9,6 +10,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 import hashlib
 import json
+import os
+import subprocess
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -18,8 +21,10 @@ from socialrsi.phase13.workspace import DockerPythonExecutor, WorkspaceValidatio
 MAX_IMPORT_FILES = 128
 MAX_IMPORT_FILE = 512 * 1024
 MAX_IMPORT_BYTES = 4 * 1024 * 1024
+MAX_PUBLISH_FILES = 32
+EXEC_MODES = ("exec", "exec_manual", "exec_auto")
 PRIVATE_EXTENSIONS = (".py", ".md", ".json", ".txt", ".csv", ".tsv", ".yaml", ".yml", ".log")
-PRIVATE_TOOLS = frozenset(("private_list", "private_read", "private_write", "private_sync", "private_run_python"))
+PRIVATE_TOOLS = frozenset(("private_list", "private_read", "private_write", "private_sync", "private_run_python", "private_publish"))
 
 
 def safe_path(value):
@@ -50,7 +55,7 @@ INT = {"type": "integer"}
 NOTES_TOOLS = (
     tool("private_list", "List private files and imported task snapshot metadata. Prefix filters paths; offset paginates.",
          {"prefix": STR, "offset": INT}),
-    tool("private_read", "Read a private file (private/...) or imported snapshot (task/...). Offset is a character offset.",
+    tool("private_read", "Read private/ notes, task/ snapshots, or staged/ pending output. Offset is a character offset.",
          {"path": STR, "offset": INT}, ("path",)),
     tool("private_write", "Write a private note or helper under private/; path is relative to private/.",
          {"path": STR, "content": STR}, ("path", "content")),
@@ -58,23 +63,34 @@ NOTES_TOOLS = (
 SYNC_TOOL = tool("private_sync", "Import full visible task files into task/. Pass paths, all=true, or neither to refresh previously selected files. Import is logged; no hidden tests or private roles are accessible.",
                  {"paths": {"type": "array", "items": STR, "maxItems": MAX_IMPORT_FILES},
                   "all": {"type": "boolean"}})
-EXEC_TOOL = tool("private_run_python", "Run offline Python from /work, with task/ snapshots and private/ persistent helpers. Use code OR a script_path relative to private/. Imported files refresh first; only private/ outputs persist. No task writes are published.",
+EXEC_TOOL = tool("private_run_python", "Run offline Python from /work. Use code OR script_path relative to private/. Imported files refresh first. Changes in task/ are staged, not published; private/ outputs persist on success.",
                  {"code": STR, "script_path": STR})
+MANUAL_EXEC_TOOL = tool("private_run_python", "Run offline Python; imported files refresh first. Only private/ outputs persist. Use native edit_file to publish.",
+                        {"code": STR, "script_path": STR})
+AUTO_EXEC_TOOL = tool("private_run_python", "Run offline Python. Optionally pass publish_paths (relative task paths) to publish only those changed outputs after successful execution and version checks. Other task changes remain staged.",
+                      {"code": STR, "script_path": STR,
+                       "publish_paths": {"type": "array", "items": STR, "maxItems": MAX_PUBLISH_FILES}})
+PUBLISH_TOOL = tool("private_publish", "Publish staged task/ outputs by relative paths without reading or regenerating contents. Checks original file versions, then invokes native edit_file. Cannot publish private notes or delete files.",
+                    {"paths": {"type": "array", "items": STR, "maxItems": MAX_PUBLISH_FILES}}, ("paths",))
 ARM_MODES = {"solo": "none", "base": "none", "skill": "none",
              "notes": "notes", "mirror_notes": "mirror", "exec": "exec",
+             "exec_manual": "exec_manual", "exec_auto": "exec_auto",
              "control": "none"}
 
 
 def tools_for(mode):
     if mode == "none":
         return []
-    if mode not in ("notes", "mirror", "exec"):
+    if mode not in ("notes", "mirror", *EXEC_MODES):
         raise ValueError("Unknown private workspace mode")
     out = list(NOTES_TOOLS)
-    if mode in ("mirror", "exec"):
+    if mode in ("mirror", *EXEC_MODES):
         out.append(SYNC_TOOL)
-    if mode == "exec":
-        out.append(EXEC_TOOL)
+    if mode in EXEC_MODES:
+        out.append({"exec": EXEC_TOOL, "exec_manual": MANUAL_EXEC_TOOL,
+                    "exec_auto": AUTO_EXEC_TOOL}[mode])
+        if mode != "exec_manual":
+            out.append(PUBLISH_TOOL)
     return out
 
 
@@ -82,28 +98,52 @@ def interface_note(mode):
     if mode == "none":
         return ""
     note = ("Optional PRIVATE workspace: private_list/read/write maintain notes or drafts across turns. "
-            "These are not team files, and cannot submit or change the actual task. "
-            "Use the original CI edit_file, send_message and submit for official actions. "
+            "Private notes are not team files. Official actions use the native edit_file, send_message and submit tools; publication, when available, invokes edit_file on your behalf. "
             "No private tool call is mandatory.")
-    if mode in ("mirror", "exec"):
+    if mode in ("mirror", *EXEC_MODES):
         note += (" private_sync(paths=[...]) imports selected visible task files, or all=true imports the listed workspace within quotas. "
                  "Imported task/ paths are snapshots of the authoritative native files; inspect hashes and refresh when needed. "
                  "Private writes use paths relative to private/. Read paths begin with task/ or private/.")
-    if mode == "exec":
+    if mode in EXEC_MODES:
         note += (" private_run_python(code=\"from pathlib import Path; print(list(Path('task').rglob('*.csv')))\") "
                  "runs offline Python. Read task/ and save reusable work in private/ (create the directory if absent). "
-                 "Already imported files are refreshed before each execution; task/ changes made in Python are discarded. "
-                 "To publish a draft, read private/ output and make an explicit native edit_file call. "
+                 "Already imported files refresh before each execution. "
                  "Prefer simple scripts and reuse useful prior work rather than recreating it.")
+        if mode == "exec_manual":
+            note += " Task/ changes are discarded; publish via the original edit_file."
+        else:
+            note += (" Write the final text directly to task/<relative path> in Python. "
+                     "Successful changes are staged; private_publish(paths=['inventory.csv']) "
+                     "publishes bytes via native edit_file without copying text into chat. "
+                     "Only imported existing files or new files absent at execution start can be staged. "
+                     "Pending changes appear under staged/; task/ always shows authoritative snapshots. "
+                     "A changed source version blocks publication; refresh and regenerate rather than overwrite. "
+                     "No deletion or implicit submit.")
+            if mode == "exec_auto":
+                note += " For one-call execution and publication, pass publish_paths=['inventory.csv'] to private_run_python; only named changes from that execution are published."
     return note
 
 
 class PrivateExecutor(DockerPythonExecutor):
-    """Import size is separately bounded. Guest task/ bytes are never extracted."""
-    def _extraction_policy(self, path):
-        if not path.startswith("private/"):
-            return "skip"
-        return "workspace"
+    """Extract bounded regular files, with separate quotas for task and private data."""
+
+    def _extract_work_tar(self, sandbox):
+        # The shared archive reader rejects traversal, duplicates and oversized
+        # files instead of silently dropping them (which could corrupt a draft).
+        from socialrsi.runtime.ci_docker import extract_tar
+        proc = subprocess.run(
+            ["docker", "exec", "-u", "1000:1000", "-w", "/work",
+             sandbox.container_name, "tar", "-cf", "-", "."],
+            capture_output=True, timeout=15, check=True)
+        return {k: v for k, v in extract_tar(proc.stdout).items()
+                if k.startswith(("private/", "task/"))}
+
+
+@dataclass(frozen=True)
+class StagedFile:
+    data: bytes
+    base_sha256: str | None  # None means the target was absent when execution began.
+    revision: int
 
 
 @dataclass
@@ -115,6 +155,8 @@ class DualWorkspace:
     private: dict[str, bytes] = field(default_factory=dict)
     imported: dict[str, bytes] = field(default_factory=dict)
     selected: set[str] = field(default_factory=set)
+    staged: dict[str, StagedFile] = field(default_factory=dict)
+    native_names: dict[str, str] = field(default_factory=dict)
     events: list[dict] = field(default_factory=list)
     round_no: int = 0
     revision: int = 0
@@ -125,7 +167,7 @@ class DualWorkspace:
                               allowed_extensions=PRIVATE_EXTENSIONS,
                               max_workspace_files=64, max_workspace_total_bytes=512*1024,
                               max_file_bytes=64*1024, python_timeout_s=20)
-        if self.mode == "exec" and self.executor is None:
+        if self.mode in EXEC_MODES and self.executor is None:
             self.executor = PrivateExecutor(self.budget)
 
     def allowed(self):
@@ -134,11 +176,7 @@ class DualWorkspace:
     def _event(self, kind, **data):
         self.events.append({"kind": kind, "round": self.round_no, **data})
 
-    def _sync(self, native, sb, paths=None, all_files=False, *, reason="explicit"):
-        # Native list/read are the only source. No access to record.json,
-        # hidden tests, peer private facts or host directories.
-        if not isinstance(all_files, bool):
-            raise ValueError("all must be boolean")
+    def _native_names(self, native, sb, reason):
         names = {}
         self._event("native_import_list", reason=reason, native_list_calls=1)
         for raw in native(sb, "list_files", {}).splitlines():
@@ -148,6 +186,14 @@ class DualWorkspace:
             if name in names and names[name] != raw:
                 raise ValueError("Ambiguous native file name")
             names[name] = raw
+        if os.name == "nt" and len({n.casefold() for n in names}) != len(names):
+            raise ValueError("Ambiguous native file names on Windows")
+        return names
+
+    def _sync(self, native, sb, paths=None, all_files=False, *, reason="explicit"):
+        if not isinstance(all_files, bool):
+            raise ValueError("all must be boolean")
+        names = self._native_names(native, sb, reason)
         if paths is not None and (not isinstance(paths, list) or len(paths) > MAX_IMPORT_FILES):
             raise ValueError("paths must be a bounded list of relative file names")
         if all_files and paths is not None:
@@ -175,7 +221,7 @@ class DualWorkspace:
         deleted = sorted(self.imported.keys() - fresh.keys())
         if changed or deleted:
             self.revision += 1
-        self.selected, self.imported = selected, fresh
+        self.selected, self.imported, self.native_names = selected, fresh, names
         self._event("sync", reason=reason, revision=self.revision, bytes=total,
                     changed=changed, deleted=deleted,
                     files={k: digest(v) for k,v in fresh.items()})
@@ -188,11 +234,14 @@ class DualWorkspace:
         if not isinstance(prefix, str) or not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
             raise ValueError("Invalid prefix or offset")
         files = {**{"task/"+k:v for k,v in self.imported.items()},
-                 **{"private/"+k:v for k,v in self.private.items()}}
+                 **{"private/"+k:v for k,v in self.private.items()},
+                 **{"staged/"+k:v.data for k,v in self.staged.items()}}
         names = sorted(k for k in files if k.startswith(prefix))
         result = []
         for k in names[offset:offset+50]:
             row = {"path": k, "bytes": len(files[k]), "sha256": digest(files[k])}
+            if k.startswith("staged/"):
+                row["base_sha256"] = self.staged[k[7:]].base_sha256
             if len(json.dumps(result+[row], ensure_ascii=False)) > 4400:
                 break
             result.append(row)
@@ -203,9 +252,10 @@ class DualWorkspace:
     def _read(self, path, offset=0):
         path = safe_path(path)
         prefix, sep, rel = path.partition("/")
-        if not sep or prefix not in ("task","private"):
-            raise ValueError("Read from task/ or private/")
-        source = self.imported if prefix == "task" else self.private
+        if not sep or prefix not in ("task","private","staged"):
+            raise ValueError("Read from task/, private/ or staged/")
+        source = self.imported if prefix == "task" else (
+            {k:v.data for k,v in self.staged.items()} if prefix == "staged" else self.private)
         if rel not in source:
             raise ValueError("File does not exist")
         if not isinstance(offset, int) or isinstance(offset,bool) or offset < 0:
@@ -240,7 +290,11 @@ class DualWorkspace:
         self._event("write", path=path, sha256=digest(updated[path]))
         return {"ok": True, "path": "private/"+path, "bytes": len(updated[path])}
 
-    def _execute(self, native, sb, code=None, script_path=None):
+    def _execute(self, native, sb, code=None, script_path=None, publish_paths=None):
+        if publish_paths is not None:
+            if self.mode != "exec_auto":
+                raise ValueError("publish_paths is only available in exec_auto; use private_publish")
+            publish_paths = self._publish_paths(publish_paths)
         if (code is None) == (script_path is None):
             raise ValueError("Provide exactly one of code or script_path")
         if code is not None and (not isinstance(code, str) or len(code.encode("utf-8")) > self.budget.max_file_bytes):
@@ -250,8 +304,9 @@ class DualWorkspace:
             if script_path not in self.private or not script_path.endswith(".py"):
                 raise ValueError("Script must be a saved private Python file")
         # Refresh only previously selected names; discovering new files remains explicit.
-        if self.selected:
-            self._sync(native, sb, reason="before_python")
+        self._sync(native, sb, reason="before_python")
+        source_snapshot = dict(self.imported)
+        source_names = dict(self.native_names)
         payload = {**{"task/"+k:v for k,v in self.imported.items()},
                    **{"private/"+k:v for k,v in self.private.items()},
                    "_sync_manifest.json": json.dumps({"revision":self.revision,
@@ -266,19 +321,138 @@ class DualWorkspace:
         updated = result.get("updated_files")
         if result.get("sandbox_error"):
             self.infrastructure_errors.append("private_sandbox_error")
-        if result.get("ok") and isinstance(updated, dict):
-            # Defense in depth even if an alternate executor returns task/ files.
+        generated = {}
+        if result.get("ok"):
+            if not isinstance(updated, dict):
+                self.infrastructure_errors.append("missing_private_outputs")
+                raise RuntimeError("Missing private execution output")
             new = {safe_path(k[len("private/"):]):v for k,v in updated.items() if k.startswith("private/")}
             self._validate_private(new)
+            if self.mode != "exec_manual":
+                for k, data in updated.items():
+                    if not k.startswith("task/"):
+                        continue
+                    rel = self._target_path(k[5:])
+                    if source_snapshot.get(rel) == data:
+                        continue
+                    if rel not in source_snapshot and self._resolve_name(source_names, rel) is not None:
+                        raise ValueError(f"Import existing target before editing: {rel}")
+                    if not isinstance(data, bytes) or len(data)>MAX_IMPORT_FILE:
+                        raise ValueError(f"Oversized staged file: {rel}")
+                    data = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")  # Native text API normalizes newlines.
+                    base = digest(source_snapshot[rel]) if rel in source_snapshot else None
+                    generated[rel] = StagedFile(data, base, self.revision)
+                staged = {**self.staged, **generated}
+                if len(staged)>MAX_IMPORT_FILES or sum(len(v.data) for v in staged.values())>MAX_IMPORT_BYTES:
+                    raise ValueError("Staged file quota exceeded")
+                self.staged = staged
+                for rel, draft in generated.items():
+                    self._event("stage", path=rel, base_sha256=draft.base_sha256,
+                                output_sha256=digest(draft.data), bytes=len(draft.data),
+                                revision=draft.revision)
             self.private = new
         self._event("python", ok=bool(result.get("ok")), revision=self.revision,
                     inline_chars=len(code or ""), elapsed_s=result.get("elapsed_s"),
                     private_files=len(self.private), exit_code=result.get("exit_code"))
-        return {"ok": bool(result.get("ok")), "exit_code": result.get("exit_code"),
+        publication = None
+        if result.get("ok") and publish_paths is not None:
+            if not set(publish_paths) <= generated.keys():
+                publication = {"ok":False, "error":"Requested paths must all be changed outputs of this execution"}
+            else:
+                publication = self._publish(native, sb, publish_paths, reason="auto")
+        return {"ok": bool(result.get("ok")) and (publication is None or publication["ok"]),
+                "python_ok":bool(result.get("ok")), "exit_code": result.get("exit_code"),
+                "staged_paths": sorted(generated)[:24], "staged_count":len(generated),
+                "publication":publication,
                 "revision":self.revision, "stdout":str(result.get("stdout") or "")[:2000],
                 "stderr":str(result.get("stderr") or "")[:1000],
                 "timed_out":bool(result.get("timed_out")),
-                "note":"Only successful private/ outputs persist; task/ changes are discarded."}
+                "note":("Task edits discarded." if self.mode == "exec_manual" else
+                        "Staged files need private_publish unless already published.")}
+
+    @staticmethod
+    def _target_path(path):
+        rel = safe_path(path)
+        if any(part.startswith(".") or part.rstrip(" .") != part or
+               any(c in part for c in '<>"|?*') or
+               part.split(".")[0].upper() in {"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
+               for part in rel.split("/")):
+            raise ValueError("Unsupported publication path")
+        return rel
+
+    @staticmethod
+    def _resolve_name(names, rel):
+        if rel in names:
+            return names[rel]
+        if os.name == "nt":
+            match = next((name for name in names if name.casefold() == rel.casefold()), None)
+            if match is not None:
+                return names[match]
+        return None
+
+    def _publish_paths(self, paths):
+        if not isinstance(paths,list) or not 1 <= len(paths) <= MAX_PUBLISH_FILES:
+            raise ValueError("Provide 1–32 explicit relative task paths")
+        result = [self._target_path(p) for p in paths]
+        if len(set(p.casefold() if os.name=="nt" else p for p in result))!=len(result):
+            raise ValueError("Duplicate publish paths")
+        return result
+
+    def _publish(self, native, sb, paths, *, reason="explicit"):
+        if self.mode not in ("exec","exec_auto"):
+            raise PermissionError("Publication unavailable")
+        paths = self._publish_paths(paths)
+        if not set(paths) <= self.staged.keys():
+            raise ValueError("All requested paths must have staged output")
+        if len(self.selected | set(paths)) > MAX_IMPORT_FILES:
+            raise ValueError("Publication exceeds imported file quota")
+        projected = {**self.imported, **{rel:self.staged[rel].data for rel in paths}}
+        if sum(map(len,projected.values())) > MAX_IMPORT_BYTES:
+            raise ValueError("Publication exceeds imported byte quota")
+        names = self._native_names(native, sb, "publish_preflight")
+        conflicts = []
+        # Check every requested version before any edit. Never rebase a draft
+        # merely because its authoritative snapshot has been refreshed.
+        for rel in paths:
+            draft = self.staged[rel]
+            actual = self._resolve_name(names,rel)
+            current = None
+            if actual is not None:
+                self._event("native_import_read", path=rel, reason="publish_preflight", native_read_calls=1)
+                current = digest(native(sb,"read_file",{"path":actual}).encode("utf-8"))
+            if current != draft.base_sha256:
+                conflicts.append(rel)
+        if conflicts:
+            self._event("publish_conflict", paths=conflicts, reason=reason)
+            return {"ok":False,"conflicts":conflicts,"published":[],
+                    "error":"Source changed since execution; sync and regenerate the staged output."}
+        # Native CI runs a single seat action synchronously. Multi-file preflight
+        # is all-or-none, but native edits themselves are not a transaction.
+        published = []
+        for rel in paths:
+            draft = self.staged[rel]
+            try:
+                self._event("publish_attempt", path=rel, reason=reason,
+                            base_sha256=draft.base_sha256, output_sha256=digest(draft.data),
+                            native_edit_calls=1)
+                native(sb,"edit_file",{"path":rel,"content":draft.data.decode("utf-8")})
+                self._event("native_import_read", path=rel, reason="publish_verify", native_read_calls=1)
+                actual = native(sb,"read_file",{"path":rel}).encode("utf-8")
+                if actual != draft.data:
+                    raise RuntimeError("Published file content differs from staged content")
+            except Exception as exc:
+                self._event("publish_error", path=rel, reason=reason, error_type=type(exc).__name__)
+                return {"ok":False,"published":published,"failed_path":rel,
+                        "remaining":paths[len(published):],
+                        "error":"Native write or verification failed; inspect authoritative files before retrying."}
+            self.selected.add(rel)
+            self.imported[rel] = actual
+            del self.staged[rel]
+            self.revision += 1
+            published.append(rel)
+            self._event("publish", path=rel, reason=reason, revision=self.revision,
+                        base_sha256=draft.base_sha256, output_sha256=digest(actual), bytes=len(actual))
+        return {"ok":True,"published":published,"revision":self.revision}
 
     def dispatch(self, native, sb, name, args):
         if name not in self.allowed():
@@ -296,6 +470,8 @@ class DualWorkspace:
                 out = self._sync(native, sb, paths=args.get("paths"), all_files=args.get("all",False))
             elif name == "private_run_python":
                 out = self._execute(native, sb, **args)
+            elif name == "private_publish":
+                out = self._publish(native, sb, **args)
             else:
                 raise ValueError("Unknown private tool")
         except (ValueError, TypeError, WorkspaceValidationError, UnicodeError) as exc:

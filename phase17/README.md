@@ -9,11 +9,13 @@ Only the live evaluated seat's native sandbox turns receive private tools, never
 - base/skill/solo/control: native tools only
 - notes: private list/read/write
 - mirror_notes: notes plus explicit task snapshot import
-- exec: mirror plus Python
+- exec: mirror plus Python and explicit version-checked file publication (default)
+- exec_manual (optional): original discard/manual edit_file control
+- exec_auto (optional): exec plus one-call publication of explicitly named Python outputs
 
 private_sync(paths=[...]) or private_sync(all=true) imports full visible text through native list/read, never the scenario record or hidden tests directly. Limits: 128 files, 512 KiB/file, 4 MiB total. Count the underlying list/read calls (including failed sync attempts), SHA256, revisions and changed/deleted paths. Previously selected names refresh before Python; new files must be discovered explicitly. This first version re-reads selected files and compares hashes; not an optimized delta transport.
 
-Container layout: /work/task/ = task snapshots; /work/private/ = persistent private scripts/notes/results; /work/_sync_manifest.json = hashes and revision. Guest changes to task/ are discarded. Only successful private outputs persist. Publish a draft through private_read then native edit_file. No implicit reverse sync, private files never enter official tests. Native Python/pytest callbacks, including scoring tests, execute in separate fresh Docker containers and copy regular file changes back into the official workspace. No host Python fallback. Both container types share a semaphore, not files. Private Python uses standard library and existing Docker executor, not Phase16's social solver library.
+Container layout: /work/task/ = task snapshots; /work/private/ = persistent private scripts/notes/results; /work/_sync_manifest.json = hashes and revision. Successful changes to task/ are staged separately, and only successful private outputs persist. Use private_publish(paths=["inventory.csv"]) to pass staged text directly to the native edit_file action, with no LLM copying. Pending outputs are visible under staged/; task/ remains the authoritative snapshot. All requested source versions are checked before any edit; a changed or newly created target is a conflict. New files are allowed if absent at execution start; deletion is not supported. Multi-file native edits are not transactional; partial failure is reported. Exec_auto supports private_run_python(code=..., publish_paths=["inventory.csv"]) for explicitly named changes from that execution, never implicit publish-all. Exec_manual discards task/ changes. Private files never enter official tests. Native Python/pytest callbacks, including scoring tests, execute in separate fresh Docker containers and copy regular file changes back into the official workspace. No host Python fallback. Both container types share a semaphore, not files. Private Python uses standard library and existing Docker executor, not Phase16's social solver library.
 
 ## Local acceptance (repository root, new process)
 Restore external/collaborative-intelligence at 6b2689952d8b6412eac41fd09caf8342c43d923c. Tracked changes are rejected for paid runs.
@@ -23,7 +25,7 @@ Restore external/collaborative-intelligence at 6b2689952d8b6412eac41fd09caf8342c
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py build-image
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py smoke
 
-Build uses pinned upstream Python/pytest dependencies. Smoke verifies native pytest copy-back and private refresh/discard, without LLM calls. Engineering pilot: one scenario per dimension; use six arms including mirror_notes to separate sync effects:
+Build uses pinned upstream Python/pytest dependencies. Smoke verifies native pytest copy-back, private refresh, staging isolation and explicit publication, without LLM calls. Engineering pilot: one scenario per dimension; use six arms including mirror_notes to separate sync effects:
 
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --run-id p17_pilot --limit-per-dimension 1 --arms solo base skill notes mirror_notes exec --max-budget-usd 10 --concurrency 8 --max-concurrency 24 --docker-concurrency 4
 
@@ -31,3 +33,5 @@ The shared runtime controls concurrency, pause, resume, rate limits and per-requ
 Summary: uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py summary phase17/runs/p17_pilot
 
 After validating pilot, remove --limit-per-dimension for the full screen with a new ID; add --seeds 0 1 2 only for replication. Keep official Solo gates once. Output includes official.json, private.json (sync/tool events, native Docker runs, final private files/hashes), episodes.jsonl and request journals. Do not equate a failed solo gate with a social failure. This phase has no automatic repair, hard-coded task checks or domain-specific solver additions.
+
+Publication telemetry includes stage/output hashes, original hashes, publish attempts, conflicts, verified edits and bytes. Native edits remain in the original CI integrity log. Native read/write is UTF-8 text; binary publication is not supported. A refresh never changes the base hash of an existing staged output. Regenerate after a conflict. No final submission is performed by publication.

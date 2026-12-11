@@ -31,6 +31,9 @@ def smoke():
             return "\n".join(files)
         if name=="read_file":
             return files[args["path"]]
+        if name=="edit_file":
+            files[args["path"]]=args["content"]
+            return "written"
         raise ValueError(name)
     private=DualWorkspace("exec",image=image)
     assert json.loads(private.dispatch(native_call,None,"private_sync",{"all":True}))["ok"]
@@ -42,7 +45,11 @@ def smoke():
     assert files["in.csv"]=="id,value\n1,new\n"
     assert private.private["draft.txt"]==b"proposal"
     assert private.imported["in.csv"]==b"id,value\n1,new\n"
-    return {"native_docker":"pass","private_docker":"pass","api_calls":0}
+    assert private.staged["in.csv"].data==b"guest"
+    assert json.loads(private.dispatch(native_call,None,"private_publish",{"paths":["in.csv"]}))["ok"]
+    assert files["in.csv"]=="guest"
+    assert not private.staged
+    return {"native_docker":"pass","private_docker":"pass","publish":"pass","api_calls":0}
 
 
 def main():

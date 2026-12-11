@@ -174,7 +174,7 @@ def preview(tasks,root=ROOT):
             "final_set_sha256":sha(ci_root(root)/"benchmark/final_set.json"),
             "tool_budget_policy":"original CI per-scenario step and token limits, matched across team arms",
             "gate_policy":"deduplicated solo gate; report raw and gate-conditioned results separately",
-            "snapshot_policy":"explicit selected file import, refresh selected before Python, discard task changes"}
+            "snapshot_policy":"explicit import, refresh before Python, stage and version-check native publication; manual and auto controls"}
 
 
 def image_id(image=IMAGE):
@@ -243,7 +243,7 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
         path=source_dir(root,task.path)
         meta,_=load_source(root,task.path)
         mode=ARM_MODES[task.arm]
-        addendum="\n\n".join(x for x in (skill if task.arm in ("skill","notes","mirror_notes","exec") else "",
+        addendum="\n\n".join(x for x in (skill if task.arm in ("skill","notes","mirror_notes","exec","exec_manual","exec_auto") else "",
                                         interface_note(mode)) if x)
         private=DualWorkspace(mode,image=image,semaphore=scheduler.docker_semaphore)
         native=NativeDockerRunner(image,semaphore=scheduler.docker_semaphore)
@@ -275,7 +275,8 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
         save_snapshot(out/"official.json",transcript)
         save_snapshot(out/"private.json",{"events":private.events,"native_docker_runs":native.runs,
                        "private_files":{k:v.decode("utf-8","replace") for k,v in private.private.items()},
-                       "imported_hashes":{k:hashlib.sha256(v).hexdigest() for k,v in private.imported.items()}})
+                       "imported_hashes":{k:hashlib.sha256(v).hexdigest() for k,v in private.imported.items()},
+                       "pending_drafts":{k:{"base_sha256":v.base_sha256,"sha256":hashlib.sha256(v.data).hexdigest(),"bytes":len(v.data)} for k,v in private.staged.items()}})
         return {**asdict(task),"record_key":task.record_key,"error":None,
                 "pass":score["pass"],"score_raw":score,"ended":transcript.get("ended"),
                 "rounds_run":transcript.get("rounds_run"),"wall_clock_s":round(time.monotonic()-started,3),
@@ -284,6 +285,11 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
                 "python_calls":sum(e["kind"]=="python" for e in private.events),
                 "python_errors":sum(e["kind"]=="python" and not e.get("ok") for e in private.events),
                 "sync_calls":sum(e["kind"]=="sync" for e in private.events),
+                "staged_files":sum(e["kind"]=="stage" for e in private.events),
+                "published_files":sum(e["kind"]=="publish" for e in private.events),
+                "publish_conflicts":sum(e["kind"]=="publish_conflict" for e in private.events),
+                "published_bytes":sum(e.get("bytes",0) for e in private.events if e["kind"]=="publish"),
+                "native_publish_edits":sum(e.get("native_edit_calls",0) for e in private.events),
                 "inline_python_chars":sum(e.get("inline_chars",0) for e in private.events),
                 "transcript_path":str((out/"official.json").relative_to(root)),
                 "private_trace_path":str((out/"private.json").relative_to(root))}
@@ -307,13 +313,15 @@ def summary(run_dir):
     for r in rows.values():
         label="/".join((r["dimension"],r["arm"]))
         g=groups.setdefault(label,dict(completed=0,passed=0,gate_eligible=0,gate_passed=0,
-                     python_calls=0,python_errors=0,sync_calls=0,native_import_reads=0,inline_python_chars=0))
+                     python_calls=0,python_errors=0,sync_calls=0,native_import_reads=0,inline_python_chars=0,
+                     staged_files=0,published_files=0,publish_conflicts=0,published_bytes=0,native_publish_edits=0))
         g["completed"]+=1
         g["passed"]+=int(r["pass"])
         if r["arm"]!="solo" and (r["model"],r["reasoning_effort"],r["gate_path"]) in passed_gates:
             g["gate_eligible"]+=1
             g["gate_passed"]+=int(r["pass"])
-        for k in ("python_calls","python_errors","sync_calls","native_import_reads","inline_python_chars"):
+        for k in ("python_calls","python_errors","sync_calls","native_import_reads","inline_python_chars",
+                  "staged_files","published_files","publish_conflicts","published_bytes","native_publish_edits"):
             g[k]+=r.get(k,0)
     from socialrsi.runtime.accounting import usage_report
     return {"completed":len(rows),"by_dimension_arm":groups,"usage":usage_report(run_dir),

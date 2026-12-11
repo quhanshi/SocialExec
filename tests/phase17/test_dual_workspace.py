@@ -55,6 +55,10 @@ def test_refresh_and_discard_guest_changes():
     assert w.private=={"draft.txt":b"proposal"}
     assert sum(e.get("native_read_calls",0) for e in w.events)==2
     assert "edit_file" not in sb.calls
+    assert w.staged["in.csv"].data==b"guest change"
+    assert call(w,sb,"private_publish",{"paths":["in.csv"]})["ok"]
+    assert sb.files["in.csv"]=="guest change"
+    assert not w.staged
 
 
 def test_deleted_and_new_files():
@@ -150,3 +154,61 @@ def test_native_hooks_are_context_scoped(monkeypatch,tmp_path):
             native.call("private_sync",{"all":True})
     assert sb.PYTHON_RUNNER.get() is None
     assert ep.load_episode("unused")[0]=={"id":"e"}
+
+
+def test_staged_version_conflict_survives_refresh():
+    sb=Native({"in.csv":"latest"})
+    w=DualWorkspace("exec",executor=FakeExecutor())
+    assert call(w,sb,"private_sync",{"all":True})["ok"]
+    assert call(w,sb,"private_run_python",{"code":"pass"})["ok"]
+    sb.files["in.csv"]="concurrent change"
+    assert call(w,sb,"private_sync",{})["ok"]
+    result=call(w,sb,"private_publish",{"paths":["in.csv"]})
+    assert not result["ok"] and result["conflicts"]==["in.csv"]
+    assert sb.files["in.csv"]=="concurrent change"
+    assert "in.csv" in w.staged
+    assert "edit_file" not in sb.calls
+
+
+def test_auto_publish_only_named_changes():
+    sb=Native({"in.csv":"latest"})
+    w=DualWorkspace("exec_auto",executor=FakeExecutor())
+    assert call(w,sb,"private_sync",{"all":True})["ok"]
+    result=call(w,sb,"private_run_python",{"code":"pass","publish_paths":["in.csv"]})
+    assert result["ok"] and result["publication"]["published"]==["in.csv"]
+    assert sb.files["in.csv"]=="guest change"
+    assert w.private["draft.txt"]==b"proposal"
+
+
+def test_failed_python_and_manual_do_not_publish():
+    sb=Native({"in.csv":"latest"})
+    w=DualWorkspace("exec_manual",executor=FakeExecutor())
+    assert call(w,sb,"private_sync",{"all":True})["ok"]
+    assert call(w,sb,"private_run_python",{"code":"pass"})["ok"]
+    assert not w.staged
+    with pytest.raises(PermissionError):
+        call(w,sb,"private_publish",{"paths":["in.csv"]})
+    class Fails:
+        def execute(self,**kwargs):
+            return {"ok":False,"updated_files":{"task/in.csv":b"bad"}}
+    auto=DualWorkspace("exec_auto",executor=Fails())
+    assert call(auto,sb,"private_sync",{"all":True})["ok"]
+    assert not call(auto,sb,"private_run_python",{"code":"pass","publish_paths":["in.csv"]})["ok"]
+    assert not auto.staged and sb.files["in.csv"]=="latest"
+
+
+def test_new_file_and_all_or_none_conflict_preflight():
+    class Creates:
+        def execute(self,**kwargs):
+            return {"ok":True,"updated_files":{"task/in.csv":b"new","task/out.csv":b"created"}}
+    sb=Native({"in.csv":"latest"})
+    w=DualWorkspace("exec",executor=Creates())
+    assert call(w,sb,"private_sync",{"all":True})["ok"]
+    assert call(w,sb,"private_run_python",{"code":"pass"})["ok"]
+    sb.files["out.csv"]="created by partner"
+    assert not call(w,sb,"private_publish",{"paths":["in.csv","out.csv"]})["ok"]
+    assert sb.files["in.csv"]=="latest"
+    assert "edit_file" not in sb.calls
+    del sb.files["out.csv"]
+    assert call(w,sb,"private_publish",{"paths":["in.csv","out.csv"]})["ok"]
+    assert sb.files=={"in.csv":"new","out.csv":"created"}
