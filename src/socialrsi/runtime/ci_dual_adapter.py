@@ -11,9 +11,10 @@ from dataclasses import dataclass
 import re
 import threading
 
-from socialrsi.runtime.accounting import ACTIVE_REQUEST
+from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity
 from socialrsi.runtime.ci_gateway import install_ci_transport, metered_ci_call
 from socialrsi.runtime.ci_dual_workspace import DualWorkspace, PRIVATE_TOOLS, tools_for
+from socialrsi.runtime.ci_docker import SandboxInfrastructureError
 from socialrsi.runtime.storage import append_jsonl_atomic
 
 CURRENT = ContextVar("ci_dual_episode",default=None)
@@ -31,6 +32,7 @@ class EpisodeScope:
     usage_log: object
     native: object = None
     armed: bool = False
+    event_sink: object = None
 
 
 def install(ep, llm, sb):
@@ -71,6 +73,10 @@ def install(ep, llm, sb):
         def call_model(model,system,messages,tools=None,**kwargs):
             scope = CURRENT.get()
             if scope is not None:
+                # Abort before another paid model call after a genuine Docker error.
+                errors = [*getattr(scope.native_runner,"infrastructure_errors",[]), *scope.workspace.infrastructure_errors]
+                if errors:
+                    raise SandboxInfrastructureError("Docker infrastructure error: "+"; ".join(errors)[:3000])
                 scope.armed = False
                 names = {t.get("name") for t in (tools or [])}
                 tag = kwargs.get("tag","")
@@ -85,15 +91,28 @@ def install(ep, llm, sb):
                     if matches:
                         scope.workspace.round_no = int(matches[-1])
                     tools = [*tools,*tools_for(scope.workspace.mode)]
-            return original_call(model,system,messages,tools=tools,**kwargs)
+            response = original_call(model,system,messages,tools=tools,**kwargs)
+            if scope is not None and scope.event_sink is not None:
+                scope.event_sink({"kind":"model_response","model":model,"tag":kwargs.get("tag"),"response":response})
+            return response
 
         def native_call(instance,name,args):
             if name not in PRIVATE_TOOLS:
-                return original_native(instance,name,args)
+                output = original_native(instance,name,args)
+                scope = CURRENT.get()
+                if scope is not None and scope.event_sink is not None and instance is scope.native:
+                    scope.event_sink({"kind":"native_tool","name":name,"args":args,"output":output})
+                return output
             scope = CURRENT.get()
             if scope is None or not scope.armed or instance is not scope.native:
                 raise PermissionError("Private tools are restricted to the live evaluated role")
-            return scope.workspace.dispatch(original_native,instance,name,args)
+            if scope.event_sink is not None:
+                scope.event_sink({"kind":"private_tool_start","name":name,"args":args})
+            with activity(name):
+                output = scope.workspace.dispatch(original_native,instance,name,args)
+            if scope.event_sink is not None:
+                scope.event_sink({"kind":"private_tool_result","name":name,"output":output})
+            return output
 
         llm._call_once, llm._log = call_once,log
         ep.load_episode,ep.call_model = load,call_model

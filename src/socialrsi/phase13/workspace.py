@@ -102,7 +102,7 @@ def check_docker_sandbox_ready(image: str = FROZEN_BUDGET.docker_image) -> dict[
 
     try:
         imgs = subprocess.run(
-            ["docker", "images", "-q", image],
+            ["docker", "image", "inspect", image, "--format", "{{.Id}}"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -247,12 +247,22 @@ class DockerPythonExecutor:
                     f"Failed to verify removal of ephemeral container {sandbox.container_name}"
                 )
 
+    def _workspace_directories(self) -> tuple[str, ...]:
+        return ()
+
     def _inject_raw_tar(self, sandbox: IsolatedDockerSandbox, files: dict[str, bytes]) -> None:
-        if not files:
+        if not files and not self._workspace_directories():
             return
         buf = io.BytesIO()
         created_dirs: set[str] = set()
         with tarfile.open(fileobj=buf, mode="w") as tf:
+            for directory in self._workspace_directories():
+                info = tarfile.TarInfo(directory)
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                info.uid = info.gid = 1000
+                tf.addfile(info)
+                created_dirs.add(directory)
             for rel, data in sorted(files.items()):
                 parent = posixpath.dirname(rel)
                 if parent and parent != "." and parent not in created_dirs:

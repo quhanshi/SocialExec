@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from contextlib import contextmanager
 from contextvars import ContextVar
+import os
 from dataclasses import dataclass
 import math
 from pathlib import Path
@@ -128,7 +129,9 @@ class RequestScope:
 
 
 class UsageJournal:
-    def __init__(self, run_dir: Path, prices: dict):
+    def __init__(self, run_dir: Path, prices: dict, *, streaming=False):
+        self.streaming = streaming
+        self.observer = None
         self.run_dir, self.prices = run_dir, prices
         self.path = run_dir / "requests.jsonl"
         self.lock = threading.RLock()
@@ -160,7 +163,16 @@ class UsageJournal:
         with self.lock:
             append_jsonl_atomic(self.path, row)
             _accumulate(self.total, row)
+        self.emit(scope, "request_record", row=row)
         return row
+
+    def emit(self, scope, event, **fields):
+        observer = self.observer
+        if observer is not None:
+            try:
+                observer(scope.record_key, event, **fields)
+            except Exception:
+                pass
 
 
 def record_request(**kwargs):
@@ -191,3 +203,30 @@ def reprice_legacy(run_dir: Path, prices: dict, aliases: dict | None = None) -> 
             "legacy_logged_usd": sum(amount(r.get("cost_usd")) or 0 for r in rows),
             "missing_price_or_usage_models": sorted(missing),
             "aliases": aliases, "by_model": dict(models)}
+
+
+def streaming_enabled():
+    scope = ACTIVE_REQUEST.get()
+    return bool(scope is not None and scope.journal.streaming)
+
+
+def pulse(event, **fields):
+    scope = ACTIVE_REQUEST.get()
+    if scope is not None:
+        scope.journal.emit(scope, event, **fields)
+
+
+@contextmanager
+def activity(kind):
+    pulse("activity_start", kind=kind)
+    try:
+        yield
+    finally:
+        pulse("activity_end", kind=kind)
+
+
+def diagnostic_error(exc):
+    stderr = getattr(exc, "stderr", None)
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", "replace")
+    return (f"{type(exc).__name__}: {exc}" + (f"; stderr: {stderr}" if stderr else ""))[:3000]

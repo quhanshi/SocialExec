@@ -326,7 +326,9 @@ class AdaptivePoolScheduler:
                         results.append(res)
                     except Exception as exc:  # noqa: BLE001
                         self.budget.settle(est, 0.0)
-                        if is_fatal_auth_or_balance_error(exc):
+                        if getattr(exc,"nonretryable",False):
+                            errors.append({"key":it["key"],"pool":pname,"error":repr(exc)})
+                        elif is_fatal_auth_or_balance_error(exc):
                             self._on_fatal(pname, exc, t_rel)
                             errors.append({"key": it["key"], "pool": pname, "error": repr(exc)})
                         elif is_explicit_rate_limit_error(exc):

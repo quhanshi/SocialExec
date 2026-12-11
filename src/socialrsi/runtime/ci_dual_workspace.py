@@ -15,6 +15,7 @@ import subprocess
 from pathlib import PurePosixPath
 from typing import Any
 
+from socialrsi.runtime.accounting import activity, diagnostic_error
 from socialrsi.phase13.config import FROZEN_BUDGET
 from socialrsi.phase13.workspace import DockerPythonExecutor, WorkspaceValidationError
 
@@ -53,9 +54,9 @@ def tool(name, description, props=None, required=()):
 STR = {"type": "string"}
 INT = {"type": "integer"}
 NOTES_TOOLS = (
-    tool("private_list", "List private files and imported task snapshot metadata. Prefix filters paths; offset paginates.",
+    tool("private_list", "List private files and imported task snapshot metadata. Empty task/ means not imported yet; call private_sync(all=true) or private_run_python.",
          {"prefix": STR, "offset": INT}),
-    tool("private_read", "Read private/ notes, task/ snapshots, or staged/ pending output. Offset is a character offset.",
+    tool("private_read", "Read private/ notes, task/ snapshots, or staged/ pending output. Use private_write rather than native edit_file for private notes. Offset is a character offset.",
          {"path": STR, "offset": INT}, ("path",)),
     tool("private_write", "Write a private note or helper under private/; path is relative to private/.",
          {"path": STR, "content": STR}, ("path", "content")),
@@ -107,7 +108,7 @@ def interface_note(mode):
     if mode in EXEC_MODES:
         note += (" private_run_python(code=\"from pathlib import Path; print(list(Path('task').rglob('*.csv')))\") "
                  "runs offline Python. Read task/ and save reusable work in private/ (create the directory if absent). "
-                 "Already imported files refresh before each execution. "
+                 "First Python execution imports all visible task text within quotas unless you selected files first; subsequent executions refresh selected files. "
                  "Prefer simple scripts and reuse useful prior work rather than recreating it.")
         if mode == "exec_manual":
             note += " Task/ changes are discarded; publish via the original edit_file."
@@ -127,6 +128,9 @@ def interface_note(mode):
 class PrivateExecutor(DockerPythonExecutor):
     """Extract bounded regular files, with separate quotas for task and private data."""
 
+    def _workspace_directories(self):
+        return ("task", "private")
+
     def _extract_work_tar(self, sandbox):
         # The shared archive reader rejects traversal, duplicates and oversized
         # files instead of silently dropping them (which could corrupt a draft).
@@ -135,8 +139,11 @@ class PrivateExecutor(DockerPythonExecutor):
             ["docker", "exec", "-u", "1000:1000", "-w", "/work",
              sandbox.container_name, "tar", "-cf", "-", "."],
             capture_output=True, timeout=15, check=True)
-        return {k: v for k, v in extract_tar(proc.stdout).items()
-                if k.startswith(("private/", "task/"))}
+        try:
+            files = extract_tar(proc.stdout)
+        except ValueError as exc:
+            raise WorkspaceValidationError(str(exc)) from exc
+        return {k: v for k, v in files.items() if k.startswith(("private/", "task/"))}
 
 
 @dataclass(frozen=True)
@@ -161,6 +168,7 @@ class DualWorkspace:
     round_no: int = 0
     revision: int = 0
     infrastructure_errors: list[str] = field(default_factory=list)
+    event_sink: Any = None
 
     def __post_init__(self):
         self.budget = replace(FROZEN_BUDGET, docker_image=self.image,
@@ -174,7 +182,10 @@ class DualWorkspace:
         return {t["name"] for t in tools_for(self.mode)}
 
     def _event(self, kind, **data):
-        self.events.append({"kind": kind, "round": self.round_no, **data})
+        event = {"kind": kind, "round": self.round_no, **data}
+        self.events.append(event)
+        if self.event_sink is not None:
+            self.event_sink(event)
 
     def _native_names(self, native, sb, reason):
         names = {}
@@ -247,7 +258,9 @@ class DualWorkspace:
             result.append(row)
         end = offset+len(result)
         return {"ok": True, "revision": self.revision, "total": len(names),
-                "files": result, "next_offset": end if end < len(names) else None}
+                "files": result, "next_offset": end if end < len(names) else None,
+                **({"hint":"No task files imported yet; private_sync(all=true) or private_run_python imports visible files."}
+                   if self.mode in ("mirror",*EXEC_MODES) and not self.selected else {})}
 
     def _read(self, path, offset=0):
         path = safe_path(path)
@@ -304,23 +317,33 @@ class DualWorkspace:
             if script_path not in self.private or not script_path.endswith(".py"):
                 raise ValueError("Script must be a saved private Python file")
         # Refresh only previously selected names; discovering new files remains explicit.
-        self._sync(native, sb, reason="before_python")
+        self._sync(native, sb, all_files=not self.selected, reason="before_python")
         source_snapshot = dict(self.imported)
         source_names = dict(self.native_names)
         payload = {**{"task/"+k:v for k,v in self.imported.items()},
                    **{"private/"+k:v for k,v in self.private.items()},
                    "_sync_manifest.json": json.dumps({"revision":self.revision,
                        "files":{k:digest(v) for k,v in self.imported.items()}}).encode("utf-8")}
+        self._event("python_start", code=code, script_path=script_path, revision=self.revision,
+                    imported_files=len(self.imported))
         try:
-            with self.semaphore if self.semaphore is not None else nullcontext():
-                result = self.executor.execute(files=payload, code=code,
-                    script_path="private/"+script_path if script_path is not None else None)
+            with activity("docker_wait"):
+                with self.semaphore if self.semaphore is not None else nullcontext():
+                    with activity("python"):
+                        result = self.executor.execute(files=payload, code=code,
+                            script_path="private/"+script_path if script_path is not None else None)
+        except WorkspaceValidationError:
+            raise
         except Exception as exc:
-            self.infrastructure_errors.append(type(exc).__name__)
-            raise RuntimeError("Private Docker executor failed") from exc
+            detail = diagnostic_error(exc)
+            self.infrastructure_errors.append(detail)
+            self._event("docker_error", detail=detail)
+            raise RuntimeError("Private Docker executor failed: "+detail) from exc
         updated = result.get("updated_files")
         if result.get("sandbox_error"):
-            self.infrastructure_errors.append("private_sandbox_error")
+            detail = str(result.get("error_message") or result.get("stderr") or "private sandbox failed")[:2000]
+            self.infrastructure_errors.append(detail)
+            self._event("docker_error", detail=detail)
         generated = {}
         if result.get("ok"):
             if not isinstance(updated, dict):
@@ -332,9 +355,10 @@ class DualWorkspace:
                 for k, data in updated.items():
                     if not k.startswith("task/"):
                         continue
-                    rel = self._target_path(k[5:])
+                    rel = safe_path(k[5:])
                     if source_snapshot.get(rel) == data:
                         continue
+                    rel = self._target_path(rel)
                     if rel not in source_snapshot and self._resolve_name(source_names, rel) is not None:
                         raise ValueError(f"Import existing target before editing: {rel}")
                     if not isinstance(data, bytes) or len(data)>MAX_IMPORT_FILE:
@@ -353,7 +377,10 @@ class DualWorkspace:
             self.private = new
         self._event("python", ok=bool(result.get("ok")), revision=self.revision,
                     inline_chars=len(code or ""), elapsed_s=result.get("elapsed_s"),
-                    private_files=len(self.private), exit_code=result.get("exit_code"))
+                    private_files=len(self.private), exit_code=result.get("exit_code"),
+                    stderr=str(result.get("stderr") or "")[:2000],
+                    timed_out=bool(result.get("timed_out")),
+                    sandbox_error=bool(result.get("sandbox_error")))
         publication = None
         if result.get("ok") and publish_paths is not None:
             if not set(publish_paths) <= generated.keys():
@@ -476,7 +503,7 @@ class DualWorkspace:
                 raise ValueError("Unknown private tool")
         except (ValueError, TypeError, WorkspaceValidationError, UnicodeError) as exc:
             out = {"ok": False, "error": str(exc)[:1000]}
-        self._event("tool", name=name, ok=out["ok"])
+        self._event("tool", name=name, ok=out["ok"], error=out.get("error"))
         encoded = json.dumps(out, ensure_ascii=False)
         if len(encoded) > 5900:
             return json.dumps({"ok":out["ok"], "revision":self.revision,

@@ -17,6 +17,7 @@ import time
 import traceback
 
 from tqdm import tqdm
+from socialrsi.runtime.monitor import RuntimeMonitor
 
 from socialrsi.runtime.accounting import UsageJournal, usage_report
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
@@ -120,6 +121,8 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
     if not 1 <= initial_concurrency <= max_concurrency or docker_concurrency < 1:
         raise ValueError("Invalid concurrency limits")
     run_dir = Path(run_dir)
+    streaming = os.environ.get("SOCIALEXEC_STREAM", "1").lower() not in ("0","false","no","off")
+    frozen = {**frozen,"transport_streaming":streaming}
     with run_lock(run_dir):
         manifest = run_dir / "frozen_manifest.json"
         if manifest.exists():
@@ -134,12 +137,13 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
         completed = load_completed_keys(out)
         pending = [t for t in tasks if t.record_key not in completed]
         resumed = len(tasks)-len(pending)
-        journal = UsageJournal(run_dir, prices)
+        journal = UsageJournal(run_dir, prices, streaming=streaming)
         scheduler = scheduler_factory(initial_concurrency=initial_concurrency,
                      max_concurrency=max_concurrency, docker_max_concurrency=docker_concurrency,
                      max_budget_usd=max_budget_usd)
         pause_reason = None
-        last_refresh = 0.0
+        monitor = RuntimeMonitor(run_dir.name,tasks,enabled=show_progress)
+        journal.observer = monitor.event
         last_write = 0.0
         live = {}
         started = time.time()
@@ -148,7 +152,9 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
             nonlocal pause_reason
             if pause_reason:
                 return pause_reason
-            if (run_dir / ".pause.request").exists():
+            if monitor.interrupt_requested:
+                pause_reason = "keyboard_interrupt"
+            elif (run_dir / ".pause.request").exists():
                 pause_reason = "operator_pause"
             elif journal.snapshot()["accounted_usd"] >= max_budget_usd:
                 pause_reason = "accounted_budget_reached"
@@ -165,7 +171,8 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                     "stop_reason": pause_reason, "pid": os.getpid(), "started_at": started,
                     "updated_at": now, "budget_cap_usd": max_budget_usd,
                     "budget_policy": "dispatch_ceiling_not_hard_cap",
-                    "usage": journal.snapshot()}
+                    "usage": journal.snapshot(),
+                    "active_status": monitor.active_status(snapshot.get("active_keys",[]))}
             if force or now-last_write >= 1:
                 save_snapshot(run_dir / "progress.json", live)
                 last_write = now
@@ -182,7 +189,9 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                     return rec
                 except Exception as exc:
                     record_attempt_error(run_dir, item, exc, secrets=secrets,
-                                         show_progress=show_progress)
+                                         show_progress=False)
+                    if show_progress:
+                        monitor.log(f"{item['key']} failed: {type(exc).__name__}")
                     raise
 
         initial = dict(completed=0, errors=0, active=0, pending=len(pending),
@@ -193,28 +202,14 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                 prepare(run_dir)
             items = [{"key": t.record_key, "pool": "shared_gateway", "est_cost_usd": 0.0, "task": t}
                      for t in pending]
-            progress = tqdm(total=len(tasks), initial=resumed, desc=run_dir.name, unit="ep",
-                            dynamic_ncols=True, file=sys.stderr) if show_progress else nullcontext(None)
-            with progress as bar:
+            with monitor:
                 def update(snapshot):
-                    nonlocal last_refresh
                     stop_reason()
                     publish(snapshot)
-                    if bar is not None:
-                        usage = journal.snapshot()
-                        target = sum(p["target"] for p in snapshot["pools"].values() if not p["paused"])
-                        bar.set_postfix_str(
-                            f"done={resumed+snapshot['completed']}, err={snapshot['errors']}, "
-                            f"active={snapshot['active']}/{target}, queue={snapshot['pending']}, "
-                            f"retry={snapshot['retries']}, 429={snapshot['rate_limits']}, "
-                            f"cost={usage['accounted_usd']:.2f}, unknown={usage['unpriced_requests']}"
-                            + (f", {pause_reason}" if pause_reason else ""), refresh=False)
-                        bar.update(resumed+snapshot["completed"]-bar.n)
-                        if time.monotonic()-last_refresh >= 1:
-                            bar.refresh()
-                            last_refresh = time.monotonic()
+                    monitor.update(snapshot, journal.snapshot(), resumed, pause_reason)
                 result = scheduler.run_all(items, wrapped, on_progress=update,
                                            should_stop=stop_reason, account_result_cost=False)
+            journal.observer = None
             def redact_record(value):
                 if isinstance(value, dict):
                     return {k: redact_record(v) for k, v in value.items()}

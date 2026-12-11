@@ -20,6 +20,7 @@ from socialrsi.phase3.docker_bash import IsolatedDockerSandbox
 from socialrsi.phase13.config import FROZEN_BUDGET
 from socialrsi.phase13.workspace import DockerPythonExecutor
 from socialrsi.runtime.ci_dual_workspace import safe_path
+from socialrsi.runtime.accounting import activity, diagnostic_error
 
 MAX_FILES = 512
 MAX_BYTES = 16*1024*1024
@@ -115,17 +116,23 @@ def copy_back(cwd, before, after):
         (cwd/rel).unlink(missing_ok=True)
 
 
+class SandboxInfrastructureError(RuntimeError):
+    """A paid episode cannot be safely scored; require an explicit retry after diagnosis."""
+    nonretryable = True
+
+
 class NativeDockerRunner:
     def __init__(self, image, semaphore=None):
         self.image, self.semaphore = image, semaphore
         self.runs, self.infrastructure_errors = [], []
 
+    @activity("native_docker")
     def python_run(self, cwd, args, env, timeout_s):
         started = time.monotonic()
         try:
             before = snapshot(cwd)
         except Exception as exc:
-            self.infrastructure_errors.append(type(exc).__name__)
+            self.infrastructure_errors.append(diagnostic_error(exc))
             raise RuntimeError("Native CI snapshot failed") from exc
         # INHERIT refers only to the container, not the host or API environment.
         inherited = {"PATH":"/usr/local/bin:/usr/bin:/bin", "HOME":"/work",
@@ -148,7 +155,7 @@ class NativeDockerRunner:
                     DockerPythonExecutor(replace(FROZEN_BUDGET,docker_image=self.image))._inject_raw_tar(sandbox,before)
                     result = sandbox.exec_bash(command,timeout_s=timeout_s,max_output_chars=40000)
                     if result.sandbox_error:
-                        raise RuntimeError("Native CI sandbox execution failed")
+                        raise RuntimeError("Native CI sandbox execution failed: "+str(result.error_message or result.stderr)[:2000])
                     p = subprocess.run(["docker","exec","-u","1000:1000",sandbox.container_name,
                                         "tar","-cf","-","-C","/work","."],
                                        capture_output=True,timeout=30,check=True)
@@ -165,12 +172,13 @@ class NativeDockerRunner:
                 return None,"",""
             return result.exit_code,result.stdout,result.stderr
         except Exception as exc:
-            self.infrastructure_errors.append(type(exc).__name__)
-            raise RuntimeError("Native CI Docker infrastructure failed") from exc
+            self.infrastructure_errors.append(diagnostic_error(exc))
+            raise RuntimeError("Native CI Docker infrastructure failed: "+diagnostic_error(exc)) from exc
 
     def __call__(self,cwd,targets,exitfirst,noconftest,timeout_s):
         from collab_intel.harness.sandbox import pytest_args
         args = pytest_args("{dir}",targets,exitfirst=exitfirst,noconftest=noconftest,devnull="{devnull}")
-        rc,out,err = self.python_run(cwd,["-m","pytest",*args],
-            {"PATH":None,"PYTHONDONTWRITEBYTECODE":"1","HOME":"{dir}"},timeout_s)
+        with activity("native_tests"):
+            rc,out,err = self.python_run(cwd,["-m","pytest",*args],
+                {"PATH":None,"PYTHONDONTWRITEBYTECODE":"1","HOME":"{dir}"},timeout_s)
         return rc,(out+err)[-20000:]

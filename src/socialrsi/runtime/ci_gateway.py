@@ -12,8 +12,11 @@ import time
 
 import httpx
 import openai
+from types import SimpleNamespace
+from openai.types.chat import ChatCompletion
+from socialrsi.runtime.streaming import collect_sync, StreamInterruptedError
 
-from socialrsi.runtime.accounting import ACTIVE_REQUEST, record_request
+from socialrsi.runtime.accounting import ACTIVE_REQUEST, record_request, pulse, streaming_enabled
 
 _CAPTURE = ContextVar("ci_request_capture", default=None)
 _CLIENTS = {}
@@ -23,6 +26,8 @@ _LOCK = threading.Lock()
 def _on_request(request):
     if _CAPTURE.get() is not None:
         request.extensions["socialrsi_started"] = time.perf_counter()
+        cap = _CAPTURE.get()
+        pulse("request_start",role=cap["role"],streaming=bool(cap.get("streaming_request")))
 
 
 def _on_response(response):
@@ -30,7 +35,8 @@ def _on_response(response):
     if cap is None:
         return
     status = response.status_code
-    if 200 <= status < 300 and "text/event-stream" in response.headers.get("content-type", ""):
+    if 200 <= status < 300 and (cap.get("streaming_request") or "text/event-stream" in response.headers.get("content-type", "")):
+        cap["stream_accepted"] = True
         # Let the upstream streaming parser consume the stream. Account once
         # from its final normalized usage if the gateway omits a charge.
         return
@@ -49,6 +55,64 @@ def _on_response(response):
                          elapsed_s=time.perf_counter()-response.request.extensions.get("socialrsi_started", cap["started"]))
     if row is not None:
         cap["rows"].append(row)
+
+
+class StreamingClient:
+    """Scoped SDK proxy; the official CI parser still sees a ChatCompletion."""
+    def __init__(self, client):
+        self.client=client
+        self.chat=SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def __getattr__(self, name):
+        return getattr(self.client,name)
+
+    def with_options(self, **kwargs):
+        return StreamingClient(self.client.with_options(**kwargs))
+
+    def create(self, **kwargs):
+        cap=_CAPTURE.get()
+        if cap is None:
+            return self.client.chat.completions.create(**kwargs)
+        if kwargs.get("stream"):
+            raise ValueError("Scoped CI client expects reconstructed completions")
+        cap["streaming_request"]=True
+        cap["stream_accepted"]=False
+        started=time.perf_counter()
+        start_rows=len(cap["rows"])
+        try:
+            stream=self.client.chat.completions.create(**{**kwargs,"stream":True,
+                                    "stream_options":{"include_usage":True}})
+            cap["stream_accepted"]=True
+            result=collect_sync(stream,kwargs.get("model",cap["model"]))
+            try:
+                response=ChatCompletion.model_validate(result)
+            except Exception as exc:
+                raise StreamInterruptedError("Reconstructed stream has invalid response schema",result.get("usage"),result.get("id")) from exc
+            row=record_request(model=cap["model"],alias=cap["alias"],role=cap["role"],
+                status=200,usage=result.get("usage"),request_id=result.get("id"),
+                elapsed_s=time.perf_counter()-started)
+            if row is not None:
+                cap["rows"].append(row)
+            return response
+        except Exception as exc:
+            accepted=cap.get("stream_accepted",False)
+            if accepted:
+                row=record_request(model=cap["model"],alias=cap["alias"],role=cap["role"],
+                    status=200,success=False,usage=getattr(exc,"usage",None),
+                    request_id=getattr(exc,"request_id",None),elapsed_s=time.perf_counter()-started)
+                if row is not None:
+                    cap["rows"].append(row)
+                if not isinstance(exc,StreamInterruptedError):
+                    raise StreamInterruptedError(f"Accepted stream failed ({type(exc).__name__})") from exc
+            elif len(cap["rows"])==start_rows:
+                row=record_request(model=cap["model"],alias=cap["alias"],role=cap["role"],
+                    status=getattr(exc,"status_code",None),success=False,elapsed_s=time.perf_counter()-started)
+                if row is not None:
+                    cap["rows"].append(row)
+            raise
+        finally:
+            cap["streaming_request"]=False
+            pulse("request_end")
 
 
 def install_ci_transport(llm_mod):
@@ -71,9 +135,17 @@ def install_ci_transport(llm_mod):
                     base_url=cfg["base_url"], api_key=key, max_retries=4, timeout=300,
                     http_client=openai.DefaultHttpxClient(event_hooks={"request": [_on_request], "response": [_on_response]}),
                 )
-            return _CLIENTS[cache_key]
+            cached = _CLIENTS[cache_key]
+        return StreamingClient(cached) if streaming_enabled() else cached
 
     llm_mod._client = client
+    original_stream = getattr(llm_mod,"_stream_chat",None)
+    if original_stream is not None:
+        def stream_chat(client_obj, kwargs):
+            if isinstance(client_obj, StreamingClient):
+                return client_obj.create(**kwargs)
+            return original_stream(client_obj, kwargs)
+        llm_mod._stream_chat = stream_chat
     # Shared controller governs dispatch via the request journal. Disable the
     # legacy estimate guard only inside the current request scope.
     original_spent = llm_mod.total_spent
@@ -117,6 +189,7 @@ def metered_ci_call(llm_mod, original, model, provider, *args, **kwargs):
                            elapsed_s=time.perf_counter()-cap["started"])
         raise
     finally:
+        pulse("request_end")
         _CAPTURE.reset(token)
 
 

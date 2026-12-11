@@ -15,11 +15,12 @@ import time
 import yaml
 
 from socialrsi.env import load_gateway_credentials
-from socialrsi.runtime.accounting import load_prices
+from socialrsi.runtime.accounting import load_prices, ACTIVE_REQUEST, diagnostic_error
+from socialrsi.runtime.storage import append_jsonl_atomic
 from socialrsi.runtime.controller import execute_batch
 from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.runtime.ci_dual_workspace import ARM_MODES, DualWorkspace, interface_note
-from socialrsi.runtime.ci_docker import NativeDockerRunner
+from socialrsi.runtime.ci_docker import NativeDockerRunner, SandboxInfrastructureError
 from socialrsi.runtime.ci_dual_adapter import EpisodeScope, install, episode_scope
 from socialrsi.runtime.storage import save_snapshot, read_jsonl
 from socialrsi.runtime.transport import classify_failure, RateLimitSignal, FatalQuotaOrAuthError, retry_after_seconds
@@ -264,11 +265,28 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
         mode=ARM_MODES[task.arm]
         addendum="\n\n".join(x for x in (skill if task.arm in ("skill","notes","mirror_notes","exec","exec_manual","exec_auto") else "",
                                         interface_note(mode)) if x)
-        private=DualWorkspace(mode,image=image,semaphore=scheduler.docker_semaphore)
+        attempt = ACTIVE_REQUEST.get()
+        attempt_dir = run_dir/"attempts"/hashlib.sha256(task.record_key.encode()).hexdigest()[:24]/attempt.attempt_id
+        def redact(value):
+            if isinstance(value,dict):
+                return {k:redact(v) for k,v in value.items()}
+            if isinstance(value,(list,tuple)):
+                return [redact(v) for v in value]
+            if isinstance(value,str):
+                for secret in (default.api_key,evaluated.api_key):
+                    if secret:
+                        value=value.replace(secret,"[REDACTED]")
+            return value
+        def trace_event(event):
+            append_jsonl_atomic(attempt_dir/"private_events.jsonl", redact(event))
+        def trace_ci(event):
+            append_jsonl_atomic(attempt_dir/"ci_events.jsonl", redact(event))
+        private=DualWorkspace(mode,image=image,semaphore=scheduler.docker_semaphore,event_sink=trace_event)
         native=NativeDockerRunner(image,semaphore=scheduler.docker_semaphore)
-        scope=EpisodeScope(task.model,meta["id"],task.version,addendum,private,native,run_dir/"ci_usage.jsonl")
+        scope=EpisodeScope(task.model,meta["id"],task.version,addendum,private,native,run_dir/"ci_usage.jsonl",event_sink=trace_ci)
         started=time.monotonic()
         out=run_dir/"transcripts"/task.arm/hashlib.sha256(task.record_key.encode()).hexdigest()[:24]
+        transcript=None
         try:
             with episode_scope(scope,sb):
                 try:
@@ -278,8 +296,17 @@ def execute(tasks,*,run_id,max_budget_usd,root=ROOT,concurrency=8,max_concurrenc
                     if scope.native is not None:
                         scope.native.cleanup()
             if native.infrastructure_errors or private.infrastructure_errors:
-                raise RuntimeError("Docker infrastructure error; exclude episode and retry")
+                raise SandboxInfrastructureError("Docker infrastructure error: "+"; ".join(native.infrastructure_errors+private.infrastructure_errors)[:3000])
         except Exception as exc:
+            save_snapshot(attempt_dir/"failure.json", redact({"record_key":task.record_key,"error":diagnostic_error(exc),
+                "native_errors":native.infrastructure_errors,"private_errors":private.infrastructure_errors,
+                "native_runs":native.runs,"private_events":private.events}))
+            if transcript is not None:
+                save_snapshot(attempt_dir/"official.json",redact(transcript))
+            if getattr(exc,"nonretryable",False):
+                raise
+            if native.infrastructure_errors or private.infrastructure_errors:
+                raise SandboxInfrastructureError("Docker infrastructure error: "+"; ".join(native.infrastructure_errors+private.infrastructure_errors)[:3000]) from exc
             status=getattr(exc,"status_code",None)
             kind=classify_failure(status,str(exc))
             if kind=="fatal":

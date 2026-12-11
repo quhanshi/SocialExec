@@ -11,7 +11,8 @@ import time
 import httpx
 import openai
 
-from socialrsi.runtime.accounting import record_request
+from socialrsi.runtime.accounting import record_request, pulse, streaming_enabled
+from socialrsi.runtime.streaming import collect_async, StreamInterruptedError
 
 
 class RateLimitSignal(RuntimeError):
@@ -66,6 +67,8 @@ def raise_provider_failure(raw, *, model="default"):
         raise FatalQuotaOrAuthError(msg)
     if kind == "limit":
         raise RateLimitSignal(msg, pool=model, retry_after_s=raw.get("retry_after_s"))
+    if kind == "stream_interrupted":
+        raise StreamInterruptedError(raw.get("error") or "Interrupted stream")
     raise RuntimeError(msg)
 
 
@@ -87,10 +90,15 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
     for attempt in range(1, max_retries+2):
         t0 = time.perf_counter()
         status, headers, exc, kind = None, {}, None, None
+        stream = streaming_enabled() and not kwargs.get("stream")
+        pulse("request_start",role="evaluated",streaming=stream)
         try:
-            resp = await client.chat.completions.with_raw_response.create(**kwargs)
+            wire = {**kwargs,"stream":True,"stream_options":{"include_usage":True}} if stream else kwargs
+            resp = await client.chat.completions.with_raw_response.create(**wire)
             status, headers = resp.status_code, getattr(resp, "headers", {})
-            dumped = resp.parse().model_dump()
+            dumped = await collect_async(resp.parse(),model) if stream else resp.parse().model_dump()
+        except StreamInterruptedError as err:
+            exc, kind = err, "stream_interrupted"
         except openai.APIStatusError as err:
             exc, status, headers = err, err.status_code, err.response.headers
             kind = classify_failure(status, str(err))
@@ -106,15 +114,21 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
                 if not isinstance(dumped.get("usage"), dict):
                     dumped["usage"] = {}
                 dumped["usage"]["cost"] = row["cost_usd"]
+            pulse("request_end")
             return dict(ok=True, dumped=dumped, latency_s=time.perf_counter()-started,
                         attempts=attempt, status_code=status, error=None, headers=headers, kind="ok")
+        if stream and status == 200:
+            kind = "stream_interrupted"
         if track:
             record_request(model=model, role="evaluated", status=status, success=False,
-                           request_id=headers.get("x-request-id"), elapsed_s=time.perf_counter()-t0)
+                           usage=getattr(exc,"usage",None),
+                           request_id=getattr(exc,"request_id",None) or headers.get("x-request-id"), elapsed_s=time.perf_counter()-t0)
+        pulse("request_end")
         retry_after = retry_after_seconds(headers)
         if kind not in ("retry","limit") or attempt > max_retries:
             break
         delay = min(backoff_cap, (1.5**(attempt-1))*backoff_base + random.uniform(0,jitter))
+        pulse("backoff",seconds=max(delay,retry_after or 0))
         await asyncio.sleep(max(delay, retry_after or 0))
     error = f"{type(exc).__name__}: {exc}"
     key = getattr(client, "api_key", None)
