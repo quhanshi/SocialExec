@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
+from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.env import ModelCredentials
 from socialrsi.phase3.docker_bash import IsolatedDockerSandbox
 from socialrsi.phase3.stirrup_agent import STIRRUP_PACKAGE_VERSION, StirrupNegotiationDriver
@@ -55,14 +56,6 @@ def extract_joint_score(score: dict[str, Any] | None) -> tuple[float | None, flo
 def setup_ci_compat_env(root: Path, creds: ModelCredentials, usage_log_path: Path) -> Path:
     ci_root = ensure_ci_on_path(root)
     usage_log_path.parent.mkdir(parents=True, exist_ok=True)
-    os.environ["SOCIALRSI_API_KEY"] = creds.api_key
-    os.environ["HARNESS_USAGE_LOG"] = str(usage_log_path)
-    os.environ["HARNESS_BUDGET_USD"] = "100"
-    os.environ["HARNESS_THINKING_HEADROOM"] = "16000"
-    os.environ["HARNESS_EMPTY_RETRY_TOKENS"] = "16384"
-    os.environ["HARNESS_JUDGE_MODEL"] = "p3-judge"
-    os.environ["HARNESS_SECOND_RATER"] = "p3-judge"
-    os.environ["HARNESS_TIEBREAK_RATER"] = "p3-judge"
     compat = {
         "p3-partner": {
             "base_url": creds.base_url,
@@ -89,7 +82,8 @@ def setup_ci_compat_env(root: Path, creds: ModelCredentials, usage_log_path: Pat
             "extra": {},
         },
     }
-    os.environ["HARNESS_OPENAI_COMPAT"] = json.dumps(compat)
+    configure_ci_env(credentials=creds, usage_log=usage_log_path, compat=compat,
+                     judge_alias="p3-judge", budget_usd=100)
     return ci_root
 
 

@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.phase3.ci_bridge import classify_ci_outcome, ensure_ci_on_path, extract_joint_score
 from socialrsi.phase4.runner import compute_behavioral_flags
@@ -69,14 +70,6 @@ def setup_phase12_ci_env(
     if usage_log is None:
         usage_log = root_dir / "phase12" / "results" / "ci_usage.jsonl"
     usage_log.parent.mkdir(parents=True, exist_ok=True)
-    os.environ["SOCIALRSI_API_KEY"] = c.api_key
-    os.environ["HARNESS_USAGE_LOG"] = str(usage_log)
-    os.environ["HARNESS_BUDGET_USD"] = "300"
-    os.environ["HARNESS_THINKING_HEADROOM"] = "16000"
-    os.environ["HARNESS_EMPTY_RETRY_TOKENS"] = "16384"
-    os.environ["HARNESS_JUDGE_MODEL"] = "p12-judge"
-    os.environ["HARNESS_SECOND_RATER"] = "p12-judge"
-    os.environ["HARNESS_TIEBREAK_RATER"] = "p12-judge"
     compat = {
         "p12-partner": {
             "base_url": c.base_url,
@@ -104,7 +97,8 @@ def setup_phase12_ci_env(
             "extra": {},
         },
     }
-    os.environ["HARNESS_OPENAI_COMPAT"] = json.dumps(compat)
+    configure_ci_env(credentials=c, usage_log=usage_log, compat=compat,
+                     judge_alias="p12-judge", budget_usd=300)
     return ci_root
 
 

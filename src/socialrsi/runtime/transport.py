@@ -1,0 +1,121 @@
+"""Shared OpenAI-compatible async transport and error classification."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import os
+import random
+import time
+
+import httpx
+import openai
+
+from socialrsi.runtime.accounting import record_request
+
+
+class RateLimitSignal(RuntimeError):
+    def __init__(self, message, *, pool="default", retry_after_s=None):
+        super().__init__(message)
+        self.pool, self.retry_after_s = pool, retry_after_s
+
+
+class FatalQuotaOrAuthError(RuntimeError):
+    """Explicit credentials/balance failure. Never silently switch models."""
+
+
+def retry_after_seconds(headers):
+    if headers is None:
+        return None
+    try:
+        ms = headers.get("retry-after-ms")
+        if ms is not None:
+            return max(0.0, float(ms)/1000)
+        val = headers.get("retry-after")
+        if val is not None:
+            try:
+                return max(0.0, float(val))
+            except ValueError:
+                return max(0.0, (parsedate_to_datetime(val)-datetime.now(timezone.utc)).total_seconds())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+    return None
+
+
+def classify_failure(status, message=""):
+    text = str(message).lower()
+    if status in (401,402,403) or any(x in text for x in (
+        "insufficient_quota", "insufficient quota", "insufficient balance",
+        "insufficient_balance", "invalid api key", "invalid_api_key",
+        "budgetexceeded", "budget_exceeded", "budget exceeded", "http 401", "http 402", "http 403")):
+        return "fatal"
+    if status == 429 or any(x in text for x in ("429","rate limit","rate_limit","too many requests","rpm limit","tpm limit","concurrency limit")):
+        return "limit"
+    if status is None or status in (408,409) or status >= 500:
+        return "retry"
+    return "terminal"
+
+
+def raise_provider_failure(raw, *, model="default"):
+    if raw.get("ok", True):
+        return
+    status = raw.get("status_code")
+    kind = raw.get("kind") or classify_failure(status, raw.get("error",""))
+    msg = f"Model request failed (HTTP {status})" if status is not None else "Model request failed (no HTTP status)"
+    if kind == "fatal":
+        raise FatalQuotaOrAuthError(msg)
+    if kind == "limit":
+        raise RateLimitSignal(msg, pool=model, retry_after_s=raw.get("retry_after_s"))
+    raise RuntimeError(msg)
+
+
+def normalize_proxy_env():
+    # Preserve the historical HTTP-proxy normalization.
+    for key in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"):
+        val = os.environ.get(key) or ""
+        for prefix in ("socks5h://","socks5://","socks4://"):
+            if val.startswith(prefix):
+                os.environ[key] = "http://" + val[len(prefix):]
+                break
+
+
+async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
+                   backoff_cap=20.0, jitter=0.5, track=True):
+    """Historical raw-create shape plus classification and response headers."""
+    started = time.perf_counter()
+    model = kwargs.get("model","unknown")
+    for attempt in range(1, max_retries+2):
+        t0 = time.perf_counter()
+        status, headers, exc, kind = None, {}, None, None
+        try:
+            resp = await client.chat.completions.with_raw_response.create(**kwargs)
+            status, headers = resp.status_code, getattr(resp, "headers", {})
+            dumped = resp.parse().model_dump()
+        except openai.APIStatusError as err:
+            exc, status, headers = err, err.status_code, err.response.headers
+            kind = classify_failure(status, str(err))
+        except (openai.APIConnectionError, openai.APITimeoutError, httpx.HTTPError) as err:
+            exc, kind = err, "retry"
+        except (TypeError, ValueError) as err:
+            exc, kind = err, "terminal"
+        else:
+            row = record_request(model=model, role="evaluated", usage=dumped.get("usage"),
+                                 status=status, request_id=dumped.get("id") or headers.get("x-request-id"),
+                                 elapsed_s=time.perf_counter()-t0) if track else None
+            if row is not None and row["cost_usd"] is not None:
+                if not isinstance(dumped.get("usage"), dict):
+                    dumped["usage"] = {}
+                dumped["usage"]["cost"] = row["cost_usd"]
+            return dict(ok=True, dumped=dumped, latency_s=time.perf_counter()-started,
+                        attempts=attempt, status_code=status, error=None, headers=headers, kind="ok")
+        if track:
+            record_request(model=model, role="evaluated", status=status, success=False,
+                           request_id=headers.get("x-request-id"), elapsed_s=time.perf_counter()-t0)
+        retry_after = retry_after_seconds(headers)
+        if kind not in ("retry","limit") or attempt > max_retries:
+            break
+        delay = min(backoff_cap, (1.5**(attempt-1))*backoff_base + random.uniform(0,jitter))
+        await asyncio.sleep(max(delay, retry_after or 0))
+    return dict(ok=False, dumped={}, latency_s=time.perf_counter()-started, attempts=attempt,
+                status_code=status, error=f"{type(exc).__name__}: {exc}", headers=headers,
+                kind=kind, retry_after_s=retry_after)

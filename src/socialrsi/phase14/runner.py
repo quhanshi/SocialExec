@@ -32,7 +32,11 @@ from socialrsi.phase14.config import (
 )
 from socialrsi.phase14.draft_checker import audit_episode_drafts_offline
 from socialrsi.phase14.driver import Phase14TurnDriver
-from socialrsi.phase14.scheduler import AdaptivePoolScheduler, FatalQuotaOrAuthError, RateLimitSignal
+from socialrsi.runtime.scheduler import AdaptivePoolScheduler, FatalQuotaOrAuthError, RateLimitSignal
+from socialrsi.runtime.storage import append_jsonl_atomic, load_completed_keys
+from socialrsi.runtime.accounting import ACTIVE_REQUEST
+from socialrsi.runtime.ci_gateway import install_ci_transport, metered_ci_call, configure_ci_env
+from socialrsi.runtime.transport import classify_failure, retry_after_seconds
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 DEFAULT_MANIFEST_PATH = ROOT_DIR / "phase14" / "data" / "phase14_manifest.json"
@@ -347,11 +351,6 @@ def setup_phase14_ci_env(
     ci_root = ensure_ci_on_path(root_dir)
     _normalize_proxy_env()
     usage_log.parent.mkdir(parents=True, exist_ok=True)
-    os.environ["SOCIALRSI_API_KEY"] = c.api_key
-    os.environ["HARNESS_USAGE_LOG"] = str(usage_log)
-    os.environ["HARNESS_BUDGET_USD"] = str(max_budget_usd)
-    os.environ["HARNESS_THINKING_HEADROOM"] = "16000"
-    os.environ["HARNESS_EMPTY_RETRY_TOKENS"] = "16384"
     config = manifest or load_phase14_manifest()
     judge = config["judge_config"]
     partner = config["partner_config"]
@@ -372,7 +371,8 @@ def setup_phase14_ci_env(
         }
         for model, role in ((partner["alias"], partner), (judge["alias"], judge), (config["model"], config))
     }
-    os.environ["HARNESS_OPENAI_COMPAT"] = json.dumps(compat)
+    configure_ci_env(credentials=c, usage_log=usage_log, compat=compat,
+                     judge_alias=judge["alias"], budget_usd=max_budget_usd)
     return ci_root
 
 
@@ -389,6 +389,7 @@ def install_phase14_ci_patches_once(root: Path | None = None) -> None:
         orig_call = llm_mod.call_model
         orig_call_once = llm_mod._call_once
         orig_log = llm_mod._log
+        install_ci_transport(llm_mod)
 
         def _p14_log(entry: dict[str, Any]) -> None:
             ctx = _P14_CTX_VAR.get()
@@ -429,6 +430,8 @@ def install_phase14_ci_patches_once(root: Path | None = None) -> None:
         def _p14_call_once(model, provider, system, messages, tools, budget, thinking, temperature, timeout=None):
             ctx = _P14_CTX_VAR.get()
             meter = ctx.stage1_budget if ctx is not None else None
+            if ACTIVE_REQUEST.get() is not None:
+                return metered_ci_call(llm_mod, orig_call_once, model, provider, system, messages, tools, budget, thinking, temperature, timeout)
             if meter is None:
                 return orig_call_once(model, provider, system, messages, tools, budget, thinking, temperature, timeout)
 
@@ -541,11 +544,14 @@ def install_phase14_ci_patches_once(root: Path | None = None) -> None:
                     temperature=temperature,
                 )
             except Exception as exc:
-                txt = str(exc)
-                if "429" in txt or "rate limit" in txt.lower() or "too many requests" in txt.lower():
-                    raise RateLimitSignal(txt, pool=call_model_id) from exc
-                if "401" in txt or "403" in txt or "insufficient" in txt.lower():
-                    raise FatalQuotaOrAuthError(txt) from exc
+                status = getattr(exc, "status_code", None)
+                kind = classify_failure(status, str(exc))
+                if kind == "fatal":
+                    raise FatalQuotaOrAuthError(f"CI model request rejected (HTTP {status})") from exc
+                if kind == "limit":
+                    headers = getattr(getattr(exc, "response", None), "headers", None)
+                    raise RateLimitSignal(f"CI model rate limited (HTTP {status})", pool=call_model_id,
+                                          retry_after_s=retry_after_seconds(headers)) from exc
                 raise
             return sanitize_ci_response(resp)
 
@@ -632,32 +638,6 @@ def compute_code_fingerprints(root: Path | None = None) -> dict[str, str]:
     fps[neg_rel] = neg_sha[:16]
     fps[col_rel] = col_sha[:16]
     return fps
-
-
-def load_completed_keys(out_jsonl: Path) -> set[str]:
-    if not out_jsonl.exists():
-        return set()
-    keys: set[str] = set()
-    for line in out_jsonl.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if row.get("error") is None and row.get("record_key"):
-            keys.add(str(row["record_key"]))
-    return keys
-
-
-def append_jsonl_atomic(out_jsonl: Path, record: dict[str, Any]) -> None:
-    out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
-    with _APPEND_LOCK:
-        with out_jsonl.open("a", encoding="utf-8") as f:
-            f.write(line)
-            f.flush()
-            os.fsync(f.fileno())
 
 
 def run_single_phase14_task(

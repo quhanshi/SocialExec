@@ -516,14 +516,8 @@ class Phase14TurnDriver:
         )
 
     def _require_provider_response(self, raw: dict[str, Any]) -> None:
-        if raw.get("ok", True):
-            return
-        status = raw.get("status_code")
-        if status == 429:
-            raise RateLimitSignal("Model request rate limited (HTTP 429).", pool=self.model)
-        if status in {401, 402, 403}:
-            raise FatalQuotaOrAuthError(f"Model request rejected (HTTP {status}).")
-        raise RuntimeError(f"Model request failed ({'HTTP ' + str(status) if status is not None else 'no HTTP status'}).")
+        from socialrsi.runtime.transport import raise_provider_failure
+        raise_provider_failure(raw, model=self.model)
 
     async def _run_text_control_turn(
         self, *, outer_round: int, system_prompt: str, user_prompt: str

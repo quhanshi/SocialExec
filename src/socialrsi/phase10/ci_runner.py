@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.phase3.ci_bridge import classify_ci_outcome, ensure_ci_on_path, extract_joint_score
 from socialrsi.phase9.llm_client import sanitize_dsml_text, sanitize_tool_args
@@ -34,16 +35,7 @@ def load_universal_skill_text(path: Path | None = None) -> str:
     return p.read_text(encoding="utf-8").strip()
 
 
-def _normalize_proxy_env() -> None:
-    """Convert socks5h:// / socks5:// proxy URLs to http:// for openai/httpx compatibility."""
-    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        val = os.environ.get(key) or ""
-        if val.startswith("socks5h://"):
-            os.environ[key] = "http://" + val[len("socks5h://") :]
-        elif val.startswith("socks5://"):
-            os.environ[key] = "http://" + val[len("socks5://") :]
-        elif val.startswith("socks4://"):
-            os.environ[key] = "http://" + val[len("socks4://") :]
+from socialrsi.runtime.transport import normalize_proxy_env as _normalize_proxy_env
 
 
 def setup_phase10_ci_env(root: Path | None = None, creds: ModelCredentials | None = None, usage_log: Path | None = None) -> Path:
@@ -54,14 +46,6 @@ def setup_phase10_ci_env(root: Path | None = None, creds: ModelCredentials | Non
     if usage_log is None:
         usage_log = root_dir / "metrics" / "phase10" / "ci_usage.jsonl"
     usage_log.parent.mkdir(parents=True, exist_ok=True)
-    os.environ["SOCIALRSI_API_KEY"] = c.api_key
-    os.environ["HARNESS_USAGE_LOG"] = str(usage_log)
-    os.environ["HARNESS_BUDGET_USD"] = "500"
-    os.environ["HARNESS_THINKING_HEADROOM"] = "16000"
-    os.environ["HARNESS_EMPTY_RETRY_TOKENS"] = "16384"
-    os.environ["HARNESS_JUDGE_MODEL"] = "p10-judge"
-    os.environ["HARNESS_SECOND_RATER"] = "p10-judge"
-    os.environ["HARNESS_TIEBREAK_RATER"] = "p10-judge"
     compat = {
         "p10-partner": {
             "base_url": c.base_url,
@@ -88,7 +72,8 @@ def setup_phase10_ci_env(root: Path | None = None, creds: ModelCredentials | Non
             "extra": {},
         },
     }
-    os.environ["HARNESS_OPENAI_COMPAT"] = json.dumps(compat)
+    configure_ci_env(credentials=c, usage_log=usage_log, compat=compat,
+                     judge_alias="p10-judge", budget_usd=500)
     return ci_root
 
 

@@ -1,0 +1,118 @@
+"""Offline tests for foundation contracts. No provider or Docker calls."""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from socialrsi.runtime.accounting import UsageJournal, price_call, record_request, usage_report
+from socialrsi.runtime.controller import execute_batch, query_progress, request_pause
+from socialrsi.runtime.storage import append_jsonl_atomic, repair_jsonl_tail, read_jsonl, run_lock
+from socialrsi.runtime.transport import classify_failure, raw_chat
+
+
+def test_pricing_distinguishes_provider_estimate_unknown():
+    prices = {"m": (0.2, 0.5)}
+    assert price_call("m", {"cost": 0.0}, prices)[:2] == (0.0, "provider_reported")
+    assert price_call("m", {"cost": 0.1}, prices)[:2] == (0.1, "provider_reported")
+    cost, kind, tokens = price_call("m", {"input_tokens": 1000000, "output_tokens": 1000000}, prices)
+    assert cost == pytest.approx(0.7)
+    assert kind == "configured_estimate"
+    assert price_call("alias", {"input_tokens": 10, "output_tokens": 20}, prices)[:2] == (None,"unknown")
+    assert classify_failure(429, "insufficient_quota") == "fatal"
+
+
+def test_legacy_cost_is_not_actual(tmp_path):
+    append_jsonl_atomic(tmp_path/"ci_usage.jsonl", {"cost_usd": 999})
+    report = usage_report(tmp_path)
+    assert report["mode"] == "legacy_unverified"
+    assert report["legacy_logged_usd"] == 999
+    assert report["provider_reported_usd"] is None
+
+
+def test_tail_and_lock(tmp_path):
+    path = tmp_path/"events.jsonl"
+    append_jsonl_atomic(path, {"a":1})
+    with path.open("ab") as f:
+        f.write(b'{"broken"')
+    assert list(read_jsonl(path)) == [{"a":1}]
+    with run_lock(tmp_path):
+        with pytest.raises(RuntimeError):
+            with run_lock(tmp_path):
+                pass
+        repair_jsonl_tail(path)
+        append_jsonl_atomic(path, {"a":2})
+    with run_lock(tmp_path):
+        assert list(read_jsonl(path)) == [{"a":1},{"a":2}]
+
+
+def test_live_pause_resume_includes_cost_of_failed_attempt(tmp_path):
+    tasks = [SimpleNamespace(record_key=str(i),model="m",arm="a") for i in range(3)]
+    frozen = {"episodes":3,"tasks":[{"record_key":t.record_key} for t in tasks],"tuple":(1,2)}
+    calls = []
+    def worker(task, scheduler):
+        calls.append(task.record_key)
+        record_request(model="m", role="evaluated", usage={"cost":0.25})
+        if len(calls) == 1:
+            assert query_progress(tmp_path)["total"] == 3
+            assert request_pause(tmp_path)["requested"]
+        return {"record_key":task.record_key,"error":None,"total_ci_cost_usd":9999}
+    opts = dict(tasks=tasks,run_dir=tmp_path,frozen=frozen,prepare=lambda _:None,worker=worker,
+                prices={},max_budget_usd=10,initial_concurrency=1,max_concurrency=1,show_progress=False)
+    first = execute_batch(**opts)
+    assert first["state"] == "paused" and first["completed_now"] == 1
+    second = execute_batch(**opts)
+    assert second["state"] == "completed" and second["completed_now"] == 2
+    assert calls == ["0","1","2"]
+    assert usage_report(tmp_path)["provider_reported_usd"] == pytest.approx(.75)
+    assert query_progress(tmp_path)["remaining"] == 0
+
+
+def test_failed_episode_request_still_accounted(tmp_path):
+    task = SimpleNamespace(record_key="a",model="m",arm="a")
+    attempts = []
+    def worker(t, scheduler):
+        attempts.append(t.record_key)
+        record_request(model="m",role="evaluated",usage={"cost":0.1})
+        if len(attempts) == 1:
+            raise RuntimeError("transient")
+        return {"record_key":"a","error":None}
+    result = execute_batch(tasks=[task], run_dir=tmp_path, frozen={"episodes":1,"tasks":[{"record_key":"a"}]},
+        prepare=lambda _:None,worker=worker,prices={},max_budget_usd=10,
+        initial_concurrency=1,max_concurrency=1,show_progress=False)
+    assert result["completed_now"] == 1
+    assert result["usage"]["provider_reported_usd"] == pytest.approx(.2)
+    assert len(list(read_jsonl(tmp_path/"attempt_errors.jsonl"))) == 1
+
+
+def test_unknown_charge_stops_further_dispatch(tmp_path):
+    tasks = [SimpleNamespace(record_key=str(i), model="m") for i in range(2)]
+    def worker(task, scheduler):
+        record_request(model="m", role="judge", usage={"input_tokens":10,"output_tokens":5})
+        return {"record_key":task.record_key,"error":None}
+    result = execute_batch(tasks=tasks, run_dir=tmp_path, frozen={"episodes":2,"tasks":[{"record_key":t.record_key} for t in tasks]},
+        prepare=lambda _:None,worker=worker,prices={},max_budget_usd=10,
+        initial_concurrency=1,max_concurrency=1,show_progress=False)
+    assert result["state"] == "paused"
+    assert result["stop_reason"] == "unpriced_requests"
+    assert result["pending"] == 1
+
+
+def test_raw_transport_journals_provider_usage(tmp_path):
+    class Parsed:
+        def model_dump(self):
+            return {"id":"request-1","usage":{"cost":0.012,"prompt_tokens":50,"completion_tokens":10}}
+    class Resp:
+        status_code=200
+        headers={}
+        def parse(self):
+            return Parsed()
+    async def create(**kwargs):
+        return Resp()
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        with_raw_response=SimpleNamespace(create=create))))
+    journal = UsageJournal(tmp_path,{})
+    with journal.scope(record_key="e",attempt=1,evaluated_model="m"):
+        result = asyncio.run(raw_chat(client,{"model":"m"},max_retries=0))
+    assert result["ok"]
+    assert usage_report(tmp_path)["provider_reported_usd"] == pytest.approx(.012)
