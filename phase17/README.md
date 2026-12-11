@@ -48,8 +48,25 @@ The common controller defaults to streamed OpenAI-compatible requests for both a
 
     uv run --no-sync python -m socialrsi.runtime.stream_probe --model deepseek-v4.1-flash-1017
 
-The TUI uses Rich if available (already transitive in the current environment), otherwise plain terminal progress. It displays actual active scenario, role, WAIT_CHUNK / STREAM / WAIT_REPLY / BACKOFF / Python and Docker activity, completed output throughput (not estimated live generation speed), provider-reported cost, and unknown requests. SOCIALEXEC_WARN_SECONDS and SOCIALEXEC_STALL_SECONDS default to 30 and 120; silence is only a suspicion, not proof of a stalled model. Ctrl+C requests graceful drain, including repeated presses; no forced os._exit. progress.json also contains active_status. All older run IDs retain their original frozen manifests; use a new run ID for v2.
+The TUI uses Rich if available (already transitive in the current environment), otherwise plain terminal progress. It displays actual active scenario, role, WAIT_CHUNK / STREAM / WAIT_REPLY / BACKOFF / Python and Docker activity, completed output throughput (not estimated live generation speed), and the current account balance/drawdown cap. SOCIALEXEC_WARN_SECONDS and SOCIALEXEC_STALL_SECONDS default to 30 and 120; silence is only a suspicion, not proof of a stalled model. Ctrl+C requests graceful drain, including repeated presses; no forced os._exit. progress.json also contains active_status. All older run IDs retain their original frozen manifests; use a new run ID for v2.
 
 ## Account balance budget
 
 The common controller uses the account balance API, not per-request cost. `uv run --no-sync python -m socialrsi.runtime balance` verifies the extractor without sending a model request. `--max-balance-drop` uses the provider's returned unit; `--max-tokens` is optional. No `--allow-unpriced` or `--max-budget-usd` is accepted by the new Phase16/17 entrypoints. Resume retains the run's initial and lowest observed balance; increase the cap explicitly to continue after reaching it. See docs/runtime.md.
+
+## Restored compact terminal dashboard
+
+The Rich dashboard restores the original patch's rounded panel, colored arm pills,
+progress bar, activity spinners, 60-second chart and compact episode rows. It
+uses current account balance and observed drawdown instead of per-request cost.
+The chart shows completed output tokens in measured five-second buckets, not
+an inferred real-time generation rate. Optional Plotext restores the original
+braille line chart; without it, the built-in Rich chart is used. For a plain
+font set SOCIALEXEC_UI_ASCII=1. No LLM requests are needed to preview:
+
+    uv run --no-sync python -m socialrsi.runtime.monitor
+
+Optional: uv pip install plotext
+
+The preview uses synthetic values only. No changes to budget, transport,
+scheduler, sandbox or shutdown behavior are made by this visual update.
