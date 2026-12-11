@@ -17,6 +17,7 @@ try:
     from rich.text import Text
 except ImportError:
     Console = None
+    Spinner = None
 
 try:
     import plotext as _plt
@@ -87,6 +88,68 @@ def _nice_y_ticks(raw_peak, intervals=4):
     return top, positions, labels
 
 
+def _speed_grad_color(t, scale=1.0):
+    """Return an RGB green -> yellow -> red color for gauge position t in [0, 1]."""
+    t = max(0.0, min(1.0, float(t)))
+    if t < 0.5:
+        u = t * 2.0
+        r = int(40 + (255 - 40) * u)
+        g = 220
+        b = int(80 + (40 - 80) * u)
+    else:
+        u = (t - 0.5) * 2.0
+        r = 255
+        g = int(220 + (60 - 220) * u)
+        b = int(40 + (50 - 40) * u)
+    return f"rgb({int(r * scale)},{int(g * scale)},{int(b * scale)})"
+
+
+def _row_rate(row):
+    if len(row) >= 9:
+        return float(row[8])
+    return float(row[6]) / max(1.0, float(row[7]))
+
+
+def _format_phase_label(phase):
+    return (
+        str(phase)
+        .replace("WAIT_CHUNK", "TTFT")
+        .replace("WAIT_REPLY", "REPLY")
+        .replace("SUSPECT:", "SLOW:")
+        .replace("QUIET:", "QUIET:")
+        .replace("NATIVE_DOCKER", "NATIVE")
+        .replace("NATIVE_TESTS", "TESTS")
+        .replace("DOCKER_WAIT", "DOCK_W")
+        .replace("PRIVATE_RUN_PYTHON", "PYTHON")
+        .replace("PRIVATE_", "P_")
+    )
+
+
+def _phase_visual(phase, nerd=True):
+    """Return (short_label, icon, hex_or_named_color) for a task phase."""
+    raw = str(phase)
+    label = _format_phase_label(raw)
+    if raw.startswith("SUSPECT:"):
+        return label, ("\uf06a " if nerd else "!"), "#f38ba8"
+    if raw.startswith("QUIET:"):
+        return label, ("\uf252 " if nerd else "~"), "#f9e2af"
+    if raw == "STREAM":
+        return label, ("\uf0e7 " if nerd else ""), "#a6e3a1"
+    if raw in ("WAIT_CHUNK", "WAIT_REPLY"):
+        return label, ("\uf252 " if nerd else ""), "#f9e2af"
+    if raw == "BACKOFF":
+        return label, ("\uf071 " if nerd else ""), "#fab387"
+    if raw in ("PYTHON", "PRIVATE_RUN_PYTHON"):
+        return label, ("\ue73c " if nerd else ""), "#89b4fa"
+    if raw in ("NATIVE_DOCKER", "DOCKER_WAIT"):
+        return label, ("\uf308 " if nerd else ""), "#74c7ec"
+    if raw == "NATIVE_TESTS":
+        return label, ("\uf0c3 " if nerd else ""), "#cba6f7"
+    if raw.startswith("PRIVATE_"):
+        return label, ("\uf0ad " if nerd else ""), "#94e2d5"
+    return label, ("\uf013 " if nerd else ""), "#89dceb"
+
+
 def _truncate_middle(text, width, ascii_only=False):
     text = str(text)
     if len(text) <= width:
@@ -132,7 +195,8 @@ class RuntimeMonitor:
         self.lock = threading.RLock()
         self.states = {}
         self.recent = deque()
-        self.history = []
+        self.history = {}
+        self.history_step = 5.0
         self.logs = deque(maxlen=3)
         self.interrupt_requested = False
         try:
@@ -143,17 +207,28 @@ class RuntimeMonitor:
         self.live = None
         self.previous = None
         self.nerd = os.environ.get("SOCIALEXEC_UI_ASCII", "").strip().lower() not in ("1", "true", "yes", "on")
-        self._spinner = Spinner("dots" if self.nerd else "line") if Console is not None else None
+        self._spinner = Spinner("dots" if self.nerd else "line") if Spinner is not None else None
         self.arm_colors = {
             arm: _ARM_PALETTE[i % len(_ARM_PALETTE)]
             for i, arm in enumerate(sorted({str(a) for a, _ in self.labels.values()}))
         }
         self.rate_limits_recent = deque()
-        self.rate_limits_history = []
+        self.rate_limits_history = set()
         self.chart_backend = "builtin"
         self.chart_error = None
         self.last_render = 0.0
         self.started = time.monotonic()
+        try:
+            hz = float(os.environ.get("SOCIALEXEC_UI_HZ", "8"))
+            self.refresh_hz = min(20.0, max(1.0, hz)) if math.isfinite(hz) else 8.0
+        except ValueError:
+            self.refresh_hz = 8.0
+        self._render_stop = threading.Event()
+        self._render_thread = None
+        self._latest = None
+        self._chart_cache = None
+        self._chart_cache_at = 0.0
+        self._avg_rate_peak = 0.0
 
     def __enter__(self):
         if threading.current_thread() is threading.main_thread():
@@ -169,12 +244,22 @@ class RuntimeMonitor:
                     redirect_stderr=False,
                 )
                 self.live.start()
+                self._render_thread = threading.Thread(target=self._render_loop, name="runtime-tui", daemon=True)
+                self._render_thread.start()
             except Exception:
                 self.live = None
         return self
 
     def __exit__(self, *exc):
+        self._render_stop.set()
+        if self._render_thread is not None:
+            self._render_thread.join()
         try:
+            if self.live is not None:
+                # Display the scheduler's last snapshot even if it arrived
+                # just before the renderer was stopped.
+                if self._latest is not None:
+                    self._safe_update(*self._latest)
             if self.live is not None:
                 try:
                     self.live.stop()
@@ -205,8 +290,17 @@ class RuntimeMonitor:
                 cost=0.0,
                 stack=[],
                 recent=deque(),
+                phase_history=deque(maxlen=24),
             ),
         )
+
+    @staticmethod
+    def _set_phase(state, phase):
+        state["phase"] = phase
+        if phase and phase != "WORK":
+            hist = state["phase_history"]
+            if not hist or hist[-1] != phase:
+                hist.append(phase)
 
     def event(self, key, event, **data):
         now = time.monotonic()
@@ -214,44 +308,67 @@ class RuntimeMonitor:
             s = self._state(key, now)
             s["last"] = now
             if event == "request_start":
-                s.update(
-                    phase="WAIT_CHUNK" if data.get("streaming") else "WAIT_REPLY",
-                    role=data.get("role", ""),
-                    request_start=now,
-                )
+                s["role"] = data.get("role", "")
+                s["request_start"] = now
+                self._set_phase(s, "WAIT_CHUNK" if data.get("streaming") else "WAIT_REPLY")
             elif event == "chunk":
-                s["phase"] = "STREAM"
+                self._set_phase(s, "STREAM")
             elif event == "backoff":
-                s["phase"] = "BACKOFF"
+                self._set_phase(s, "BACKOFF")
             elif event == "request_record":
                 row = data["row"]
                 tokens = (row.get("usage") or {}).get("output_tokens") or 0
                 s["requests"] += 1
                 s["tokens"] += tokens
                 s["cost"] += row.get("cost_usd") or 0
-                s["phase"] = "BACKOFF" if row.get("status_code") in (429, 503, 529) else "WORK"
+                self._set_phase(s, "BACKOFF" if row.get("status_code") in (429, 503, 529) else "WORK")
                 s["recent"].append((now, tokens))
                 while s["recent"] and now - s["recent"][0][0] > 30:
                     s["recent"].popleft()
                 self.recent.append((now, tokens))
-                self.history.append((now, tokens))
+                self._record_history(now, tokens, row.get("status_code") == 429)
                 if row.get("status_code") == 429:
                     self.rate_limits_recent.append(now)
-                    self.rate_limits_history.append(now)
                 while self.rate_limits_recent and now - self.rate_limits_recent[0] > 60:
                     self.rate_limits_recent.popleft()
                 while self.recent and now - self.recent[0][0] > 60:
                     self.recent.popleft()
             elif event == "request_end":
                 if s["phase"] != "BACKOFF":
-                    s["phase"] = "WORK"
+                    self._set_phase(s, "WORK")
             elif event == "activity_start":
                 s["stack"].append(data["kind"])
-                s["phase"] = data["kind"].upper()
+                self._set_phase(s, data["kind"].upper())
             elif event == "activity_end":
                 if s["stack"]:
                     s["stack"].pop()
-                s["phase"] = s["stack"][-1].upper() if s["stack"] else "WORK"
+                self._set_phase(s, s["stack"][-1].upper() if s["stack"] else "WORK")
+
+    def _record_history(self, now, tokens, limited):
+        # Incremental time buckets; coarsen by powers of two for long
+        # sessions. Memory and aggregation cost stay bounded.
+        index = max(0, int((now - self.started) / self.history_step))
+        while index >= 512:
+            merged = {}
+            for i, value in self.history.items():
+                merged[i // 2] = merged.get(i // 2, 0) + value
+            self.history = merged
+            self.rate_limits_history = {i // 2 for i in self.rate_limits_history}
+            self.history_step *= 2
+            index //= 2
+        self.history[index] = self.history.get(index, 0) + tokens
+        if limited:
+            self.rate_limits_history.add(index)
+
+    def _history_bins(self, now):
+        count = max(1, int((now - self.started) / self.history_step) + 1)
+        stride = max(1, math.ceil(count / 24))
+        n = math.ceil(count / stride)
+        bins = [0] * n
+        for i, value in self.history.items():
+            bins[min(n - 1, i // stride)] += value
+        limited = {min(n - 1, i // stride) for i in self.rate_limits_history}
+        return bins, limited, n * stride * self.history_step
 
     def active_status(self, keys):
         now = time.monotonic()
@@ -266,6 +383,28 @@ class RuntimeMonitor:
     def update(self, snapshot, usage, resumed, pause_reason, *, balance, token_limit):
         if not self.enabled:
             return
+        data = (dict(snapshot), dict(usage), resumed, pause_reason, dict(balance), token_limit)
+        if self.live is not None and self._render_thread is not None:
+            # Scheduler publishes state independently; UI never blocks its
+            # polling, journal writes, or balance checks on terminal drawing.
+            with self.lock:
+                self._latest = data
+            return
+        self._safe_update(*data)
+
+    def _render_loop(self):
+        interval = 1.0 / self.refresh_hz
+        while not self._render_stop.is_set():
+            started = time.monotonic()
+            with self.lock:
+                data = self._latest
+            if data is not None:
+                self._safe_update(*data)
+            if self.live is None:
+                return
+            self._render_stop.wait(max(0.001, interval - (time.monotonic() - started)))
+
+    def _safe_update(self, snapshot, usage, resumed, pause_reason, balance, token_limit):
         try:
             self._update(snapshot, usage, resumed, pause_reason, balance, token_limit)
         except Exception:
@@ -293,8 +432,84 @@ class RuntimeMonitor:
             self.arm_colors[key] = _ARM_PALETTE[len(self.arm_colors) % len(_ARM_PALETTE)]
         return self.arm_colors[key][1]
 
+    def _render_token_usage(self, usage):
+        in_str = _fmt_tokens(usage.get("input_tokens", 0))
+        out_str = _fmt_tokens(usage.get("output_tokens", 0))
+        out = Text()
+        if self.nerd:
+            out.append("\ue0b6", style="#313244")
+            out.append("  ↓ ", style="bold #89b4fa on #313244")
+            out.append(in_str, style="bold #cdd6f4 on #313244")
+            out.append(" in  ", style="#9399b2 on #313244")
+            out.append("│", style="#585b70 on #313244")
+            out.append("  ↑ ", style="bold #a6e3a1 on #313244")
+            out.append(out_str, style="bold #cdd6f4 on #313244")
+            out.append(" out  ", style="#9399b2 on #313244")
+            out.append("\ue0b4", style="#313244")
+        else:
+            out.append("[", style="dim")
+            out.append(f"in {in_str}", style="bold cyan")
+            out.append(" | ", style="dim")
+            out.append(f"out {out_str}", style="bold green")
+            out.append("]", style="dim")
+        return out
+
+    def _render_speed_gauge(self, avg_rate, scale_top, labels, bar_width):
+        """3-line linear gradient speedometer with pointer and auto-rounded ticks."""
+        bar_w = max(13, int(bar_width))
+        ratio = max(0.0, min(1.0, avg_rate / scale_top)) if scale_top > 0 else 0.0
+        pos = round(ratio * (bar_w - 1))
+
+        out = Text(no_wrap=True, overflow="crop")
+        peak_txt = f"peak {_fmt_rate_tick(self._avg_rate_peak)}/s"
+        rate_txt = f"{avg_rate:,.1f} tok/s"
+        unit_txt = "avg/thread"
+
+        # Line 1: sliding pointer + historical peak
+        out.append(" " * pos)
+        out.append("▼" if self.nerd else "v", style="bold white")
+        out.append(" " * (bar_w - 1 - pos))
+        out.append(f"  {peak_txt:<12}\n", style="dim")
+
+        # Line 2: gradient bar with white needle + current average tok/s
+        for i in range(bar_w):
+            t = i / max(1, bar_w - 1)
+            if i == pos:
+                out.append("┃" if self.nerd else "|", style="bold white")
+            elif i < pos:
+                if self.nerd:
+                    out.append("█", style=_speed_grad_color(t, 1.0))
+                else:
+                    out.append("#", style="green" if t < 0.5 else "yellow" if t < 0.8 else "red")
+            else:
+                if self.nerd:
+                    out.append("█", style=_speed_grad_color(t, 0.28))
+                else:
+                    out.append("-", style="bright_black")
+
+        rate_style = f"bold {_speed_grad_color(ratio)}" if self.nerd else "bold cyan"
+        out.append(f"  {rate_txt:<12}\n", style=rate_style)
+
+        # Line 3: rounded scale ticks aligned to bar_w + unit label
+        ticks = [" "] * bar_w
+        n_lbl = len(labels)
+        for k, lbl in enumerate(labels):
+            idx = round(k * (bar_w - 1) / max(1, n_lbl - 1))
+            if k == 0:
+                start = 0
+            elif k == n_lbl - 1:
+                start = max(0, bar_w - len(lbl))
+            else:
+                start = max(0, min(bar_w - len(lbl), idx - len(lbl) // 2))
+            for j, ch in enumerate(lbl):
+                if 0 <= start + j < bar_w:
+                    ticks[start + j] = ch
+        out.append("".join(ticks), style="grey58" if self.nerd else "dim")
+        out.append(f"  {unit_txt:<12}", style="dim")
+        return out
+
     def _chart(self, bins, limited, width, height=8, *, span_s=None):
-        """Full-run output tok/s curve with axes and clean human-readable ticks."""
+        """Current-session completed output tok/s per time bucket."""
         if width < 32 or height < 5 or not bins:
             return None
         n = len(bins)
@@ -370,111 +585,102 @@ class RuntimeMonitor:
         out.append("       " + left_t + " " * mid_pad + right_t, style="dim")
         return out
 
-    def _render_thread_bars(self, rows, width, max_rows):
-        """Right-side horizontal bar chart of per-thread real-time speed (tok/s)."""
-        out = Text()
+    def _render_phase_trails(self, rows, width, max_rows, now):
+        """Right-side per-task phase history trail with blinking active stage."""
+        out = Text(no_wrap=True, overflow="crop")
         if width < 28 or not rows:
             return out
 
-        def _row_rate(r):
-            if len(r) >= 9:
-                return float(r[8])
-            return float(r[6]) / max(1.0, float(r[7]))
-
-        rates = [(_row_rate(r), r) for r in rows]
-        peak = max((rt for rt, _ in rates), default=0.0)
-        scale_top, _, _ = _nice_y_ticks(max(peak, 10.0), intervals=2)
-        mean_r = sum(rt for rt, _ in rates) / max(1, len(rates))
-
         # Header
-        hdr_left = "Thread Speed (30s)"
-        hdr_right = f"0..{_fmt_rate_tick(scale_top)} tok/s"
+        hdr_left = ("\uf1da Phase Trail" if self.nerd else "Phase Trail")
+        hdr_right = f"{len(rows)} active"
         gap = max(1, width - len(hdr_left) - len(hdr_right))
         out.append(hdr_left, style="bold white")
         out.append(" " * gap + hdr_right + "\n", style="dim")
         out.append(("─" if self.nerd else "-") * width + "\n", style="bright_black")
 
-        # Sort by speed descending so active high-throughput threads stand out clearly
-        ordered = sorted(rates, key=lambda x: (-x[0], x[1][1]))
-        shown = ordered[:max_rows]
-        hidden_cnt = len(ordered) - len(shown)
+        shown = rows[: max(0, max_rows - int(len(rows) > max_rows))]
+        hidden_cnt = len(rows) - len(shown)
 
-        name_w = max(10, min(20, width - 22))
-        rate_w = 8
-        bar_max = max(6, width - name_w - rate_w - 4)
+        name_w = max(10, min(18, width - 22))
+        trail_w = max(10, width - name_w - 4)
+        sep_str = " › " if self.nerd else " > "
+        ellip_str = "… › " if self.nerd else "... > "
+        blink_on = int(now * 2.5) % 2 == 0
 
-        for i, (rt, row) in enumerate(shown):
+        phase_counts = {}
+        for r in rows:
+            lbl = _format_phase_label(r[2])
+            phase_counts[lbl] = phase_counts.get(lbl, 0) + 1
+
+        for row in shown:
             arm, label, phase = row[0], row[1], row[2]
-            color = "bold red" if phase.startswith("SUSPECT:") else self._arm_color(arm)
+            arm_color = "bold red" if phase.startswith("SUSPECT:") else self._arm_color(arm)
             short = _truncate_middle(label, name_w, not self.nerd).ljust(name_w)
-            out.append(("┃ " if self.nerd else "| "), style=color)
-            out.append(short + " ", style="white" if rt > 0 else "dim")
+            out.append(("┃ " if self.nerd else "| "), style=arm_color)
+            out.append(short + " ", style="white")
 
-            frac = min(1.0, max(0.0, rt / scale_top)) if scale_top > 0 else 0.0
-            exact_cells = frac * bar_max
-            full = int(exact_cells)
-            rem = exact_cells - full
-            if self.nerd:
-                tail = _HBAR_BLOCKS[min(8, int(rem * 8 + 0.5))] if full < bar_max else ""
-                bar_str = "█" * full + (tail if tail != " " else "")
-                pad_str = "░" * max(0, bar_max - len(bar_str))
+            hist = list(row[9]) if len(row) >= 10 and row[9] else []
+            if not hist:
+                steps = [phase]
             else:
-                bar_str = "#" * full
-                pad_str = "." * max(0, bar_max - len(bar_str))
+                steps = list(hist)
+                if phase.startswith(("SUSPECT:", "QUIET:")):
+                    steps[-1] = phase
+                elif phase != "WORK" and steps[-1] != phase:
+                    steps.append(phase)
+                elif phase == "WORK" and steps[-1] != "WORK":
+                    steps.append("WORK")
 
-            out.append(bar_str, style=color if rt > 0 else "dim")
-            out.append(pad_str, style="bright_black")
-            rt_txt = f"{rt:5.0f}/s" if rt >= 10 else f"{rt:5.1f}/s"
-            out.append(f" {rt_txt:>{rate_w - 1}}", style="bold cyan" if rt > 0 else "dim")
-            if i < len(shown) - 1 or hidden_cnt or True:
-                out.append("\n")
+            # Format tokens for each step; keep as many trailing steps as fit in trail_w
+            rendered_steps = []
+            for idx, st in enumerate(steps):
+                is_cur = idx == len(steps) - 1
+                lbl, icon, color = _phase_visual(st, self.nerd)
+                if is_cur:
+                    text = f" {icon}{lbl} " if self.nerd else f"[{lbl}]"
+                else:
+                    text = icon.strip() if (self.nerd and icon.strip()) else lbl
+                rendered_steps.append((text, color, is_cur))
+
+            # Walk backwards from the active step so the current blinking step is always shown
+            kept = []
+            used = 0
+            clipped = False
+            for idx in range(len(rendered_steps) - 1, -1, -1):
+                item = rendered_steps[idx]
+                add_w = len(item[0]) + (len(sep_str) if kept else 0)
+                reserve = len(ellip_str) if idx > 0 else 0
+                if kept and used + add_w + reserve > trail_w:
+                    clipped = True
+                    break
+                kept.append(item)
+                used += add_w
+            kept.reverse()
+
+            if clipped:
+                out.append(ellip_str, style="bright_black")
+            for idx, (text, color, is_cur) in enumerate(kept):
+                if idx > 0:
+                    out.append(sep_str, style="bright_black")
+                if is_cur:
+                    if blink_on:
+                        style = f"bold #1e1e2e on {color}" if self.nerd else "bold reverse"
+                    else:
+                        style = f"bold {color}" if self.nerd else "bold dim"
+                    out.append(text, style=style)
+                else:
+                    out.append(text, style=f"dim {color}" if self.nerd else "dim")
+            out.append("\n")
 
         if hidden_cnt > 0:
-            out.append(f"  {'…' if self.nerd else '...'} +{hidden_cnt} more threads\n", style="dim")
+            out.append(f"  {'…' if self.nerd else '...'} +{hidden_cnt} more tasks\n", style="dim")
 
         out.append(("─" if self.nerd else "-") * width + "\n", style="bright_black")
-        out.append(
-            f"peak {peak:,.0f}/s  ·  avg {mean_r:,.0f}/s  ·  {len(rows)} threads",
-            style="dim",
-        )
+        summary_parts = [f"{k}:{v}" for k, v in sorted(phase_counts.items(), key=lambda x: (-x[1], x[0]))]
+        summary = (" · " if self.nerd else " | ").join(summary_parts)
+        out.append(_truncate_middle(summary, width, not self.nerd), style="dim")
         return out
-
-    def _render_completed_icons(self, done, errors, width):
-        """Render one icon per completed/errored item with no title text."""
-        total_finished = max(0, int(done)) + max(0, int(errors))
-        if total_finished <= 0 or width < 8:
-            return None, 0
-        ok_ico = "\U000f012c" if self.nerd else "+"
-        err_ico = "\U000f0159" if self.nerd else "x"
-        per_line = max(8, width // 2)
-        max_icons = per_line * 2
-
-        items = [("ok", ok_ico, "green")] * max(0, int(done)) + [("err", err_ico, "bold red")] * max(0, int(errors))
-        overflow = 0
-        if len(items) > max_icons:
-            overflow = len(items) - (max_icons - 4)
-            items = items[: max_icons - 4]
-
-        out = Text()
-        col = 0
-        lines = 1
-        for idx, (_, ico, style) in enumerate(items):
-            if col >= per_line:
-                out.append("\n")
-                col = 0
-                lines += 1
-            if col > 0:
-                out.append(" ")
-            out.append(ico, style=style)
-            col += 1
-        if overflow:
-            if col + 4 > per_line:
-                out.append("\n")
-                lines += 1
-            else:
-                out.append(" ")
-            out.append(f"{'…' if self.nerd else '...'} +{overflow}", style="dim")
-        return out, lines
 
     def _render_dashboard(
         self,
@@ -523,72 +729,190 @@ class RuntimeMonitor:
             )
         )
 
-        # ---- Top KPI Header (full width) ----
-        header = Text()
-        bar_w = min(40, max(10, inner - 56))
-        filled = int(pct * bar_w)
-        header.append(("━" if self.nerd else "#") * filled, style="bold cyan")
-        header.append(("━" if self.nerd else "-") * (bar_w - filled), style="bright_black")
-        header.append(f"  {done}/{total} ({pct:.0%})", style="bold white")
-        header.append(f"   act {active}/{target}", style="cyan")
-        if snapshot["pending"]:
-            header.append(f"  q:{snapshot['pending']}", style="dim")
-        if snapshot["errors"]:
-            header.append(f"  err:{snapshot['errors']}", style="bold red")
-        if snapshot["rate_limits"]:
-            header.append(f"  429:{snapshot['rate_limits']}", style="bold yellow")
-        if snapshot["retries"]:
-            header.append(f"  retry:{snapshot['retries']}", style="yellow")
-        if pause_reason or self.interrupt_requested:
-            header.append(f"  [DRAINING: {pause_reason or 'keyboard_interrupt'}]", style="bold yellow")
-        header.append("\n")
+        # ---- Responsive 2-column geometry (shared by header and body for clean alignment) ----
+        two_col = inner >= 116 and bool(rows) and height >= 18
+        left_w = int((inner - 5) * 0.60) if two_col else inner
+        right_w = inner - left_w - 5 if two_col else 0
 
+        # ---- Top KPI Header (aligned with chart/table on left, Phase Trail on right) ----
+        if rows:
+            avg_rate = sum(_row_rate(r) for r in rows) / len(rows)
+        elif active > 0 and rate > 0:
+            avg_rate = float(rate) / active
+        else:
+            avg_rate = 0.0
+        if avg_rate > self._avg_rate_peak:
+            self._avg_rate_peak = avg_rate
+        gauge_top, _, gauge_labels = _nice_y_ticks(self._avg_rate_peak, intervals=4)
+
+        wide_header = two_col or inner >= 104
+        if two_col:
+            left_hdr_w = max(40, left_w - 1)
+            gauge_col_w = right_w
+            gauge_bar_w = min(61, max(21, ((right_w - 15) // 4) * 4 + 1))
+        elif wide_header:
+            gauge_bar_w = 29
+            gauge_col_w = gauge_bar_w + 15
+            left_hdr_w = max(36, inner - gauge_col_w - 2)
+        else:
+            gauge_bar_w = min(33, max(17, ((inner - 16) // 4) * 4 + 1))
+            gauge_col_w = gauge_bar_w + 15
+            left_hdr_w = inner
+
+        def _justify_pair(left_txt, right_txt, target_w, min_gap=2):
+            row_txt = Text()
+            row_txt.append_text(left_txt)
+            if right_txt.plain:
+                pad = target_w - len(left_txt.plain) - len(right_txt.plain)
+                row_txt.append(" " * max(min_gap, pad))
+                row_txt.append_text(right_txt)
+            return row_txt
+
+        # Row 1: stretched progress bar + completion count (flush with chart edge)
+        stats = Text()
+        stats.append(f"{done}/{total} ({pct:.0%})", style="bold white")
+        if pause_reason or self.interrupt_requested:
+            stats.append(f"  [DRAINING: {pause_reason or 'keyboard_interrupt'}]", style="bold yellow")
+
+        bar_w = max(12, left_hdr_w - len(stats.plain) - 2)
+        filled = int(pct * bar_w)
+        row1 = Text()
+        row1.append(("━" if self.nerd else "#") * filled, style="bold cyan")
+        row1.append(("━" if self.nerd else "-") * (bar_w - filled), style="bright_black")
+        row1.append("  ")
+        row1.append_text(stats)
+
+        # Row 2: grouped status capsules (live / act / q | 429 / retry / quiet | suspect) + Balance
         live_count = sum(r[2] == "STREAM" and r[4] < self.warn for r in rows)
         suspect_count = sum(r[2].startswith("SUSPECT:") for r in rows)
         quiet_count = sum(r[2].startswith("QUIET:") for r in rows)
+        sep_dot = "  ·  " if self.nerd else "  |  "
+
+        def _pill_group(segments, bg="#313244"):
+            c = Text()
+            if self.nerd:
+                c.append("\ue0b6", style=bg)
+                c.append(" ", style=f"on {bg}")
+                for idx, (txt, fg) in enumerate(segments):
+                    if idx > 0:
+                        c.append(" │ ", style=f"#585b70 on {bg}")
+                    c.append(txt, style=f"bold {fg} on {bg}")
+                c.append(" ", style=f"on {bg}")
+                c.append("\ue0b4", style=bg)
+            else:
+                for idx, (txt, fg) in enumerate(segments):
+                    if idx > 0:
+                        c.append(" | ", style="dim")
+                    c.append(txt, style=f"bold {fg}")
+            return c
+
+        main_segs = []
         if active == 0:
-            header.append("● idle", style="dim")
+            main_segs.append(("● idle", "#9399b2"))
         elif live_count:
-            header.append(f"{spin} live {live_count}", style="bold green")
+            main_segs.append((f"{spin} live {live_count}", "#a6e3a1"))
         elif suspect_count:
-            header.append(f"! silent {suspect_count}", style="bold red")
+            main_segs.append((f" silent {suspect_count}" if self.nerd else f"! silent {suspect_count}", "#f38ba8"))
         else:
-            header.append(f"{spin} working", style="yellow")
-        header.append(f"   {rate:,.1f} tok/s ", style="bold cyan")
-        header.append("(60s)", style="dim")
+            main_segs.append((f"{spin} working", "#f9e2af"))
+        main_segs.append((f"󰓦 {active}/{target}" if self.nerd else f"act {active}/{target}", "#89b4fa"))
+        if snapshot["pending"]:
+            main_segs.append((f"󰔟 q:{snapshot['pending']}" if self.nerd else f"q:{snapshot['pending']}", "#cdd6f4"))
+
+        warn_segs = []
+        if snapshot["rate_limits"]:
+            warn_segs.append((f" 429:{snapshot['rate_limits']}" if self.nerd else f"429:{snapshot['rate_limits']}", "#fab387"))
+        if snapshot["retries"]:
+            warn_segs.append((f"󰑐 retry:{snapshot['retries']}" if self.nerd else f"retry:{snapshot['retries']}", "#f9e2af"))
         if quiet_count:
-            header.append(f"  quiet:{quiet_count}", style="yellow")
+            warn_segs.append((f" quiet:{quiet_count}" if self.nerd else f"quiet:{quiet_count}", "#f9e2af"))
+
+        alert_segs = []
+        if snapshot["errors"]:
+            alert_segs.append((f" err:{snapshot['errors']}" if self.nerd else f"err:{snapshot['errors']}", "#1e1e2e"))
         if suspect_count and live_count:
-            header.append(f"  suspect:{suspect_count}", style="bold red")
-        header.append(
-            f"   {_fmt_tokens(usage['input_tokens'])} in / {_fmt_tokens(usage['output_tokens'])} out",
-            style="dim",
-        )
-        header.append("   |   Balance ", style="dim")
-        header.append(f"{_fmt_balance(balance.get('remaining'))} {balance.get('unit') or ''}", style="bold green")
-        header.append(f"  start {_fmt_balance(balance.get('initial'))}  |  token cap ", style="dim")
-        header.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
-        if balance.get("updated_at") is not None:
+            alert_segs.append((f" suspect:{suspect_count}" if self.nerd else f"suspect:{suspect_count}", "#1e1e2e"))
+
+        row2_l = Text()
+        row2_l.append_text(_pill_group(main_segs))
+        if warn_segs:
+            row2_l.append(" ")
+            row2_l.append_text(_pill_group(warn_segs))
+        if alert_segs:
+            row2_l.append(" ")
+            row2_l.append_text(_pill_group(alert_segs, bg="#f38ba8"))
+
+        row2_r = Text()
+        row2_r.append("Bal " if left_hdr_w < 82 else "Balance ", style="dim")
+        row2_r.append(f"{_fmt_balance(balance.get('remaining'))} {balance.get('unit') or ''}".strip(), style="bold green")
+        row2 = _justify_pair(row2_l, row2_r, left_hdr_w)
+
+        # Row 3: start balance / token cap / checked age on left; token usage pill on right
+        row3_l = Text()
+        compact_r3 = left_hdr_w < 78
+        r3_sep = " · " if compact_r3 and self.nerd else (" | " if compact_r3 else sep_dot)
+        row3_l.append(f"start {_fmt_balance(balance.get('initial'))}", style="dim")
+        row3_l.append(f"{r3_sep}{'cap ' if compact_r3 else 'token cap '}", style="dim")
+        row3_l.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
+        if balance.get("updated_at") is not None and not compact_r3:
             age = max(0, time.time() - balance["updated_at"])
-            header.append(f"  |  checked {age:.0f}s ago", style="dim")
+            row3_l.append(f"{r3_sep}checked {age:.0f}s ago", style="dim")
+
+        row3_r = self._render_token_usage(usage)
+        row3 = _justify_pair(row3_l, row3_r, left_hdr_w)
+
+        header_left = Text()
+        header_left.append_text(row1)
+        header_left.append("\n")
+        header_left.append_text(row2)
+        header_left.append("\n")
+        header_left.append_text(row3)
         if balance.get("error"):
-            header.append("\nBalance query: " + str(balance["error"]), style="bold red")
+            header_left.append("\nBalance query: " + str(balance["error"]), style="bold red")
 
-        # ---- Responsive 2-column layout when terminal is wide enough ----
-        two_col = inner >= 116 and bool(rows)
-        left_w = int(inner * 0.60) - 1 if two_col else inner
-        right_w = inner - left_w - 3 if two_col else 0
+        gauge = self._render_speed_gauge(avg_rate, gauge_top, gauge_labels, gauge_bar_w)
+        if two_col:
+            header = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
+            header.add_column(width=left_w)
+            header.add_column(width=1)
+            header.add_column(width=right_w)
+            header.add_row(header_left, Text(""), gauge)
+        elif wide_header:
+            header = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
+            header.add_column(ratio=1)
+            header.add_column(width=gauge_col_w, justify="left")
+            header.add_row(header_left, gauge)
+        else:
+            header_left.append("\n")
+            header_left.append_text(gauge)
+            header = header_left
 
-        left = Text()
+        # Measure wrapped header lines, not just source newlines.
+        measure = Console(width=inner, color_system=None)
+        header_lines = len(measure.render_lines(header, measure.options))
+        header_gap = 1 if height >= 24 else 0
+        visible_logs = logs[-2:] if height >= 20 else []
+        body_h = max(0, height - 3 - header_lines - header_gap - len(visible_logs))
+
+        left = Text(no_wrap=True, overflow="crop")
         chart = None
-        if height >= 18:
-            chart_h = 8 if height >= 24 else 6
-            chart = self._chart(bins, limited, max(36, left_w - 1), height=chart_h, span_s=elapsed_run)
+        if height >= 18 and body_h >= (12 if rows else 8) and left_w >= 36:
+            chart_h = 8 if body_h >= 16 else 6
+            chart_width = left_w - 1
+            cache_key = (chart_width, chart_h)
+            # Recompute the expensive Plotext plot at most once per second.
+            # Use real monotonic time rather than synthetic preview timestamp.
+            stamp = time.monotonic()
+            if self._chart_cache is None or self._chart_cache[0] != cache_key or stamp - self._chart_cache_at >= 1:
+                chart = self._chart(bins, limited, chart_width, height=chart_h, span_s=elapsed_run)
+                self._chart_cache = (cache_key, chart, self.chart_backend, self.chart_error, elapsed_run, len(bins))
+                self._chart_cache_at = stamp
+            _, chart, self.chart_backend, self.chart_error, chart_span, chart_bins = self._chart_cache
             if chart is not None:
                 left.append_text(chart)
-                bin_sec = max(1, int(round(elapsed_run / max(1, len(bins)))))
+                bin_sec = max(1, int(round(chart_span / max(1, chart_bins))))
                 left.append(
-                    f"\n  Full run 00:00 → {_fmt_duration(elapsed_run)} ({bin_sec}s bins)  |  {self.chart_backend}",
+                    f"\nSession buckets · {bin_sec}s · {self.chart_backend}",
                     style="dim",
                 )
                 if self.chart_error:
@@ -597,20 +921,13 @@ class RuntimeMonitor:
                         style="yellow",
                     )
 
-        # ---- Completed items: icon-only strip (no title) ----
-        done_icons, done_icon_lines = self._render_completed_icons(done, snapshot["errors"], left_w)
-        if done_icons is not None:
-            if chart is not None:
-                left.append("\n")
-            left.append_text(done_icons)
-
         # ---- Active Episodes Table (left column, clean non-brick arm style) ----
         shown_count = 0
-        if rows:
-            if chart is not None or done_icons is not None:
+        if rows and body_h >= 3:
+            if chart is not None:
                 left.append("\n")
-            overhead = (16 + int(bool(self.chart_error)) if chart is not None else 9) + done_icon_lines
-            max_rows = max(1, min(24, height - overhead - min(2, len(logs))))
+            used = len(measure.render_lines(left, measure.options.update(width=left_w))) if left.plain else 0
+            max_rows = max(2, min(24, body_h - used - 2))
 
             def priority(row):
                 return (0 if row[2].startswith("SUSPECT:") else 1 if row[2].startswith("QUIET:") else 2, -row[4])
@@ -620,7 +937,7 @@ class RuntimeMonitor:
             hidden = ordered[len(shown) :]
             shown_count = len(shown)
 
-            arm_w = min(13, max(len(str(row[0])) for row in shown))
+            arm_w = min(13 if left_w >= 72 else 6, max(len(str(row[0])) for row in shown))
             show_role_req = left_w >= 78
             fixed_cols = arm_w + 4 + 14 + 7 + (14 if show_role_req else 0) + 14
             label_w = max(8, min(38, left_w - fixed_cols))
@@ -676,24 +993,23 @@ class RuntimeMonitor:
                 )
 
         # ---- Assemble body (2-col grid on wide terminals, single-col on narrow) ----
-        renderables = [header]
+        renderables = [header, Text('')] if header_gap else [header]
         if two_col:
-            grid = Table.grid(expand=True, padding=(0, 1))
+            grid = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
             grid.add_column(width=left_w)
             grid.add_column(width=1)
             grid.add_column(width=right_w)
-            right_max = max(6, min(20, (height - 10)))
-            right_bars = self._render_thread_bars(rows, right_w, right_max)
-            sep_h = max(8, shown_count + done_icon_lines + (13 + int(bool(self.chart_error)) if chart is not None else 4))
+            right_max = max(0, min(20, body_h - 4))
+            right_bars = self._render_phase_trails(rows, right_w, right_max, now)
+            sep_h = min(body_h, max(1, len(measure.render_lines(left, measure.options.update(width=left_w))), len(measure.render_lines(right_bars, measure.options.update(width=right_w)))))
             sep = Text("\n".join(("│" if self.nerd else "|") for _ in range(sep_h)), style="bright_black")
             grid.add_row(left, sep, right_bars)
             renderables.append(grid)
         else:
             renderables.append(left)
 
-        for log in logs[-2:]:
-            if height >= 20:
-                renderables.append(Text(_truncate_middle(log, inner, not self.nerd), style="yellow"))
+        for log in visible_logs:
+            renderables.append(Text(_truncate_middle(log, inner, not self.nerd), style="yellow"))
 
         return Panel(
             Group(*renderables),
@@ -704,12 +1020,11 @@ class RuntimeMonitor:
             box=box.ROUNDED if self.nerd else box.ASCII,
             border_style="yellow" if pause_reason else "red" if snapshot["errors"] else "#45475a",
             padding=(0, 1),
+            height=height if height >= 10 else None,
         )
 
     def _update(self, snapshot, usage, resumed, pause_reason, balance, token_limit):
         now = time.monotonic()
-        if now - self.last_render < 0.5 and snapshot.get("active"):
-            return
         self.last_render = now
         with self.lock:
             rows = []
@@ -727,25 +1042,14 @@ class RuntimeMonitor:
                 ep_win = min(30.0, max(1.0, now - s["start"]))
                 ep_rate = sum(t for _, t in s["recent"]) / ep_win
                 arm, label = self.labels.get(key, parse_record_key(key))
-                rows.append((arm, label, phase, s["role"], idle, s["requests"], s["tokens"], now - s["start"], ep_rate))
+                rows.append((arm, label, phase, s["role"], idle, s["requests"], s["tokens"], now - s["start"], ep_rate, tuple(s["phase_history"])))
             while self.recent and now - self.recent[0][0] > 60:
                 self.recent.popleft()
             while self.rate_limits_recent and now - self.rate_limits_recent[0] > 60:
                 self.rate_limits_recent.popleft()
             rate = sum(t for _, t in self.recent) / min(60, max(1, now - self.started))
 
-            # Full-run adaptive binning from self.started to now
-            span = max(10.0, now - self.started)
-            n_bins = max(12, min(48, int(span // 5) + 1))
-            bin_w = span / n_bins
-            bins = [0] * n_bins
-            for ts, tokens in self.history:
-                idx = min(n_bins - 1, max(0, int((ts - self.started) / bin_w)))
-                bins[idx] += tokens
-            limited = {
-                min(n_bins - 1, max(0, int((ts - self.started) / bin_w)))
-                for ts in self.rate_limits_history
-            }
+            bins, limited, span = self._history_bins(now)
             logs = list(self.logs)
         if self.live is None:
             if not getattr(self, "last_plain", 0) or now - self.last_plain >= 5 or not snapshot.get("active"):
@@ -821,8 +1125,8 @@ def preview_dashboard():
         "pools": {"shared_gateway": {"target": 12, "paused": False}},
     }
     rows = [
-        (t.arm, t.scenario, phase, role, idle, req, tokens, elapsed, ep_rate)
-        for t, phase, role, idle, req, tokens, elapsed, ep_rate in zip(
+        (t.arm, t.scenario, phase, role, idle, req, tokens, elapsed, ep_rate, hist)
+        for t, phase, role, idle, req, tokens, elapsed, ep_rate, hist in zip(
             tasks,
             ("STREAM", "WAIT_CHUNK", "SUSPECT:STREAM", "NATIVE_DOCKER", "PYTHON", "BACKOFF"),
             ("evaluated", "judge", "evaluated", "partner", "evaluated", "evaluated"),
@@ -831,6 +1135,14 @@ def preview_dashboard():
             (4120, 1800, 8023, 1352, 5208, 302),
             (120, 55, 220, 80, 110, 20),
             (142.5, 64.0, 0.0, 98.2, 185.0, 15.1),
+            (
+                ("WAIT_CHUNK", "STREAM", "PYTHON", "WAIT_CHUNK", "STREAM"),
+                ("WAIT_CHUNK", "STREAM", "WAIT_CHUNK"),
+                ("WAIT_CHUNK", "STREAM"),
+                ("WAIT_CHUNK", "STREAM", "NATIVE_DOCKER"),
+                ("WAIT_CHUNK", "STREAM", "PYTHON"),
+                ("WAIT_CHUNK", "BACKOFF"),
+            ),
         )
     ]
     balance = {
