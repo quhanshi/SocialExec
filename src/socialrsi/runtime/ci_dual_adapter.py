@@ -1,0 +1,114 @@
+"""Opt-in, ContextVar-scoped native CI sandbox integration.
+
+The upstream loop owns turn order, replay, action execution, step caps and
+scoring. Only the evaluated seat's live native sandbox calls get extra tools.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+import re
+import threading
+
+from socialrsi.runtime.accounting import ACTIVE_REQUEST
+from socialrsi.runtime.ci_gateway import install_ci_transport, metered_ci_call
+from socialrsi.runtime.ci_dual_workspace import DualWorkspace, PRIVATE_TOOLS, tools_for
+from socialrsi.runtime.storage import append_jsonl_atomic
+
+CURRENT = ContextVar("ci_dual_episode",default=None)
+LOCK = threading.Lock()
+
+
+@dataclass
+class EpisodeScope:
+    model: str
+    episode_id: str
+    version: str
+    addendum: str
+    workspace: DualWorkspace
+    native_runner: object
+    usage_log: object
+    native: object = None
+    armed: bool = False
+
+
+def install(ep, llm, sb):
+    with LOCK:
+        if getattr(ep,"_socialexec_dual_installed",False):
+            return
+        if not all(hasattr(sb,k) for k in ("PYTEST_RUNNER","PYTHON_RUNNER","Sandbox")):
+            raise RuntimeError("Unsupported CI sandbox interface; use the pinned checkout")
+        original_call, original_load = ep.call_model, ep.load_episode
+        original_native, original_init = sb.Sandbox.call, sb.Sandbox.__init__
+        original_once, original_log = llm._call_once, llm._log
+        install_ci_transport(llm)
+
+        def call_once(model,provider,*args,**kwargs):
+            return metered_ci_call(llm,original_once,model,provider,*args,**kwargs)
+
+        def log(entry):
+            scope = CURRENT.get()
+            request = ACTIVE_REQUEST.get()
+            if scope is None or request is None:
+                return original_log(entry)
+            append_jsonl_atomic(scope.usage_log,{**entry,"record_key":request.record_key,
+                                                 "attempt_id":request.attempt_id})
+
+        def load(path):
+            meta,record,directory = original_load(path)
+            scope = CURRENT.get()
+            if scope is not None and meta.get("id")==scope.episode_id and scope.addendum:
+                meta = {**meta,"evaluated_addendum":scope.addendum}
+            return meta,record,directory
+
+        def init(instance,*args,**kwargs):
+            original_init(instance,*args,**kwargs)
+            scope = CURRENT.get()
+            if scope is not None and scope.native is None:
+                scope.native = instance
+
+        def call_model(model,system,messages,tools=None,**kwargs):
+            scope = CURRENT.get()
+            if scope is not None:
+                scope.armed = False
+                names = {t.get("name") for t in (tools or [])}
+                tag = kwargs.get("tag","")
+                live = (model==scope.model and tag.startswith(f"{scope.episode_id}/{scope.version}/")
+                        and {"read_file","list_files","edit_file","send_message","submit"} <= names)
+                if live and scope.workspace.allowed():
+                    scope.armed = True
+                    # First step has the original current-round prompt. Later
+                    # steps preserve the same round rather than parsing model text.
+                    first = messages[0].get("content","") if messages else ""
+                    matches = re.findall(r"Round (\d+) of \d+\.",str(first))
+                    if matches:
+                        scope.workspace.round_no = int(matches[-1])
+                    tools = [*tools,*tools_for(scope.workspace.mode)]
+            return original_call(model,system,messages,tools=tools,**kwargs)
+
+        def native_call(instance,name,args):
+            if name not in PRIVATE_TOOLS:
+                return original_native(instance,name,args)
+            scope = CURRENT.get()
+            if scope is None or not scope.armed or instance is not scope.native:
+                raise PermissionError("Private tools are restricted to the live evaluated role")
+            return scope.workspace.dispatch(original_native,instance,name,args)
+
+        llm._call_once, llm._log = call_once,log
+        ep.load_episode,ep.call_model = load,call_model
+        sb.Sandbox.__init__,sb.Sandbox.call = init,native_call
+        ep._socialexec_dual_installed=True
+
+
+@contextmanager
+def episode_scope(scope,sb):
+    token=CURRENT.set(scope)
+    py=sb.PYTHON_RUNNER.set(scope.native_runner.python_run)
+    tests=sb.PYTEST_RUNNER.set(scope.native_runner)
+    try:
+        yield scope
+    finally:
+        sb.PYTEST_RUNNER.reset(tests)
+        sb.PYTHON_RUNNER.reset(py)
+        CURRENT.reset(token)

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Preview/build/offline smoke/run the native CI dual-sandbox pilot."""
+import argparse
+import json
+from pathlib import Path
+import sys
+import subprocess
+import tempfile
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/"src"))
+
+from socialrsi.phase17 import runner
+from socialrsi.runtime.ci_dual_workspace import ARM_MODES,DualWorkspace
+from socialrsi.runtime.ci_docker import NativeDockerRunner
+
+
+def smoke():
+    runner.load_ci(ROOT)
+    image=runner.image_id()
+    native=NativeDockerRunner(image)
+    with tempfile.TemporaryDirectory() as d:
+        path=Path(d)
+        (path/"test_demo.py").write_text("from pathlib import Path\ndef test_write():\n    Path('result.txt').write_text('ok')\n",encoding="utf-8")
+        rc,out=native(path,[],False,False,30)
+        if rc!=0 or (path/"result.txt").read_text(encoding="utf-8")!="ok":
+            raise RuntimeError("Native Docker test/copy-back failed: "+out[-1000:])
+    files={"in.csv":"id,value\n1,old\n"}
+    def native_call(sb,name,args):
+        if name=="list_files":
+            return "\n".join(files)
+        if name=="read_file":
+            return files[args["path"]]
+        raise ValueError(name)
+    private=DualWorkspace("exec",image=image)
+    assert json.loads(private.dispatch(native_call,None,"private_sync",{"all":True}))["ok"]
+    files["in.csv"]="id,value\n1,new\n"
+    result=json.loads(private.dispatch(native_call,None,"private_run_python",{"code":
+        "from pathlib import Path\np=Path('task/in.csv')\nassert 'new' in p.read_text()\np.write_text('guest')\nPath('private').mkdir(exist_ok=True)\nPath('private/draft.txt').write_text('proposal')\nprint('sync-ok')"}))
+    if not result.get("ok") or "sync-ok" not in result.get("stdout",""):
+        raise RuntimeError("Private Docker smoke failed: "+str(result))
+    assert files["in.csv"]=="id,value\n1,new\n"
+    assert private.private["draft.txt"]==b"proposal"
+    assert private.imported["in.csv"]==b"id,value\n1,new\n"
+    return {"native_docker":"pass","private_docker":"pass","api_calls":0}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    cmds=p.add_subparsers(dest="command",required=True)
+    for name in ("preview","run"):
+        c=cmds.add_parser(name)
+        c.add_argument("--dimensions",nargs="+",choices=runner.DIMENSIONS,default=runner.DIMENSIONS)
+        c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=runner.DEFAULT_ARMS)
+        c.add_argument("--seeds",nargs="+",type=int,default=[0])
+        c.add_argument("--model",default="deepseek-v4.1-flash-1017",choices=("deepseek-v4.1-flash-1017","qwen4-max"))
+        c.add_argument("--effort",choices=("low","high"),default="low")
+        c.add_argument("--limit-per-dimension",type=int)
+        c.add_argument("--shuffle-seed",type=int,default=1701)
+        if name=="run":
+            c.add_argument("--run-id",required=True)
+            c.add_argument("--max-budget-usd",required=True,type=float)
+            c.add_argument("--concurrency",type=int,default=8)
+            c.add_argument("--max-concurrency",type=int,default=24)
+            c.add_argument("--docker-concurrency",type=int,default=4)
+            c.add_argument("--allow-unpriced",action="store_true")
+            c.add_argument("--no-progress",action="store_true")
+    cmds.add_parser("build-image")
+    cmds.add_parser("smoke")
+    s=cmds.add_parser("summary")
+    s.add_argument("run_dir",type=Path)
+    args=p.parse_args()
+    try:
+        if args.command=="build-image":
+            result=runner.build_image()
+        elif args.command=="smoke":
+            result=smoke()
+        elif args.command=="summary":
+            result=runner.summary(args.run_dir)
+        else:
+            tasks=runner.plan(dimensions=args.dimensions,arms=args.arms,seeds=args.seeds,
+                 model=args.model,effort=args.effort,limit_per_dimension=args.limit_per_dimension,
+                 shuffle_seed=args.shuffle_seed)
+            if args.command=="preview":
+                result=runner.preview(tasks)
+            else:
+                result=runner.execute(tasks,run_id=args.run_id,max_budget_usd=args.max_budget_usd,
+                     concurrency=args.concurrency,max_concurrency=args.max_concurrency,
+                     docker_concurrency=args.docker_concurrency,allow_unpriced=args.allow_unpriced,
+                     show_progress=not args.no_progress)
+    except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
+        p.exit(2,f"Phase17: {exc}\n")
+    print(json.dumps(result,ensure_ascii=False,indent=2,default=str))
+    return int(bool(result.get("error_count")))
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

@@ -87,7 +87,10 @@ def metered_ci_call(llm_mod, original, model, provider, *args, **kwargs):
         return original(model, provider, *args, **kwargs)
     cfg = llm_mod.openai_compat_config(model) if provider == "openai_compat" else {}
     actual = cfg.get("model", model)
-    role = "judge" if "judge" in model.lower() else ("partner" if "partner" in model.lower() else "ci_other")
+    scope = ACTIVE_REQUEST.get()
+    role = ("judge" if "judge" in model.lower() else
+            "partner" if "partner" in model.lower() else
+            "evaluated" if scope is not None and actual == scope.evaluated_model else "ci_other")
     cap = dict(model=actual, alias=model, role=role, rows=[], started=time.perf_counter())
     token = _CAPTURE.set(cap)
     try:

@@ -1,0 +1,33 @@
+# Phase 17 — native CI sandbox + private cognitive workspace
+
+The default plan selects the 20 taking_initiative realistic-load (__r5) tasks and all 20 taking_over tasks from the pinned official final_set. Team comparisons use the original manipulation version. Solo gates and optional controls use the official gate_path/control_path, versions and seed lists; reused paths are deduplicated. Taking_over replay, native tools, turn limits, submit gates and checker remain upstream. Solo gates and team arms run in parallel; report unconditioned and solo-pass-conditioned results separately.
+
+Default: DeepSeek Low, one official test seed, solo/base/skill/notes/exec. The skill arms share the frozen Phase10 universal SKILL. Optional mirror_notes isolates bulk file synchronization from Python; optional control uses official controls. This is screening, not an official leaderboard or RSI result.
+
+## Workspaces
+Only the live evaluated seat's native sandbox turns receive private tools, never predecessor replay, partners, judges or final-answer calls.
+- base/skill/solo/control: native tools only
+- notes: private list/read/write
+- mirror_notes: notes plus explicit task snapshot import
+- exec: mirror plus Python
+
+private_sync(paths=[...]) or private_sync(all=true) imports full visible text through native list/read, never the scenario record or hidden tests directly. Limits: 128 files, 512 KiB/file, 4 MiB total. Count the underlying list/read calls (including failed sync attempts), SHA256, revisions and changed/deleted paths. Previously selected names refresh before Python; new files must be discovered explicitly. This first version re-reads selected files and compares hashes; not an optimized delta transport.
+
+Container layout: /work/task/ = task snapshots; /work/private/ = persistent private scripts/notes/results; /work/_sync_manifest.json = hashes and revision. Guest changes to task/ are discarded. Only successful private outputs persist. Publish a draft through private_read then native edit_file. No implicit reverse sync, private files never enter official tests. Native Python/pytest callbacks, including scoring tests, execute in separate fresh Docker containers and copy regular file changes back into the official workspace. No host Python fallback. Both container types share a semaphore, not files. Private Python uses standard library and existing Docker executor, not Phase16's social solver library.
+
+## Local acceptance (repository root, new process)
+Restore external/collaborative-intelligence at 6b2689952d8b6412eac41fd09caf8342c43d923c. Tracked changes are rejected for paid runs.
+
+    uv run --no-sync pytest -q tests/phase17 tests/runtime
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py preview --limit-per-dimension 1
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py build-image
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py smoke
+
+Build uses pinned upstream Python/pytest dependencies. Smoke verifies native pytest copy-back and private refresh/discard, without LLM calls. Engineering pilot: one scenario per dimension; use six arms including mirror_notes to separate sync effects:
+
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --run-id p17_pilot --limit-per-dimension 1 --arms solo base skill notes mirror_notes exec --max-budget-usd 10 --concurrency 8 --max-concurrency 24 --docker-concurrency 4
+
+The shared runtime controls concurrency, pause, resume, rate limits and per-request usage. Configure prices in llm.toml, or use --allow-unpriced only if the gateway has an independent hard account limit. Budget is not an invoice or hard account cap. Different model/effort pairs use separate processes and run IDs. Use fresh IDs after a changed frozen plan/image/code. Status: uv run --no-sync python -m socialrsi.runtime status phase17/runs/p17_pilot
+Summary: uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py summary phase17/runs/p17_pilot
+
+After validating pilot, remove --limit-per-dimension for the full screen with a new ID; add --seeds 0 1 2 only for replication. Keep official Solo gates once. Output includes official.json, private.json (sync/tool events, native Docker runs, final private files/hashes), episodes.jsonl and request journals. Do not equate a failed solo gate with a social failure. This phase has no automatic repair, hard-coded task checks or domain-specific solver additions.

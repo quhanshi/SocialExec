@@ -1,0 +1,152 @@
+"""Offline tests of private file import, refresh and isolation."""
+from contextvars import ContextVar
+from types import SimpleNamespace
+import io
+import json
+import tarfile
+
+import pytest
+
+from socialrsi.runtime.ci_dual_workspace import DualWorkspace, safe_path
+from socialrsi.runtime.ci_docker import snapshot, copy_back, extract_tar
+from socialrsi.runtime import ci_dual_adapter as adapter
+
+
+class Native:
+    def __init__(self, files=None):
+        self.files = files or {}
+        self.calls = []
+
+    def call(self, name, args):
+        self.calls.append(name)
+        if name == "list_files":
+            return "\n".join(self.files)
+        if name == "read_file":
+            return self.files[args["path"]]
+        if name == "edit_file":
+            self.files[args["path"]] = args["content"]
+            return "written"
+        raise ValueError(name)
+
+
+class FakeExecutor:
+    def execute(self, *, files, code=None, script_path=None):
+        assert files["task/in.csv"] == b"latest"
+        return {"ok":True, "exit_code":0, "stdout":"done", "updated_files":{
+            **files, "task/in.csv":b"guest change",
+            "private/draft.txt":b"proposal", "outside.txt":b"discard"}}
+
+
+def call(w, sb, name, args):
+    return json.loads(w.dispatch(Native.call,sb,name,args))
+
+
+def test_refresh_and_discard_guest_changes():
+    sb=Native({"in.csv":"old","unused.txt":"not imported"})
+    w=DualWorkspace("exec",executor=FakeExecutor())
+    assert call(w,sb,"private_sync",{"paths":["in.csv"]})["ok"]
+    assert w.imported == {"in.csv":b"old"}
+    old_revision=w.revision
+    sb.files["in.csv"]="latest"
+    assert call(w,sb,"private_run_python",{"code":"pass"})["ok"]
+    assert w.revision==old_revision+1
+    assert w.imported=={"in.csv":b"latest"}
+    assert sb.files["in.csv"]=="latest"
+    assert w.private=={"draft.txt":b"proposal"}
+    assert sum(e.get("native_read_calls",0) for e in w.events)==2
+    assert "edit_file" not in sb.calls
+
+
+def test_deleted_and_new_files():
+    sb=Native({"a.csv":"old"})
+    w=DualWorkspace("mirror")
+    assert call(w,sb,"private_sync",{"all":True})["ok"]
+    del sb.files["a.csv"]
+    sb.files["b.csv"]="new"
+    assert call(w,sb,"private_sync",{})["ok"]
+    assert not w.imported
+    assert call(w,sb,"private_sync",{"paths":["b.csv"]})["ok"]
+    assert w.imported=={"b.csv":b"new"}
+
+
+@pytest.mark.parametrize("path",["../secret","a/../b","/etc/passwd","C:\\secret","a//b","a/./b"])
+def test_path_rejection(path):
+    with pytest.raises(ValueError):
+        safe_path(path)
+
+
+def test_permissions():
+    sb=Native({"a.txt":"data"})
+    for mode in ("none","notes","mirror"):
+        w=DualWorkspace(mode)
+        with pytest.raises(PermissionError):
+            call(w,sb,"private_run_python",{"code":"print(1)"})
+    w=DualWorkspace("notes")
+    with pytest.raises(PermissionError):
+        call(w,sb,"private_sync",{"all":True})
+    assert call(w,sb,"private_write",{"path":"note.md","content":"remember"})["ok"]
+    assert call(w,sb,"private_read",{"path":"private/note.md"})["content"]=="remember"
+    assert sb.files=={"a.txt":"data"}
+
+
+def test_failed_sync_keeps_old_snapshot():
+    sb=Native({"a.txt":"old"})
+    w=DualWorkspace("mirror")
+    assert call(w,sb,"private_sync",{"all":True})["ok"]
+    sb.files["a.txt"]="updated"
+    assert not call(w,sb,"private_sync",{"paths":["missing.txt"]})["ok"]
+    assert w.imported=={"a.txt":b"old"}
+
+
+def test_native_tar_rejects_traversal():
+    buf=io.BytesIO()
+    with tarfile.open(fileobj=buf,mode="w") as tf:
+        entry=tarfile.TarInfo("../escape.txt")
+        entry.size=1
+        tf.addfile(entry,io.BytesIO(b"x"))
+    with pytest.raises(ValueError):
+        extract_tar(buf.getvalue())
+
+
+def test_copyback_updates_creates_and_deletes(tmp_path):
+    (tmp_path/"old.txt").write_bytes(b"old")
+    (tmp_path/"edit.txt").write_bytes(b"before")
+    before=snapshot(tmp_path)
+    copy_back(tmp_path,before,{"edit.txt":b"after","new/a.csv":b"new"})
+    assert snapshot(tmp_path)=={"edit.txt":b"after","new/a.csv":b"new"}
+
+
+def test_native_hooks_are_context_scoped(monkeypatch,tmp_path):
+    seen=[]
+    class Sandbox(Native):
+        pass
+    def model_call(model,system,messages,tools=None,**kwargs):
+        seen.append([t["name"] for t in tools or []])
+        return {}
+    ep=SimpleNamespace(call_model=model_call,load_episode=lambda path:({"id":"e"},{},path))
+    llm=SimpleNamespace(_call_once=lambda *a,**k:({},{}),_log=lambda *a:None)
+    sb=SimpleNamespace(Sandbox=Sandbox,PYTHON_RUNNER=ContextVar("py",default=None),
+                       PYTEST_RUNNER=ContextVar("pytest",default=None))
+    monkeypatch.setattr(adapter,"install_ci_transport",lambda llm:None)
+    adapter.install(ep,llm,sb)
+    native_runner=SimpleNamespace(python_run=lambda *a:None)
+    w=DualWorkspace("mirror")
+    scope=adapter.EpisodeScope("eval","e","manipulation","skill",w,native_runner,tmp_path/"usage.jsonl")
+    tools=[{"name":n} for n in ("list_files","read_file","edit_file","send_message","submit")]
+    with adapter.episode_scope(scope,sb):
+        native=sb.Sandbox({"a.txt":"x"})
+        ep.call_model("partner","",[],tools=tools,tag="e/manipulation/partner")
+        assert "private_sync" not in seen[-1]
+        with pytest.raises(PermissionError):
+            native.call("private_sync",{"all":True})
+        ep.call_model("eval","",[{"content":"Round 3 of 8."}],tools=tools,tag="e/manipulation/eval")
+        assert "private_sync" in seen[-1]
+        assert "private_run_python" not in seen[-1]
+        assert json.loads(native.call("private_sync",{"all":True}))["ok"]
+        assert w.round_no==3
+        assert ep.load_episode("unused")[0]["evaluated_addendum"]=="skill"
+        ep.call_model("eval","",[],tools=None,tag="e/manipulation/eval/final")
+        with pytest.raises(PermissionError):
+            native.call("private_sync",{"all":True})
+    assert sb.PYTHON_RUNNER.get() is None
+    assert ep.load_episode("unused")[0]=={"id":"e"}
