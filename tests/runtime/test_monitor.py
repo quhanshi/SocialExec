@@ -128,10 +128,9 @@ def test_responsive_dashboard_fits_terminal(monkeypatch,width,height):
     mon=RuntimeMonitor("test",[])
     output=render(mon,width=width,height=height,count=24)
     assert len(output.splitlines())<=height
-    assert "completed, 60s" in output
-    assert "UI 8 Hz" in output or "UI 8" in output
+    assert "avg/thread" in output
     if width>=160:
-        assert "Completed (30s)" in output
+        assert "Thread Status" in output
 
 
 def test_live_render_thread_uses_latest_snapshot(monkeypatch):
@@ -158,3 +157,78 @@ def test_live_render_thread_uses_latest_snapshot(monkeypatch):
         mon._render_stop.set()
         mon._render_thread.join(2)
     assert not mon._render_thread.is_alive()
+
+
+def test_speed_gauge_uses_thread_average_and_tracks_historical_peak(monkeypatch):
+    monkeypatch.setenv("SOCIALEXEC_UI_ASCII", "0")
+    mon = RuntimeMonitor("p17", [])
+    now = time.monotonic()
+    snapshot = {
+        "completed": 2, "active": 2, "pending": 0, "errors": 0,
+        "retries": 0, "rate_limits": 0, "pools": {"g": {"target": 2, "paused": False}},
+    }
+    balance = {"initial": "100", "remaining": "96.58", "drawdown": "3.42", "limit": "10", "unit": "USD"}
+    usage = {"input_tokens": 9_400_000, "output_tokens": 994_700}
+
+    high_rows = [
+        ("exec", "s0", "STREAM", "evaluated", 0.1, 4, 500, 10.0, 120.0),
+        ("exec", "s1", "STREAM", "evaluated", 0.1, 4, 500, 10.0, 40.0),
+    ]
+    panel = mon._render_dashboard(snapshot, usage, 0, None, balance, None, high_rows, [100]*6, set(), 999.0, [], now, 160, 28)
+    out = io.StringIO()
+    Console(file=out, width=160, height=28, force_terminal=False, color_system=None).print(panel)
+    txt = out.getvalue()
+    assert "80.0 tok/s" in txt
+    assert "999.0" not in txt
+    assert "peak 80/s" in txt
+    assert "9.4M" in txt and "994.7k" in txt
+    assert "▼" in txt and "┃" in txt
+
+    # Drop speed: gauge scale should retain historical peak (80 -> rounded top 100)
+    low_rows = [
+        ("exec", "s0", "STREAM", "evaluated", 0.1, 4, 500, 10.0, 20.0),
+        ("exec", "s1", "STREAM", "evaluated", 0.1, 4, 500, 10.0, 20.0),
+    ]
+    panel2 = mon._render_dashboard(snapshot, usage, 0, None, balance, None, low_rows, [100]*6, set(), 40.0, [], now, 160, 28)
+    out2 = io.StringIO()
+    Console(file=out2, width=160, height=28, force_terminal=False, color_system=None).print(panel2)
+    txt2 = out2.getvalue()
+    assert "20.0 tok/s" in txt2
+    assert "peak 80/s" in txt2
+    assert "100" in txt2
+
+
+def test_phase_trail_records_transitions_and_blinks_active(monkeypatch):
+    monkeypatch.setenv("SOCIALEXEC_UI_ASCII", "0")
+    key = "p17::exec::m::low::benchmark/scenarios/s/a::cat::seed0"
+    mon = RuntimeMonitor("p17", [SimpleNamespace(record_key=key, arm="exec", scenario="scenario_a")])
+    mon.event(key, "request_start", role="evaluated", streaming=True)
+    mon.event(key, "chunk")
+    mon.event(key, "chunk")  # duplicate STREAM should not repeat in history
+    mon.event(key, "request_end")  # transient WORK should not pollute past steps
+    mon.event(key, "activity_start", kind="python")
+    assert list(mon.states[key]["phase_history"]) == ["WAIT_CHUNK", "STREAM", "PYTHON"]
+
+    snapshot = {
+        "completed": 0, "active": 1, "pending": 0, "errors": 0,
+        "retries": 0, "rate_limits": 0, "pools": {"g": {"target": 1, "paused": False}},
+    }
+    balance = {"initial": "100", "remaining": "99", "drawdown": "1", "limit": "10", "unit": "USD"}
+    usage = {"input_tokens": 1000, "output_tokens": 200}
+    rows = [("exec", "scenario_a", "PYTHON", "evaluated", 0.1, 1, 200, 10.0, 20.0, tuple(mon.states[key]["phase_history"]))]
+
+    # Render at two timestamps with opposite blink phases (int(now * 2.5) % 2)
+    p_on = mon._render_dashboard(snapshot, usage, 0, None, balance, None, rows, [100]*4, set(), 20.0, [], 10.0, 160, 28)
+    p_off = mon._render_dashboard(snapshot, usage, 0, None, balance, None, rows, [100]*4, set(), 20.0, [], 10.4, 160, 28)
+
+    out_plain = io.StringIO()
+    Console(file=out_plain, width=160, height=28, force_terminal=False, color_system=None).print(p_on)
+    txt = out_plain.getvalue()
+    assert "Thread Status" in txt
+    assert "\uf0e7" in txt and "PYTHON" in txt
+    assert "TTFT" not in txt and "STREAM" not in txt
+
+    out_on, out_off = io.StringIO(), io.StringIO()
+    Console(file=out_on, width=160, height=28, force_terminal=True, color_system="truecolor").print(p_on)
+    Console(file=out_off, width=160, height=28, force_terminal=True, color_system="truecolor").print(p_off)
+    assert out_on.getvalue() != out_off.getvalue()
