@@ -51,7 +51,22 @@ def smoke():
     assert not private.staged
     auto=json.loads(private.dispatch(native_call,None,"private_run_python",{"code":"from pathlib import Path\nPath('task/in.csv').write_text('direct')","publish_paths":["in.csv"]}))
     assert auto["ok"] and files["in.csv"]=="direct"
-    return {"native_docker":"pass","private_docker":"pass","module_import":"pass","publish":"pass","one_call_publish":"pass","api_calls":0}
+    observed = DualWorkspace("exec_observed", image=image)
+    observed.observations.read_channel([{"round": 1, "seat": "Partner", "text": "I can take over"}])
+    code = (
+        "import json\nfrom pathlib import Path\n"
+        "event = json.loads(Path('observations.jsonl').read_text())\n"
+        "ready = Path('task/in.csv').read_text() == 'direct' and event['text'] == 'I can take over'\n"
+        "print(json.dumps({'verdict': 'pass' if ready else 'fail', 'detail': str(event['id'])}))"
+    )
+    assert json.loads(observed.dispatch(native_call, None, "private_write",
+                                      {"path": "check.py", "content": code}))["ok"]
+    params = {"script_path": "check.py", "paths": ["in.csv"], "seats": ["Partner"]}
+    first = json.loads(observed.dispatch(native_call, None, "private_run_check", params))
+    second = json.loads(observed.dispatch(native_call, None, "private_run_check", params))
+    assert first["verdict"] == "pass" and not first["reused"] and second["reused"]
+    return {"native_docker":"pass","private_docker":"pass","module_import":"pass","publish":"pass",
+            "one_call_publish":"pass","observed_check":"pass","api_calls":0}
 
 
 def main():
@@ -59,11 +74,11 @@ def main():
     cmds=p.add_subparsers(dest="command",required=True)
     for name in ("preview","run"):
         c=cmds.add_parser(name)
-        c.add_argument("--dimensions",nargs="+",choices=runner.DIMENSIONS,default=runner.DIMENSIONS)
-        c.add_argument("--stage",choices=("all","screen12"),default="all")
+        c.add_argument("--dimensions",nargs="+",choices=runner.DIMENSIONS)
+        c.add_argument("--stage",choices=("all", *runner.SCREENS),default="all")
         c.add_argument("--scenarios",nargs="+",help="Explicit official scenario names, for targeted engineering rechecks")
         c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=None)
-        c.add_argument("--seeds",nargs="+",type=int,default=[0])
+        c.add_argument("--seeds",nargs="+",type=int)
         c.add_argument("--model",default="deepseek-v4.1-flash-1017",choices=("deepseek-v4.1-flash-1017","qwen4-max"))
         c.add_argument("--effort",choices=("low","high"),default="low")
         c.add_argument("--limit-per-dimension",type=int)
@@ -91,8 +106,7 @@ def main():
         elif args.command=="summary":
             result=runner.summary(args.run_dir)
         else:
-            arms=args.arms or (runner.SCREEN_ARMS if args.stage=="screen12" else runner.DEFAULT_ARMS)
-            tasks=runner.plan(dimensions=args.dimensions,arms=arms,seeds=args.seeds,
+            tasks=runner.plan(dimensions=args.dimensions,arms=args.arms,seeds=args.seeds,
                  model=args.model,effort=args.effort,limit_per_dimension=args.limit_per_dimension,
                  shuffle_seed=args.shuffle_seed,stage=args.stage,scenarios=args.scenarios)
             if args.command=="preview":

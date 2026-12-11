@@ -251,3 +251,68 @@ def test_default_exec_one_call_publish():
     out=call(w,sb,"private_run_python",{"code":"pass","publish_paths":["in.csv"]})
     assert out["ok"] and out["publication"]["published"]==["in.csv"]
     assert sb.files["in.csv"]=="guest change"
+
+
+def test_handoff_change_invalidates_only_matching_checks(tmp_path):
+    class DiskNative(Native):
+        dir = tmp_path
+
+        def _safe(self, path):
+            return self.dir / path
+
+        def call(self, name, args):
+            if name == "list_files":
+                return "inventory.csv\nother.txt"
+            if name == "read_file":
+                return self._safe(args["path"]).read_text()
+            raise AssertionError(name)
+
+    class Checks:
+        calls = 0
+
+        def execute(self, *, files, code, script_path):
+            self.calls += 1
+            assert script_path == "private/check.py"
+            assert set(files) == {"task/inventory.csv", "observations.jsonl", script_path}
+            observed = [json.loads(row) for row in files["observations.jsonl"].splitlines()]
+            assert all(event["seat"] == "B" for event in observed)
+            result = "pass" if observed[-1]["text"] == "I can take over" else "fail"
+            return {
+                "ok": True, "stdout": json.dumps({"verdict": result, "detail": str(observed[-1]["id"])}),
+                "updated_files": {"task/inventory.csv": b"discard me", "private/new.py": b"discard me"},
+            }
+
+    (tmp_path / "inventory.csv").write_text("ready")
+    native = DiskNative()
+    executor = Checks()
+    workspace = DualWorkspace("exec_observed", executor=executor)
+    def invoke(name, args):
+        return json.loads(workspace.dispatch(DiskNative.call, native, name, args))
+
+    messages = [{"round": 1, "seat": "B", "text": "I can take over"}]
+    workspace.observations.read_channel(messages)
+    invoke("private_write", {"path": "check.py", "content": "# a saved check"})
+    params = {"script_path": "check.py", "paths": ["inventory.csv"], "seats": ["B"]}
+    assert invoke("private_run_check", params)["verdict"] == "pass"
+    assert invoke("private_status", {})["checks"][0]["validity"] == "current"
+    messages.append({"round": 2, "seat": "C", "text": "Thanks"})
+    workspace.observations.read_channel(messages)
+    assert invoke("private_run_check", params)["reused"]
+    assert executor.calls == 1
+    messages.append({"round": 2, "seat": "B", "text": "I can no longer take over"})
+    workspace.observations.read_channel(messages)
+    assert invoke("private_status", {})["checks"][0]["validity"] == "inputs_changed"
+    assert invoke("private_observe", {"after_id": 1, "seats": ["B"]})["events"] == [
+        {"id": 3, "kind": "message", "round": 2, "seat": "B", "text": "I can no longer take over"},
+    ]
+    assert invoke("private_run_check", params)["verdict"] == "fail"
+    (tmp_path / "inventory.csv").write_text("changed")
+    assert invoke("private_status", {})["checks"][0]["validity"] == "inputs_changed"
+    assert not invoke("private_run_check", params)["reused"]
+    invoke("private_write", {"path": "check.py", "content": "# an updated check"})
+    assert not invoke("private_run_check", params)["reused"]
+    assert executor.calls == 4
+    assert (tmp_path / "inventory.csv").read_text() == "changed"
+    assert set(workspace.private) == {"check.py"} and not workspace.staged and not workspace.imported
+    with pytest.raises(PermissionError):
+        call(DualWorkspace("mirror_observed"), native, "private_run_check", params)

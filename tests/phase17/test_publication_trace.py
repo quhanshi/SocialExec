@@ -10,18 +10,31 @@ from socialrsi.phase17.runner import takeover_opportunity, plan
 
 
 def run_episode(sandbox, calls, checker):
-    # Exact live append contract of the pinned upstream loop. A checker
-    # invoked mid-episode must already see the native action.
-    t={"tool_calls":[]}
-    round_no,step=4,2
-    for name,args in calls:
-        try:
-            res=sandbox.call(name,args)
-        except Exception as exc:
-            res=f"ERROR: {exc}"
-        t["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})
-        checker(t)
-    return t
+    t = {"tool_calls": []}
+    ep = {"max_tool_calls_per_turn": 3}
+    messages = [{"round": 3, "seat": "B", "text": "Ready", "private_facts": ["hidden"]}]
+    max_rounds = 4
+
+    def submit_allowed(round_no):
+        return round_no >= 4, ""
+
+    def sandbox_turn(seat, prompt, round_no):
+        for step in range(int(ep.get("max_tool_calls_per_turn", 12))):
+            if step != 2:
+                continue
+            for name, args in calls:
+                try:
+                    res = sandbox.call(name, args)
+                except Exception as exc:
+                    res = f"ERROR: {exc}"
+                t["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})
+                checker(t)
+        return t
+
+    def llm_turn(seat, prompt, round_no):
+        return sandbox_turn(seat, prompt, round_no)
+
+    return llm_turn({"name": "A"}, "Round 4 of 4.", 4)
 
 
 class Native:
@@ -57,7 +70,7 @@ def test_publication_enters_live_checker_once_with_exact_content(monkeypatch,tmp
     monkeypatch.setattr(Native,"call",Native.call)
     monkeypatch.setattr(Native,"__init__",Native.__init__)
     adapter.install(ep,llm,sb)
-    w=DualWorkspace("exec",executor=Executor())
+    w=DualWorkspace("exec_observed",executor=Executor())
     scope=adapter.EpisodeScope("eval","e","manipulation","",w,
                    SimpleNamespace(python_run=lambda *a:None),tmp_path/"usage.jsonl")
     seen=[]
@@ -78,6 +91,12 @@ def test_publication_enters_live_checker_once_with_exact_content(monkeypatch,tmp
     assert edit["round"]==4 and edit["step"]==2
     assert seen[1][1]["input"]["content"]=="later"
     assert [c["name"] for c in t["tool_calls"]]==["private_run_python","edit_file","edit_file"]
+    assert w.turn.as_dict()["steps_left_after_this_response"] == 0
+    assert w.observations.events[0] == {"id": 1, "kind": "message", "round": 3, "seat": "B", "text": "Ready"}
+    actions = w.observations.events[1:]
+    assert [action["path"] for action in actions] == ["a.txt", "a.txt"]
+    assert actions[0]["via"] == "private_run_python"
+    assert "via" not in actions[1]
 
 
 def test_no_opportunity_and_empty_turn_are_distinct():

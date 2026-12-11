@@ -114,3 +114,41 @@ more slowly depending on width and output cost; the target is not an FPS
 guarantee. The session chart restarts after process resume; total experiment
 progress and balance remain persistent. Both chart and per-episode bars measure
 completed output tokens, not live generation speed. No Docker image rebuild.
+
+## Observed collaboration and repeatable checks
+
+Each evaluated-seat request in the Phase 17 native tool loop shows the actual
+round, tool step, remaining steps and current submit availability.
+After the final step, the official status-only fallback still applies. Teammates,
+replayed turns and final-answer calls keep their original prompts.
+
+`mirror_observed` and `exec_observed` share the same visible channel and native
+action view. `private_observe(after_id=..., seats=[...])` pages by event ID and
+`private_read(path="observations.jsonl")` provides the full text in chunks.
+Rows carry a round, seat and original visible message or native tool receipt.
+The receipts include real publications. `private_status` shows pending drafts,
+the most recent native action, submit availability and previous check validity.
+
+`exec_observed` also includes the existing executable workspace and places
+`observations.jsonl` at the Python workspace root. Save a deterministic
+script with `private_write`, then call
+`private_run_check(script_path="check.py", paths=["inventory.csv"], seats=["Partner"])`.
+The check receives only that script, its named task files and events matching
+the filter. Use `seats=[]` for a file-only check, or omit `seats` for all visible
+events. Print one JSON object with `verdict` (`pass`, `fail` or `unknown`) and a
+short `detail` citing evidence. Repeated checks reuse a result when the script
+and selected inputs match. Checks discard filesystem changes. Publication and
+submission are separate, explicit native actions with the official checker.
+
+```sh
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py preview --stage initiative7
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py smoke
+```
+
+`initiative7` freezes seven unused official non-code initiative scenarios.
+Its defaults are DeepSeek Low, seeds 0 and 1, the native `base`, original
+`exec`, `mirror_observed`, and `exec_observed`, plus one official solo gate per
+scenario (63 episodes total). Use a new run ID. Report paired strict results
+for `exec_observed` against `mirror_observed` and `exec`, alongside check reuse,
+step-limit fallback and native submit counts. Raw attempts, transcripts,
+account snapshots and runtime locks are stored locally under the run directory.

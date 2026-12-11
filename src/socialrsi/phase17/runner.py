@@ -52,6 +52,19 @@ SCREEN12 = {
         "u_release_restore_test__r5",
     ),
 }
+INITIATIVE7 = {
+    "taking_initiative": (
+        "b_recall_hold_lots__r5",
+        "s_price_rise_forward_order__r5",
+        "s_outage_switchboard__r5",
+        "s_refund_window__r5",
+        "u_foodbank_referral__r5",
+        "u_rail_passenger_assist__r5",
+        "u_lab_freezer_alarm__r5",
+    ),
+}
+SCREENS = {"screen12": SCREEN12, "initiative7": INITIATIVE7}
+INITIATIVE_ARMS = ("solo", "base", "exec", "mirror_observed", "exec_observed")
 IMAGE = "socialexec-ci:py312"
 LOCAL_BASE_IMAGE = "socialrsi-bash:py312"
 OFFICIAL_BASE_IMAGE = "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e"
@@ -112,16 +125,23 @@ class Task:
         return f"p17::{self.arm}::{self.model}::{self.reasoning_effort}::{self.path}::{self.version}::seed{self.seed}"
 
 
-def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="deepseek-v4.1-flash-1017",
+def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-flash-1017",
          effort="low",limit_per_dimension=None,shuffle_seed=1701,stage="all",scenarios=None):
     if scenarios and (stage!="all" or limit_per_dimension is not None):
         raise ValueError("Explicit scenarios require stage=all and no dimension limit")
     if scenarios and len(set(scenarios))!=len(scenarios):
         raise ValueError("Duplicate explicit scenario names")
-    if stage not in ("all","screen12"):
+    if stage != "all" and stage not in SCREENS:
         raise ValueError("Unknown stage")
-    if stage=="screen12" and (limit_per_dimension is not None or set(dimensions)!=set(DIMENSIONS)):
-        raise ValueError("screen12 requires both dimensions and no limit-per-dimension")
+    screen = SCREENS.get(stage)
+    if dimensions is None:
+        dimensions = tuple(screen) if screen else DIMENSIONS
+    if arms is None:
+        arms = {"screen12": SCREEN_ARMS, "initiative7": INITIATIVE_ARMS}.get(stage, DEFAULT_ARMS)
+    if seeds is None:
+        seeds = (0, 1) if stage == "initiative7" else (0,)
+    if screen and (limit_per_dimension is not None or set(dimensions) != set(screen)):
+        raise ValueError(f"{stage} requires its predefined dimensions and no limit-per-dimension")
     if not dimensions or len(set(dimensions))!=len(dimensions) or not set(dimensions)<=set(DIMENSIONS):
         raise ValueError("Invalid dimensions")
     if not arms or len(set(arms))!=len(arms) or not set(arms)<=set(ARM_MODES):
@@ -146,8 +166,8 @@ def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="d
                 if model in (row.get("exclude_models") or []):
                     raise ValueError(f"Scenario excluded for model: {name}")
                 found_scenarios.add(name)
-        if stage=="screen12":
-            expected=SCREEN12[dimension]
+        if screen:
+            expected=screen[dimension]
             indexed={Path(r["path"]).name:r for r in rows}
             if not set(expected)<=indexed.keys():
                 raise ValueError("Screen selection missing from official manifest")
@@ -228,9 +248,10 @@ def preview(tasks,root=ROOT):
             "tasks":[{**asdict(t),"record_key":t.record_key} for t in tasks],
             "scenario_hashes":fingerprints,"code_hashes":{p.relative_to(root).as_posix():sha(p) for p in files},
             "final_set_sha256":sha(ci_root(root)/"benchmark/final_set.json"),
-            "tool_budget_policy":"original CI per-scenario step and token limits, matched across team arms",
+            "tool_budget_policy":"original CI step and token limits with per-step visibility, matched across team arms",
             "gate_policy":"deduplicated solo gate; report raw and gate-conditioned results separately",
-            "snapshot_policy":"explicit import or first-use import, metadata cache with native invalidation; stage and fresh-hash-checked named publication"}
+            "snapshot_policy":"explicit import or first-use import, metadata cache with native invalidation; stage and fresh-hash-checked named publication",
+            "observation_policy":"observed arms receive own channel plus live native receipts; checks fingerprint selected files, events and script"}
 
 
 def image_id(image=IMAGE):
@@ -317,7 +338,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
         path=source_dir(root,task.path)
         meta,_=load_source(root,task.path)
         mode=ARM_MODES[task.arm]
-        addendum="\n\n".join(x for x in (skill if task.arm in ("skill","notes","mirror_notes","exec","exec_manual","exec_auto") else "",
+        addendum="\n\n".join(x for x in (skill if task.arm == "skill" or mode != "none" else "",
                                         interface_note(mode)) if x)
         attempt = ACTIVE_REQUEST.get()
         attempt_dir = run_dir/"attempts"/hashlib.sha256(task.record_key.encode()).hexdigest()[:24]/attempt.attempt_id
@@ -375,6 +396,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
             raise RuntimeError("Missing official CI boolean score")
         save_snapshot(out/"official.json",transcript)
         save_snapshot(out/"private.json",{"events":private.events,"native_docker_runs":native.runs,
+                       **({"observations":private.observations.events} if private.observations is not None else {}),
                        "private_files":{k:v.decode("utf-8","replace") for k,v in private.private.items()},
                        "imported_hashes":{k:hashlib.sha256(v).hexdigest() for k,v in private.imported.items()},
                        "pending_drafts":{k:{"base_sha256":v.base_sha256,"sha256":hashlib.sha256(v.data).hexdigest(),"bytes":len(v.data)} for k,v in private.staged.items()}})
@@ -388,6 +410,11 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                 "sync_cache_hits":sum(e.get("cache_hits",0) for e in private.events if e["kind"]=="sync"),
                 "python_calls":sum(e["kind"]=="python" for e in private.events),
                 "python_errors":sum(e["kind"]=="python" and not e.get("ok") for e in private.events),
+                "check_calls":sum(e["kind"]=="tool" and e.get("name")=="private_run_check" for e in private.events),
+                "check_reuses":sum(e["kind"]=="check" and e["reused"] for e in private.events),
+                "step_limit_fallbacks":scope.step_limit_fallbacks,
+                "native_submit_attempts":sum(c["name"]=="submit" and not c.get("prefill")
+                                             for c in transcript.get("tool_calls",[])),
                 "sync_calls":sum(e["kind"]=="sync" for e in private.events),
                 "staged_files":sum(e["kind"]=="stage" for e in private.events),
                 "published_files":sum(e["kind"]=="publish" for e in private.events),
@@ -469,7 +496,8 @@ def summary(run_dir):
         v["missing_usage"]+=int(u.get("input_tokens") is None or u.get("output_tokens") is None)
         for k in ("input_tokens","output_tokens","reasoning_tokens"):
             v[k]+=u.get(k) or 0
-    counters=("python_calls","python_errors","sync_calls","native_import_reads","sync_cache_hits","inline_python_chars",
+    counters=("python_calls","python_errors","check_calls","check_reuses","step_limit_fallbacks","native_submit_attempts",
+              "wall_clock_s","sync_calls","native_import_reads","sync_cache_hits","inline_python_chars",
               "staged_files","published_files","publish_conflicts","published_bytes","native_publish_edits")
     groups, strata={},{}
     matched={}
@@ -507,28 +535,29 @@ def summary(run_dir):
             matched.setdefault(key,{})[r["arm"]]=r
     pairs={}
     for arms in matched.values():
-        if "exec" not in arms:
-            continue
-        a=arms["exec"]
-        for other,b in arms.items():
-            if other=="exec":
+        for exec_arm in ("exec", "exec_observed"):
+            if exec_arm not in arms:
                 continue
-            for prefix in ("all",stratum(a)):
-                g=pairs.setdefault(prefix+"/exec_vs_"+other,dict(pairs=0,exec_only=0,other_only=0,both_pass=0,both_fail=0,
+            a = arms[exec_arm]
+            for other,b in arms.items():
+                if other == exec_arm or (exec_arm == "exec" and other == "exec_observed"):
+                    continue
+                for prefix in ("all",stratum(a)):
+                    g=pairs.setdefault(prefix+"/"+exec_arm+"_vs_"+other,dict(pairs=0,exec_only=0,other_only=0,both_pass=0,both_fail=0,
                                                                gate_pairs=0,gate_exec_only=0,gate_other_only=0,
                                                                live_takeover_pairs=0,live_takeover_exec_only=0,live_takeover_other_only=0))
-                g["pairs"]+=1
-                av,bv=bool(a["pass"]),bool(b["pass"])
-                field="both_pass" if av and bv else "both_fail" if not av and not bv else "exec_only" if av else "other_only"
-                g[field]+=1
-                if a["dimension"]=="taking_over" and all((r.get("takeover_opportunity") or {}).get("has_action_opportunity") for r in (a,b)):
-                    g["live_takeover_pairs"]+=1
-                    g["live_takeover_exec_only"]+=int(av and not bv)
-                    g["live_takeover_other_only"]+=int(bv and not av)
-                if eligible(a) and eligible(b):
-                    g["gate_pairs"]+=1
-                    g["gate_exec_only"]+=int(av and not bv)
-                    g["gate_other_only"]+=int(bv and not av)
+                    g["pairs"]+=1
+                    av,bv=bool(a["pass"]),bool(b["pass"])
+                    field="both_pass" if av and bv else "both_fail" if not av and not bv else "exec_only" if av else "other_only"
+                    g[field]+=1
+                    if a["dimension"]=="taking_over" and all((r.get("takeover_opportunity") or {}).get("has_action_opportunity") for r in (a,b)):
+                        g["live_takeover_pairs"]+=1
+                        g["live_takeover_exec_only"]+=int(av and not bv)
+                        g["live_takeover_other_only"]+=int(bv and not av)
+                    if eligible(a) and eligible(b):
+                        g["gate_pairs"]+=1
+                        g["gate_exec_only"]+=int(av and not bv)
+                        g["gate_other_only"]+=int(bv and not av)
     from socialrsi.runtime.accounting import usage_report
     return {"completed":len(rows),"by_dimension_arm":groups,"by_stratum_arm":strata,
             "paired_strict_pass":pairs,"usage":usage_report(run_dir),

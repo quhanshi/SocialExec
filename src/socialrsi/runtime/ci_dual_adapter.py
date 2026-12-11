@@ -19,6 +19,7 @@ from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity
 from socialrsi.runtime.ci_gateway import install_ci_transport, metered_ci_call
 from socialrsi.runtime.ci_dual_workspace import DualWorkspace, PRIVATE_TOOLS, tools_for
 from socialrsi.runtime.ci_docker import SandboxInfrastructureError
+from socialrsi.runtime.ci_observations import TurnStatus
 from socialrsi.runtime.storage import append_jsonl_atomic
 
 CURRENT = ContextVar("ci_dual_episode",default=None)
@@ -38,28 +39,57 @@ class EpisodeScope:
     armed: bool = False
     event_sink: object = None
     pending_publications: list[dict] = field(default_factory=list)
+    evaluated_seat: str | None = None
+    step_limit_fallbacks: int = 0
 
 
 # The pinned upstream loop owns the exact chronological tool history, including
-# intermediate stop gates. Insert one append hook at its live-tool boundary,
-# not a post-hoc score override. Keep the checkout and checker untouched.
+# intermediate stop gates. Read only the channel passed to the live seat,
+# expose the actual loop counters, and record publications at the action boundary.
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
 _HOOK_NAME = "_socialexec_append_live_tool_call"
+_TURN_ENTRY = "return sandbox_turn(seat, prompt, round_no)"
+_STEP_ENTRY = 'for step in range(int(ep.get("max_tool_calls_per_turn", 12))):'
+
+
+def prepare_live_turn(prompt, messages, seat, round_no, max_rounds, max_steps, submit_available):
+    scope = CURRENT.get()
+    if scope is not None:
+        scope.evaluated_seat = seat["name"]
+        scope.workspace.round_no = round_no
+        scope.workspace.turn = TurnStatus(round_no, max_rounds, max_steps, submit_available)
+        if scope.workspace.observations is not None:
+            scope.workspace.observations.read_channel(messages)
+    return prompt
+
+
+def set_live_step(step):
+    scope = CURRENT.get()
+    if scope is not None and scope.workspace.turn is not None:
+        scope.workspace.turn.step = step
 
 
 def append_live_tool_call(history, parent):
     scope = CURRENT.get()
     index = len(history)
     history.append(parent)
-    if scope is None or not scope.pending_publications:
+    if scope is None:
+        return
+    observations = scope.workspace.observations
+    if observations is not None and scope.evaluated_seat is not None:
+        observations.record_action(parent, scope.evaluated_seat)
+    if not scope.pending_publications:
         return
     pending = scope.pending_publications[:]
     scope.pending_publications.clear()
     if parent["name"] not in PRIVATE_TOOLS or any(p["via"] != parent["name"] for p in pending):
         raise SandboxInfrastructureError("Publication trace lost its live parent tool")
     for edit in pending:
-        history.append({**edit, "round": parent["round"], "step": parent["step"],
-                        "parent_tool_index": index, "source": "private_publication"})
+        action = {**edit, "round": parent["round"], "step": parent["step"],
+                  "parent_tool_index": index, "source": "private_publication"}
+        history.append(action)
+        if observations is not None and scope.evaluated_seat is not None:
+            observations.record_action(action, scope.evaluated_seat)
 
 
 def instrument_live_history(original):
@@ -67,18 +97,28 @@ def instrument_live_history(original):
 
     The original function remains available outside our episode scope. Fail
     closed if the upstream live append contract changes, before paid calls.
-    No changes to model messages, tool budget, checker, or prefill/replay.
+    The original tool cap, checker and prefill/replay paths are retained.
     """
     lines, start = inspect.getsourcelines(original)
     source = textwrap.dedent("".join(lines))
     if source.count(_LIVE_APPEND) != 1:
         raise RuntimeError("Unsupported CI live tool history boundary; verify pinned checkout")
+    if source.count(_TURN_ENTRY) != 1 or source.count(_STEP_ENTRY) != 1:
+        raise RuntimeError("Unsupported CI live turn boundary; verify pinned checkout")
     source = source.replace(_LIVE_APPEND,
         _HOOK_NAME + '(t["tool_calls"], {"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})')
+    source = source.replace(_TURN_ENTRY, (
+        'return sandbox_turn(seat, _socialexec_prepare_live_turn(prompt, messages, seat, '
+        'round_no, max_rounds, int(ep.get("max_tool_calls_per_turn", 12)), submit_allowed(round_no)[0]), round_no)'
+    ))
+    indentation = re.search(r"(?m)^( +)" + re.escape(_STEP_ENTRY), source).group(1)
+    source = source.replace(_STEP_ENTRY, _STEP_ENTRY + "\n" + indentation + "    _socialexec_set_live_step(step)")
     namespace = original.__globals__
-    if _HOOK_NAME in namespace and namespace[_HOOK_NAME] is not append_live_tool_call:
-        raise RuntimeError("Conflicting CI history hook")
-    namespace[_HOOK_NAME] = append_live_tool_call
+    hooks = {_HOOK_NAME: append_live_tool_call, "_socialexec_prepare_live_turn": prepare_live_turn,
+             "_socialexec_set_live_step": set_live_step}
+    if any(name in namespace and namespace[name] is not hook for name, hook in hooks.items()):
+        raise RuntimeError("Conflicting CI live hooks")
+    namespace.update(hooks)
     local = {}
     exec(compile("\n"*(start-1)+source, inspect.getsourcefile(original) or "<ci-episode>",
                  "exec", flags=__future__.annotations.compiler_flag, dont_inherit=True), namespace, local)
@@ -145,16 +185,21 @@ def install(ep, llm, sb):
                 scope.armed = False
                 names = {t.get("name") for t in (tools or [])}
                 tag = kwargs.get("tag","")
+                if model == scope.model and tag.startswith(f"{scope.episode_id}/{scope.version}/") and tag.endswith("/status"):
+                    scope.step_limit_fallbacks += 1
                 live = (model==scope.model and tag.startswith(f"{scope.episode_id}/{scope.version}/")
                         and {"read_file","list_files","edit_file","send_message","submit"} <= names)
+                if live and scope.workspace.turn is not None and messages:
+                    first = messages[0]
+                    messages = [{**first, "content": first["content"] + "\n\n" + scope.workspace.turn.note()},
+                                *messages[1:]]
                 if live and scope.workspace.allowed():
                     scope.armed = True
-                    # First step has the original current-round prompt. Later
-                    # steps preserve the same round rather than parsing model text.
-                    first = messages[0].get("content","") if messages else ""
-                    matches = re.findall(r"Round (\d+) of \d+\.",str(first))
-                    if matches:
-                        scope.workspace.round_no = int(matches[-1])
+                    # A stub adapter can omit the live-loop hook.
+                    if scope.workspace.turn is None and messages:
+                        matches = re.findall(r"Round (\d+) of \d+\.", messages[0].get("content", ""))
+                        if matches:
+                            scope.workspace.round_no = int(matches[-1])
                     tools = [*tools,*tools_for(scope.workspace.mode)]
             response = original_call(model,system,messages,tools=tools,**kwargs)
             if scope is not None and scope.event_sink is not None:
