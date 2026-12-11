@@ -119,6 +119,11 @@ completed output tokens, not live generation speed. No Docker image rebuild.
 
 Each evaluated-seat request in the Phase 17 native tool loop shows the actual
 round, tool step, remaining steps and current submit availability.
+All arms receive the same system explanation of native `send_message` and
+`submit` semantics, recorded in the frozen manifest. On the final round the
+generic channel-post directive becomes a conditional word limit, and the prompt
+states that ending the turn leaves no later turn. The model still chooses
+whether to submit under the official gate.
 After the final step, the official status-only fallback still applies. Teammates,
 replayed turns and final-answer calls keep their original prompts.
 

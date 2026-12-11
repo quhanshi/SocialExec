@@ -27,7 +27,10 @@ class TurnStatus:
 
     def note(self):
         status = self.as_dict()
-        last_round = " This is the final round." if status["last_round"] else ""
+        last_round = (
+            " This is your final round. Ending this turn with send_message leaves you no later turn."
+            if status["last_round"] else ""
+        )
         submit = "available" if self.submit_available else "unavailable"
         return (
             f"Tool step {self.step + 1} of {self.max_steps} in round "

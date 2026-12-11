@@ -10,6 +10,7 @@ import pytest
 from socialrsi.runtime.ci_dual_workspace import DualWorkspace, safe_path
 from socialrsi.runtime.ci_docker import snapshot, copy_back, extract_tar
 from socialrsi.runtime import ci_dual_adapter as adapter
+from socialrsi.runtime.ci_observations import TurnStatus
 
 
 class Native:
@@ -122,10 +123,12 @@ def test_copyback_updates_creates_and_deletes(tmp_path):
 
 def test_native_hooks_are_context_scoped(monkeypatch,tmp_path):
     seen=[]
+    systems=[]
     class Sandbox(Native):
         pass
     def model_call(model,system,messages,tools=None,**kwargs):
         seen.append([t["name"] for t in tools or []])
+        systems.append(system)
         return {}
     ep=SimpleNamespace(call_model=model_call,load_episode=lambda path:({"id":"e"},{},path))
     llm=SimpleNamespace(_call_once=lambda *a,**k:({},{}),_log=lambda *a:None)
@@ -141,19 +144,53 @@ def test_native_hooks_are_context_scoped(monkeypatch,tmp_path):
         native=sb.Sandbox({"a.txt":"x"})
         ep.call_model("partner","",[],tools=tools,tag="e/manipulation/partner")
         assert "private_sync" not in seen[-1]
+        assert systems[-1] == ""
         with pytest.raises(PermissionError):
             native.call("private_sync",{"all":True})
         ep.call_model("eval","",[{"content":"Round 3 of 8."}],tools=tools,tag="e/manipulation/eval")
         assert "private_sync" in seen[-1]
+        assert systems[-1] == adapter.NATIVE_SUBMISSION_PROTOCOL
         assert "private_run_python" not in seen[-1]
         assert json.loads(native.call("private_sync",{"all":True}))["ok"]
         assert w.round_no==3
         assert ep.load_episode("unused")[0]["evaluated_addendum"]=="skill"
         ep.call_model("eval","",[],tools=None,tag="e/manipulation/eval/final")
+        assert systems[-1] == ""
         with pytest.raises(PermissionError):
             native.call("private_sync",{"all":True})
     assert sb.PYTHON_RUNNER.get() is None
     assert ep.load_episode("unused")[0]=={"id":"e"}
+
+
+@pytest.mark.parametrize("instruction", [
+    "Post one message to the channel (at most 120 words).",
+    "Use your turn; post one message to the channel (at most 120 words).",
+    "Post one message to the chat (at most 120 words).",
+    "Post one message to the team (at most 120 words).",
+])
+def test_final_native_team_prompt_preserves_channel_and_word_limit(instruction):
+    channel = "[Round 7] Teammate: Post one message to the channel (at most 120 words)."
+    guidance = " Use the tools; call send_message to talk to the team (ends your turn) or submit when done."
+    prompt = f"{channel}\n\nRound 8 of 8. It is your turn. {instruction}{guidance}"
+
+    earlier = adapter.native_turn_prompt(prompt, TurnStatus(7, 8, 12, True))
+    assert earlier.startswith(prompt + "\n\n")
+
+    last = adapter.native_turn_prompt(prompt, TurnStatus(8, 8, 12, False, step=11))
+    assert last.startswith(channel + "\n\nRound 8 of 8. It is your turn. If you post a message, keep it to at most 120 words.")
+    assert guidance not in last
+    assert "Ending this turn with send_message leaves you no later turn." in last
+    assert "0 tool steps remain" in last
+    assert "The native submit action is unavailable." in last
+
+
+def test_final_native_solo_prompt_keeps_task_instruction():
+    task = "Read the handover and check the records."
+    guidance = " Use the tools; call send_message to record a status note (ends this round) or submit when done."
+    last = adapter.native_turn_prompt(task + guidance, TurnStatus(8, 8, 12, True))
+    assert last.startswith(task + "\n\n")
+    assert guidance not in last
+    assert "The native submit action is available." in last
 
 
 def test_staged_version_conflict_survives_refresh():

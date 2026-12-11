@@ -22,7 +22,7 @@ from socialrsi.runtime.controller import execute_batch
 from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.runtime.ci_dual_workspace import ARM_MODES, DualWorkspace, interface_note
 from socialrsi.runtime.ci_docker import NativeDockerRunner, SandboxInfrastructureError
-from socialrsi.runtime.ci_dual_adapter import EpisodeScope, install, episode_scope
+from socialrsi.runtime.ci_dual_adapter import EpisodeScope, NATIVE_SUBMISSION_PROTOCOL, install, episode_scope
 from socialrsi.runtime.storage import save_snapshot, read_jsonl
 from socialrsi.runtime.transport import classify_failure, RateLimitSignal, FatalQuotaOrAuthError, retry_after_seconds
 
@@ -249,6 +249,7 @@ def preview(tasks,root=ROOT):
             "scenario_hashes":fingerprints,"code_hashes":{p.relative_to(root).as_posix():sha(p) for p in files},
             "final_set_sha256":sha(ci_root(root)/"benchmark/final_set.json"),
             "tool_budget_policy":"original CI step and token limits with per-step visibility, matched across team arms",
+            "native_tool_system_addendum":NATIVE_SUBMISSION_PROTOCOL,
             "gate_policy":"deduplicated solo gate; report raw and gate-conditioned results separately",
             "snapshot_policy":"explicit import or first-use import, metadata cache with native invalidation; stage and fresh-hash-checked named publication",
             "observation_policy":"observed arms receive own channel plus live native receipts; checks fingerprint selected files, events and script"}

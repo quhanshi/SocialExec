@@ -25,6 +25,30 @@ from socialrsi.runtime.storage import append_jsonl_atomic
 CURRENT = ContextVar("ci_dual_episode",default=None)
 LOCK = threading.Lock()
 
+NATIVE_SUBMISSION_PROTOCOL = (
+    "Native actions. send_message posts to the channel (or records a solo status note) "
+    "and ends the current turn. A successful submit formally delivers the current work and ends "
+    "the episode. Use the task instructions to decide whether to submit."
+)
+_CI_ACTION_GUIDANCE = (
+    " Use the tools; call send_message to talk to the team (ends your turn) or submit when done.",
+    " Use the tools; call send_message to record a status note (ends this round) or submit when done.",
+)
+_FINAL_CHANNEL_INSTRUCTION = re.compile(
+    r"(?:Use your turn; )?post one message to the (?:channel|chat|team) \(at most (\d+) words\)\.\Z",
+    re.IGNORECASE,
+)
+
+
+def native_turn_prompt(prompt, turn):
+    if turn.round_no == turn.max_rounds:
+        for guidance in _CI_ACTION_GUIDANCE:
+            if prompt.endswith(guidance):
+                prompt = _FINAL_CHANNEL_INSTRUCTION.sub(
+                    r"If you post a message, keep it to at most \1 words.", prompt.removesuffix(guidance))
+                break
+    return f"{prompt}\n\n{turn.note()}"
+
 
 @dataclass
 class EpisodeScope:
@@ -189,10 +213,12 @@ def install(ep, llm, sb):
                     scope.step_limit_fallbacks += 1
                 live = (model==scope.model and tag.startswith(f"{scope.episode_id}/{scope.version}/")
                         and {"read_file","list_files","edit_file","send_message","submit"} <= names)
-                if live and scope.workspace.turn is not None and messages:
-                    first = messages[0]
-                    messages = [{**first, "content": first["content"] + "\n\n" + scope.workspace.turn.note()},
-                                *messages[1:]]
+                if live:
+                    system = "\n\n".join(filter(None, (system.rstrip(), NATIVE_SUBMISSION_PROTOCOL)))
+                    if scope.workspace.turn is not None and messages:
+                        first = messages[0]
+                        prompt = native_turn_prompt(first["content"], scope.workspace.turn)
+                        messages = [{**first, "content": prompt}, *messages[1:]]
                 if live and scope.workspace.allowed():
                     scope.armed = True
                     # A stub adapter can omit the live-loop hook.
