@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import time
 
-from socialrsi.runtime.accounting import usage_report
-from socialrsi.runtime.controller import query_progress, request_pause
+from socialrsi.runtime.accounting import usage_report, load_prices, reprice_legacy
+from socialrsi.runtime.controller import query_progress, query_task, request_pause
 
 
 def main():
@@ -16,12 +16,24 @@ def main():
         command.add_argument("run_dir", type=Path)
         if name == "status":
             command.add_argument("--watch", type=float, metavar="SECONDS")
+    task = commands.add_parser("task")
+    task.add_argument("run_dir", type=Path)
+    task.add_argument("record_key")
+    repricer = commands.add_parser("reprice")
+    repricer.add_argument("run_dir", type=Path)
+    repricer.add_argument("--config-root", type=Path, default=Path.cwd())
+    repricer.add_argument("--alias", action="append", default=[], metavar="ALIAS=MODEL")
     args = parser.parse_args()
     try:
         if args.command == "pause":
             result = request_pause(args.run_dir)
         elif args.command == "usage":
             result = usage_report(args.run_dir)
+        elif args.command == "task":
+            result = query_task(args.run_dir, args.record_key)
+        elif args.command == "reprice":
+            aliases = dict(value.split("=", 1) for value in args.alias)
+            result = reprice_legacy(args.run_dir, load_prices(args.config_root), aliases)
         else:
             while True:
                 result = query_progress(args.run_dir)

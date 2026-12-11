@@ -116,3 +116,23 @@ def test_raw_transport_journals_provider_usage(tmp_path):
         result = asyncio.run(raw_chat(client,{"model":"m"},max_retries=0))
     assert result["ok"]
     assert usage_report(tmp_path)["provider_reported_usd"] == pytest.approx(.012)
+
+
+def test_reprice_legacy_and_task_status(tmp_path):
+    from socialrsi.runtime.accounting import reprice_legacy
+    from socialrsi.runtime.controller import query_task
+    from socialrsi.runtime.storage import save_snapshot
+
+    save_snapshot(tmp_path / "frozen_manifest.json", {
+        "tasks": [{"record_key": "a", "model": "m", "arm": "a", "reasoning_effort": "high"}]})
+    append_jsonl_atomic(tmp_path / "ci_usage.jsonl",
+                       {"record_key":"a","model":"judge-alias","cost_usd":100,
+                        "usage":{"input_tokens":1000000,"output_tokens":1000000}})
+    report = reprice_legacy(tmp_path, {"m":(.2,.5)}, {"judge-alias":"m"})
+    assert report["estimated_usd"] == pytest.approx(.7)
+    assert report["legacy_logged_usd"] == 100
+    assert usage_report(tmp_path)["provider_reported_usd"] is None
+    assert query_task(tmp_path, "a")["state"] == "pending"
+    append_jsonl_atomic(tmp_path / "episodes.jsonl", {"record_key":"a","error":None,"pass":False})
+    assert query_task(tmp_path, "a")["state"] == "completed"
+    assert query_progress(tmp_path)["by_condition"]["m/high/a"]["completed"] == 1

@@ -241,6 +241,7 @@ class AdaptivePoolScheduler:
             on_progress({
                 "total": len(items), "completed": len(results), "errors": len(errors),
                 "active": len(active), "pending": len(pending),
+                "active_keys": sorted(it["key"] for it in active.values()),
                 "retries": retry_count, "rate_limits": rate_limit_count,
                 "elapsed_s": now - t0, "pools": pools,
                 "budget": self.budget.snapshot(),

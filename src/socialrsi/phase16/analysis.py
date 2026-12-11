@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+from socialrsi.runtime.accounting import usage_report
 
 
 def summarize(path: Path) -> dict:
@@ -107,6 +108,7 @@ def summarize(path: Path) -> dict:
                 result["loss"] += int(b and not a)
                 result["tie"] += int(a == b)
     return {"completed": len(episodes), "recorded_failed_attempts": sum(errors.values()),
+            "request_usage": usage_report(path.parent),
             "arms": {"/".join(k): dict(v) for k, v in sorted(arms.items())},
             "paired_strict_pass": {"/".join(k): dict(v) for k, v in sorted(paired.items())},
             "notes": ["Library calls are guest-reported; valid-looking output does not prove a result is correct.",

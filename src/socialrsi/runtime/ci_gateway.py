@@ -20,6 +20,11 @@ _CLIENTS = {}
 _LOCK = threading.Lock()
 
 
+def _on_request(request):
+    if _CAPTURE.get() is not None:
+        request.extensions["socialrsi_started"] = time.perf_counter()
+
+
 def _on_response(response):
     cap = _CAPTURE.get()
     if cap is None:
@@ -41,7 +46,7 @@ def _on_response(response):
     row = record_request(model=cap["model"], alias=cap["alias"], role=cap["role"],
                          status=status, success=200 <= status < 300,
                          usage=usage, request_id=request_id,
-                         elapsed_s=time.perf_counter()-cap["started"])
+                         elapsed_s=time.perf_counter()-response.request.extensions.get("socialrsi_started", cap["started"]))
     if row is not None:
         cap["rows"].append(row)
 
@@ -64,7 +69,7 @@ def install_ci_transport(llm_mod):
             if cache_key not in _CLIENTS:
                 _CLIENTS[cache_key] = openai.OpenAI(
                     base_url=cfg["base_url"], api_key=key, max_retries=4, timeout=300,
-                    http_client=openai.DefaultHttpxClient(event_hooks={"response": [_on_response]}),
+                    http_client=openai.DefaultHttpxClient(event_hooks={"request": [_on_request], "response": [_on_response]}),
                 )
             return _CLIENTS[cache_key]
 

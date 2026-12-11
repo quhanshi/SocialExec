@@ -354,9 +354,6 @@ def setup_phase14_ci_env(
     config = manifest or load_phase14_manifest()
     judge = config["judge_config"]
     partner = config["partner_config"]
-    os.environ["HARNESS_JUDGE_MODEL"] = judge["alias"]
-    os.environ["HARNESS_SECOND_RATER"] = judge["alias"]
-    os.environ["HARNESS_TIEBREAK_RATER"] = judge["alias"]
     compat = {
         model: {
             "base_url": c.base_url,

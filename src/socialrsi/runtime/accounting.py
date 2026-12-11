@@ -10,6 +10,7 @@ from pathlib import Path
 import threading
 import time
 import tomllib
+import uuid
 
 from socialrsi.runtime.storage import append_jsonl_atomic, read_jsonl
 
@@ -58,7 +59,7 @@ def normalize_usage(usage):
         out = max(out or 0, total-inp)
     return {"input_tokens": int(inp) if inp is not None else None,
             "output_tokens": int(out) if out is not None else None,
-            "reasoning_tokens": (u.get("completion_tokens_details") or {}).get("reasoning_tokens", u.get("reasoning_tokens"))}
+            "reasoning_tokens": int(amount((u.get("completion_tokens_details") or {}).get("reasoning_tokens", u.get("reasoning_tokens"))) or 0)}
 
 
 def price_call(model, usage, prices, *, status=None, success=True):
@@ -123,6 +124,7 @@ class RequestScope:
     record_key: str
     attempt: int
     evaluated_model: str
+    attempt_id: str
 
 
 class UsageJournal:
@@ -137,7 +139,7 @@ class UsageJournal:
 
     @contextmanager
     def scope(self, *, record_key, attempt, evaluated_model):
-        token = ACTIVE_REQUEST.set(RequestScope(self, record_key, attempt, evaluated_model))
+        token = ACTIVE_REQUEST.set(RequestScope(self, record_key, attempt, evaluated_model, uuid.uuid4().hex))
         try:
             yield
         finally:
@@ -151,7 +153,8 @@ class UsageJournal:
                request_id=None, alias=None, elapsed_s=None):
         cost, origin, tokens = price_call(model, usage, self.prices, status=status, success=success)
         row = dict(ts=time.time(), record_key=scope.record_key, attempt=scope.attempt,
-                   model=model, alias=alias, role=role, status_code=status, ok=success,
+                   model=model, alias=alias, role=role, evaluated_model=scope.evaluated_model,
+                   attempt_id=scope.attempt_id, status_code=status, ok=success,
                    request_id=request_id, usage=tokens, cost_usd=cost, cost_origin=origin,
                    latency_s=elapsed_s)
         with self.lock:
@@ -165,3 +168,26 @@ def record_request(**kwargs):
     if scope is None:
         return None
     return scope.journal.record(scope, **kwargs)
+
+
+def reprice_legacy(run_dir: Path, prices: dict, aliases: dict | None = None) -> dict:
+    """Re-estimate old CI rows from token usage. Never infer prices from old cost_usd."""
+    aliases = aliases or {}
+    rows = list(read_jsonl(Path(run_dir) / "ci_usage.jsonl"))
+    total = _empty()
+    models = defaultdict(_empty)
+    missing = set()
+    for row in rows:
+        alias = str(row.get("model") or "unknown")
+        model = aliases.get(alias, alias)
+        tokens = normalize_usage(row.get("usage"))
+        cost, origin, _ = price_call(model, tokens, prices)
+        if origin == "unknown":
+            missing.add(model)
+        priced = dict(cost_usd=cost, cost_origin=origin, usage=tokens, ok=True)
+        _accumulate(total, priced)
+        _accumulate(models[model], priced)
+    return {"mode": "legacy_reestimate_not_invoice", **total,
+            "legacy_logged_usd": sum(amount(r.get("cost_usd")) or 0 for r in rows),
+            "missing_price_or_usage_models": sorted(missing),
+            "aliases": aliases, "by_model": dict(models)}

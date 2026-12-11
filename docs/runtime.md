@@ -22,12 +22,12 @@ The actual gateway bill is authoritative. A numeric provider-reported
 explicit price configured for the **actual model ID**, not the CI role alias,
 is used. No $5/$25 fallback. For example, append tables to llm.toml:
 
-    [pricing."deepseek-v4.1-flash-1017"]
-    input_usd_per_million = 0.0  # REPLACE with actual gateway input rate
-    output_usd_per_million = 0.0 # REPLACE with actual gateway output rate
+    # [pricing."deepseek-v4.1-flash-1017"]
+    # input_usd_per_million = YOUR_INPUT_RATE
+    # output_usd_per_million = YOUR_OUTPUT_RATE
 
-The example zeros are placeholders, not price recommendations. Omit pricing
-tables until you know the rates; do not set zero for a paid model. Optional
+Replace both placeholders with actual numeric rates and uncomment the table.
+Omit pricing tables until you know the rates. Optional
 Qwen table follows the same format. Estimates are input/output-only; cache,
 discounts, minimum charges and gateway credits may differ from invoice.
 
@@ -75,3 +75,15 @@ checkout to resume an old Phase16 run**. Keep the original branch for ongoing
 experiments; use new run IDs on the runtime branch. Historical runners retain
 their old protocols for reproducibility. Run offline tests and the CI/Docker
 smoke before a paid run.
+
+
+## Inspect tasks and reprice historical runs
+
+    uv run --no-sync python -m socialrsi.runtime task phase16/runs/MY_RUN "RECORD_KEY"
+    uv run --no-sync python -m socialrsi.runtime reprice phase16/runs/OLD_RUN --alias p14-judge=deepseek-v4.1-flash-1017 --alias p14-partner=deepseek-v4.1-flash-1017
+
+The repricer ignores old cost_usd and uses the configured token prices and
+explicit alias mapping. Missing usage/rates remain unknown. This is a fresh
+estimate, not an invoice, and does not rewrite any historical file. The CLI
+returns JSON, and the Python APIs are query_task and reprice_legacy.
+Progress includes active keys and completed counts by model/effort/arm.

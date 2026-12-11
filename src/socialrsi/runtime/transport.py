@@ -116,6 +116,10 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
             break
         delay = min(backoff_cap, (1.5**(attempt-1))*backoff_base + random.uniform(0,jitter))
         await asyncio.sleep(max(delay, retry_after or 0))
+    error = f"{type(exc).__name__}: {exc}"
+    key = getattr(client, "api_key", None)
+    if isinstance(key, str) and key:
+        error = error.replace(key, "[REDACTED]")
     return dict(ok=False, dumped={}, latency_s=time.perf_counter()-started, attempts=attempt,
-                status_code=status, error=f"{type(exc).__name__}: {exc}", headers=headers,
+                status_code=status, error=error, headers=headers,
                 kind=kind, retry_after_s=retry_after)

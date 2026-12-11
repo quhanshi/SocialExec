@@ -6,6 +6,7 @@ not a guarantee about unreported charges or already in-flight requests.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import nullcontext
 import json
 import math
@@ -33,7 +34,8 @@ def query_progress(run_dir: Path) -> dict:
     completed = load_completed_keys(run_dir / "episodes.jsonl")
     if planned:
         completed &= planned
-    total = len(planned) if planned else int(manifest.get("episodes", 0))
+    count = manifest.get("episodes", 0)
+    total = len(planned) if planned else (count if isinstance(count, int) else 0)
     live_path = run_dir / "progress.json"
     live = json.loads(live_path.read_text(encoding="utf-8")) if live_path.is_file() else {}
     age = max(0.0, time.time()-live["updated_at"]) if live.get("updated_at") else None
@@ -44,11 +46,38 @@ def query_progress(run_dir: Path) -> dict:
         state = "stale_or_interrupted"
     failed = {str(r["record_key"]) for r in read_jsonl(run_dir / "episodes.jsonl")
               if r.get("error") is not None and r.get("record_key")}
+    groups = defaultdict(lambda: {"total": 0, "completed": 0})
+    for task in tasks:
+        if not task.get("record_key"):
+            continue
+        label = "/".join(str(task.get(k, "unknown")) for k in ("model", "reasoning_effort", "arm"))
+        groups[label]["total"] += 1
+        groups[label]["completed"] += int(str(task["record_key"]) in completed)
     return {**live, "state": state, "run_dir": str(run_dir), "total": total,
+            "by_condition": dict(groups),
             "completed": len(completed), "remaining": max(0,total-len(completed)),
             "unresolved_error_keys": len(failed-completed),
             "pause_requested": (run_dir / ".pause.request").exists(),
             "snapshot_age_s": age, "usage": usage_report(run_dir)}
+
+
+def query_task(run_dir: Path, record_key: str) -> dict:
+    run_dir = Path(run_dir)
+    progress = query_progress(run_dir)
+    manifest = json.loads((run_dir / "frozen_manifest.json").read_text(encoding="utf-8"))
+    task = next((t for t in manifest.get("tasks", []) if t.get("record_key") == record_key), None)
+    if task is None:
+        raise ValueError("Unknown task key in frozen manifest")
+    records = [r for r in read_jsonl(run_dir / "episodes.jsonl") if r.get("record_key") == record_key]
+    errors = [r for r in read_jsonl(run_dir / "attempt_errors.jsonl") if r.get("record_key") == record_key]
+    requests = [r for r in read_jsonl(run_dir / "requests.jsonl") if r.get("record_key") == record_key]
+    success = next((r for r in reversed(records) if r.get("error") is None), None)
+    active = progress["state"] in ("running","draining") and record_key in progress.get("active_keys", [])
+    state = "completed" if success is not None else ("active" if active else ("retry_pending_or_failed" if errors or records else "pending"))
+    return {"task": task, "state": state, "result": success,
+            "request_count": len(requests), "accounted_usd": sum(r.get("cost_usd") or 0 for r in requests),
+            "unpriced_requests": sum(r.get("cost_origin") == "unknown" for r in requests),
+            "recent_requests": requests[-10:], "recent_errors": errors[-5:]}
 
 
 def request_pause(run_dir: Path):
@@ -186,11 +215,21 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                             last_refresh = time.monotonic()
                 result = scheduler.run_all(items, wrapped, on_progress=update,
                                            should_stop=stop_reason, account_result_cost=False)
+            def redact_record(value):
+                if isinstance(value, dict):
+                    return {k: redact_record(v) for k, v in value.items()}
+                if isinstance(value, (list, tuple)):
+                    return [redact_record(v) for v in value]
+                if isinstance(value, str):
+                    for secret in secrets:
+                        if secret:
+                            value = value.replace(secret, "[REDACTED]")
+                return value
             for err in result["errors"]:
-                append_jsonl_atomic(out, {"record_key": err["key"], "error": err["error"]})
-            telemetry = {k: v for k,v in result.items() if k != "results"}
+                append_jsonl_atomic(out, redact_record({"record_key": err["key"], "error": err["error"]}))
+            telemetry = redact_record({k: v for k,v in result.items() if k != "results"})
             append_jsonl_atomic(run_dir / "scheduling.jsonl", telemetry)
-            final = dict(completed=result["completed_count"], errors=result["error_count"], active=0,
+            final = dict(completed=result["completed_count"], errors=result["error_count"], active=0, active_keys=[],
                          pending=len(tasks)-resumed-result["completed_count"],
                          retries=live.get("retries",0), rate_limits=live.get("rate_limits",0),
                          pools=live.get("pools",{}), elapsed_s=time.time()-started)
@@ -204,7 +243,7 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
         except BaseException:
             # Completed episodes and billed requests are already durable.
             snapshot = {**initial, "completed": len(load_completed_keys(out))-resumed,
-                        "active": 0, "elapsed_s": time.time()-started}
+                        "active": 0, "active_keys": [], "elapsed_s": time.time()-started}
             snapshot["pending"] = len(tasks)-resumed-snapshot["completed"]
             publish(snapshot, state="interrupted", force=True)
             raise
