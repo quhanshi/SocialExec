@@ -130,7 +130,7 @@ def test_responsive_dashboard_fits_terminal(monkeypatch,width,height):
     assert len(output.splitlines())<=height
     assert "avg/thread" in output
     if width>=160:
-        assert "Phase Trail" in output
+        assert "Thread Status" in output
 
 
 def test_live_render_thread_uses_latest_snapshot(monkeypatch):
@@ -224,8 +224,9 @@ def test_phase_trail_records_transitions_and_blinks_active(monkeypatch):
     out_plain = io.StringIO()
     Console(file=out_plain, width=160, height=28, force_terminal=False, color_system=None).print(p_on)
     txt = out_plain.getvalue()
-    assert "Phase Trail" in txt
-    assert "TTFT" in txt and "STREAM" in txt and "PYTHON" in txt
+    assert "Thread Status" in txt
+    assert "\uf0e7" in txt and "PYTHON" in txt
+    assert "TTFT" not in txt and "STREAM" not in txt
 
     out_on, out_off = io.StringIO(), io.StringIO()
     Console(file=out_on, width=160, height=28, force_terminal=True, color_system="truecolor").print(p_on)
