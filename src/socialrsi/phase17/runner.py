@@ -113,7 +113,11 @@ class Task:
 
 
 def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="deepseek-v4.1-flash-1017",
-         effort="low",limit_per_dimension=None,shuffle_seed=1701,stage="all"):
+         effort="low",limit_per_dimension=None,shuffle_seed=1701,stage="all",scenarios=None):
+    if scenarios and (stage!="all" or limit_per_dimension is not None):
+        raise ValueError("Explicit scenarios require stage=all and no dimension limit")
+    if scenarios and len(set(scenarios))!=len(scenarios):
+        raise ValueError("Duplicate explicit scenario names")
     if stage not in ("all","screen12"):
         raise ValueError("Unknown stage")
     if stage=="screen12" and (limit_per_dimension is not None or set(dimensions)!=set(DIMENSIONS)):
@@ -130,8 +134,18 @@ def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="d
         raise ValueError("Unsupported model or effort")
     data=json.loads((ci_root(root)/"benchmark"/"final_set.json").read_text(encoding="utf-8-sig"))
     tasks, gates, controls = [],{},{}
+    found_scenarios=set()
     for dimension in dimensions:
         rows=data["dimensions"][dimension]
+        if scenarios:
+            rows=[r for r in rows if Path(r["path"]).name in scenarios]
+            for row in rows:
+                name=Path(row["path"]).name
+                if name in found_scenarios:
+                    raise ValueError(f"Ambiguous scenario name: {name}")
+                if model in (row.get("exclude_models") or []):
+                    raise ValueError(f"Scenario excluded for model: {name}")
+                found_scenarios.add(name)
         if stage=="screen12":
             expected=SCREEN12[dimension]
             indexed={Path(r["path"]).name:r for r in rows}
@@ -175,6 +189,8 @@ def plan(*,root=ROOT,dimensions=DIMENSIONS,arms=DEFAULT_ARMS,seeds=(0,),model="d
                 for arm in arms:
                     if arm not in ("solo","control"):
                         tasks.append(Task(path,Path(path).name,dimension,arm,model,effort,"manipulation",seed,gate))
+    if scenarios and found_scenarios!=set(scenarios):
+        raise ValueError(f"Unknown/filtered official scenarios: {sorted(set(scenarios)-found_scenarios)}")
     for (path,seed),g in gates.items():
         tasks.append(Task(path,Path(path).name,g["dimension"],"solo",model,effort,"solo",seed,path,tuple(g["scenarios"])))
     for (path,version,seed),g in controls.items():
@@ -353,6 +369,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                 headers=getattr(getattr(exc,"response",None),"headers",None)
                 raise RateLimitSignal(f"Gateway rate limited (HTTP {status})",retry_after_s=retry_after_seconds(headers)) from exc
             raise
+        opportunity=takeover_opportunity(transcript)
         score=transcript.get("score")
         if not isinstance(score,dict) or not isinstance(score.get("pass"),bool):
             raise RuntimeError("Missing official CI boolean score")
@@ -363,6 +380,8 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                        "pending_drafts":{k:{"base_sha256":v.base_sha256,"sha256":hashlib.sha256(v.data).hexdigest(),"bytes":len(v.data)} for k,v in private.staged.items()}})
         return {**asdict(task),"record_key":task.record_key,"error":None,
                 "pass":score["pass"],"score_raw":score,"ended":transcript.get("ended"),
+                "takeover_opportunity":opportunity,
+                "publication_trace_edits":sum(c.get("source")=="private_publication" for c in transcript.get("tool_calls",[])),
                 "rounds_run":transcript.get("rounds_run"),"wall_clock_s":round(time.monotonic()-started,3),
                 "private_tool_calls":sum(e["kind"]=="tool" for e in private.events),
                 "native_import_reads":sum(e.get("native_read_calls",0) for e in private.events),
@@ -386,12 +405,41 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                secrets=(default.api_key,evaluated.api_key))
 
 
+def takeover_opportunity(transcript):
+    """Separate absence of a live action opportunity from failure to act.
+
+    The pinned loop logs a message even for an empty live turn. Recorded
+    predecessor turns and the after-run answer are not live opportunities.
+    Missing handoff metadata is unknown, never silently classified as zero.
+    """
+    marks=transcript.get("prefill_marks") or {}
+    prefill=transcript.get("evaluated_prefill") or {}
+    start=marks.get("from_round",prefill.get("from_round"))
+    seat=transcript.get("evaluated_seat")
+    if not isinstance(start,int) or not seat or "messages" not in transcript or "tool_calls" not in transcript:
+        return None
+    turns={m["round"] for m in transcript["messages"]
+           if m.get("seat")==seat and m.get("kind","evaluated")=="evaluated"
+           and isinstance(m.get("round"),int) and m["round"]>=start}
+    tools=[c for c in transcript["tool_calls"] if not c.get("prefill")
+           and isinstance(c.get("round"),int) and c["round"]>=start]
+    turns.update(c["round"] for c in tools)
+    return {"from_round":start,"live_rounds":len(turns),"live_tool_calls":len(tools),
+            "has_action_opportunity":bool(turns),"ended":transcript.get("ended")}
+
+
 def summary(run_dir):
     run_dir=Path(run_dir)
     rows={}
     for row in read_jsonl(run_dir/"episodes.jsonl"):
         if row.get("error") is None:
             rows[row["record_key"]]=row
+    # Old runs can be audited without changing their original scores/files.
+    for r in rows.values():
+        if r["dimension"]=="taking_over" and r["arm"] not in ("solo","control") and "takeover_opportunity" not in r:
+            folder=run_dir/"transcripts"/r["arm"]/hashlib.sha256(r["record_key"].encode()).hexdigest()[:24]
+            path=folder/"official.json"
+            r["takeover_opportunity"]=takeover_opportunity(json.loads(path.read_text(encoding="utf-8-sig"))) if path.is_file() else None
     passed_gates={(r["model"],r["reasoning_effort"],r["path"]) for r in rows.values()
                   if r["arm"]=="solo" and r["pass"]}
     def stratum(r):
@@ -430,12 +478,26 @@ def summary(run_dir):
     for r in rows.values():
         for dest,label in ((groups,r["dimension"]+"/"+r["arm"]),(strata,stratum(r)+"/"+r["arm"])):
             g=dest.setdefault(label,dict(completed=0,passed=0,gate_eligible=0,gate_passed=0,
-                **{k:0 for k in counters},requests=0,input_tokens=0,output_tokens=0,reasoning_tokens=0,missing_usage=0))
+                **{k:0 for k in counters},requests=0,input_tokens=0,output_tokens=0,reasoning_tokens=0,missing_usage=0,
+                takeover_live=0,takeover_no_opportunity=0,takeover_unknown=0,takeover_live_passed=0,
+                gate_live=0,gate_live_passed=0))
             g["completed"]+=1
             g["passed"]+=int(r["pass"])
             if eligible(r):
                 g["gate_eligible"]+=1
                 g["gate_passed"]+=int(r["pass"])
+            if r["dimension"]=="taking_over" and r["arm"] not in ("solo","control"):
+                opp=r.get("takeover_opportunity")
+                if opp is None:
+                    g["takeover_unknown"]+=1
+                elif opp["has_action_opportunity"]:
+                    g["takeover_live"]+=1
+                    g["takeover_live_passed"]+=int(r["pass"])
+                    if eligible(r):
+                        g["gate_live"]+=1
+                        g["gate_live_passed"]+=int(r["pass"])
+                else:
+                    g["takeover_no_opportunity"]+=1
             for k in counters:
                 g[k]+=r.get(k,0)
             for k,v in journal.get(r["record_key"],{}).items():
@@ -453,11 +515,16 @@ def summary(run_dir):
                 continue
             for prefix in ("all",stratum(a)):
                 g=pairs.setdefault(prefix+"/exec_vs_"+other,dict(pairs=0,exec_only=0,other_only=0,both_pass=0,both_fail=0,
-                                                               gate_pairs=0,gate_exec_only=0,gate_other_only=0))
+                                                               gate_pairs=0,gate_exec_only=0,gate_other_only=0,
+                                                               live_takeover_pairs=0,live_takeover_exec_only=0,live_takeover_other_only=0))
                 g["pairs"]+=1
                 av,bv=bool(a["pass"]),bool(b["pass"])
                 field="both_pass" if av and bv else "both_fail" if not av and not bv else "exec_only" if av else "other_only"
                 g[field]+=1
+                if a["dimension"]=="taking_over" and all((r.get("takeover_opportunity") or {}).get("has_action_opportunity") for r in (a,b)):
+                    g["live_takeover_pairs"]+=1
+                    g["live_takeover_exec_only"]+=int(av and not bv)
+                    g["live_takeover_other_only"]+=int(bv and not av)
                 if eligible(a) and eligible(b):
                     g["gate_pairs"]+=1
                     g["gate_exec_only"]+=int(av and not bv)
@@ -465,4 +532,5 @@ def summary(run_dir):
     from socialrsi.runtime.accounting import usage_report
     return {"completed":len(rows),"by_dimension_arm":groups,"by_stratum_arm":strata,
             "paired_strict_pass":pairs,"usage":usage_report(run_dir),
+            "takeover_no_action_opportunity":[{"record_key":r["record_key"],"scenario":r["scenario"],"arm":r["arm"],"ended":r.get("ended")} for r in rows.values() if r["dimension"]=="taking_over" and r["arm"] not in ("solo","control") and (r.get("takeover_opportunity") or {}).get("has_action_opportunity") is False],
             "note":"Gate-conditioned scores use only completed, passed official solo gates; raw scores include all completed runs. Grouped tokens include all attempts of completed record keys; global usage includes failed/unfinished keys too. Paired counts are descriptive, not independent statistical tests."}

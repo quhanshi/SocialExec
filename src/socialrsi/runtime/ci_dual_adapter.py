@@ -7,7 +7,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import wraps
+import __future__
+import inspect
+import textwrap
 import re
 import threading
 
@@ -33,6 +37,62 @@ class EpisodeScope:
     native: object = None
     armed: bool = False
     event_sink: object = None
+    pending_publications: list[dict] = field(default_factory=list)
+
+
+# The pinned upstream loop owns the exact chronological tool history, including
+# intermediate stop gates. Insert one append hook at its live-tool boundary,
+# not a post-hoc score override. Keep the checkout and checker untouched.
+_LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
+_HOOK_NAME = "_socialexec_append_live_tool_call"
+
+
+def append_live_tool_call(history, parent):
+    scope = CURRENT.get()
+    index = len(history)
+    history.append(parent)
+    if scope is None or not scope.pending_publications:
+        return
+    pending = scope.pending_publications[:]
+    scope.pending_publications.clear()
+    if parent["name"] not in PRIVATE_TOOLS or any(p["via"] != parent["name"] for p in pending):
+        raise SandboxInfrastructureError("Publication trace lost its live parent tool")
+    for edit in pending:
+        history.append({**edit, "round": parent["round"], "step": parent["step"],
+                        "parent_tool_index": index, "source": "private_publication"})
+
+
+def instrument_live_history(original):
+    """Compile a narrowly instrumented copy of the pinned upstream function.
+
+    The original function remains available outside our episode scope. Fail
+    closed if the upstream live append contract changes, before paid calls.
+    No changes to model messages, tool budget, checker, or prefill/replay.
+    """
+    lines, start = inspect.getsourcelines(original)
+    source = textwrap.dedent("".join(lines))
+    if source.count(_LIVE_APPEND) != 1:
+        raise RuntimeError("Unsupported CI live tool history boundary; verify pinned checkout")
+    source = source.replace(_LIVE_APPEND,
+        _HOOK_NAME + '(t["tool_calls"], {"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})')
+    namespace = original.__globals__
+    if _HOOK_NAME in namespace and namespace[_HOOK_NAME] is not append_live_tool_call:
+        raise RuntimeError("Conflicting CI history hook")
+    namespace[_HOOK_NAME] = append_live_tool_call
+    local = {}
+    exec(compile("\n"*(start-1)+source, inspect.getsourcefile(original) or "<ci-episode>",
+                 "exec", flags=__future__.annotations.compiler_flag, dont_inherit=True), namespace, local)
+    patched = local[original.__name__]
+
+    @wraps(original)
+    def run(*args, **kwargs):
+        if CURRENT.get() is None:
+            return original(*args, **kwargs)
+        result = patched(*args, **kwargs)
+        if CURRENT.get().pending_publications:
+            raise SandboxInfrastructureError("Unconsumed native publication trace")
+        return result
+    return run
 
 
 def install(ep, llm, sb):
@@ -42,6 +102,9 @@ def install(ep, llm, sb):
         if not all(hasattr(sb,k) for k in ("PYTEST_RUNNER","PYTHON_RUNNER","Sandbox")):
             raise RuntimeError("Unsupported CI sandbox interface; use the pinned checkout")
         original_call, original_load = ep.call_model, ep.load_episode
+        # Real upstream always exposes run_episode. Test doubles without a
+        # complete episode loop can still exercise tool permission routing.
+        patched_run = instrument_live_history(ep.run_episode) if hasattr(ep,"run_episode") else None
         original_native, original_init = sb.Sandbox.call, sb.Sandbox.__init__
         original_scripted_edit = getattr(sb.Sandbox,"scripted_edit",None)
         original_run_tests = getattr(sb.Sandbox,"run_tests",None)
@@ -134,14 +197,33 @@ def install(ep, llm, sb):
                 raise PermissionError("Private tools are restricted to the live evaluated role")
             if scope.event_sink is not None:
                 scope.event_sink({"kind":"private_tool_start","name":name,"args":args})
+            if scope.pending_publications:
+                raise SandboxInfrastructureError("Unconsumed native publication trace before next private call")
+
+            def nested_native(target, operation, arguments):
+                if target is not instance:
+                    raise PermissionError("Publication cannot address a different sandbox")
+                result = original_native(target, operation, arguments)
+                if operation == "edit_file" and not str(result).startswith("ERROR"):
+                    # A successful native write is a real action even if a
+                    # subsequent verification or another batch member fails.
+                    edit = {"name":"edit_file", "input":dict(arguments),
+                            "result_head":str(result)[:1500], "via":name}
+                    scope.pending_publications.append(edit)
+                    if scope.event_sink is not None:
+                        scope.event_sink({"kind":"publication_native_edit", **edit})
+                return result
+
             with activity(name):
-                output = scope.workspace.dispatch(original_native,instance,name,args)
+                output = scope.workspace.dispatch(nested_native,instance,name,args)
             if scope.event_sink is not None:
                 scope.event_sink({"kind":"private_tool_result","name":name,"output":output})
             return output
 
         llm._call_once, llm._log = call_once,log
         ep.load_episode,ep.call_model = load,call_model
+        if patched_run is not None:
+            ep.run_episode = patched_run
         sb.Sandbox.__init__,sb.Sandbox.call = init,native_call
         ep._socialexec_dual_installed=True
 

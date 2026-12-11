@@ -61,6 +61,7 @@ def main():
         c=cmds.add_parser(name)
         c.add_argument("--dimensions",nargs="+",choices=runner.DIMENSIONS,default=runner.DIMENSIONS)
         c.add_argument("--stage",choices=("all","screen12"),default="all")
+        c.add_argument("--scenarios",nargs="+",help="Explicit official scenario names, for targeted engineering rechecks")
         c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=None)
         c.add_argument("--seeds",nargs="+",type=int,default=[0])
         c.add_argument("--model",default="deepseek-v4.1-flash-1017",choices=("deepseek-v4.1-flash-1017","qwen4-max"))
@@ -93,7 +94,7 @@ def main():
             arms=args.arms or (runner.SCREEN_ARMS if args.stage=="screen12" else runner.DEFAULT_ARMS)
             tasks=runner.plan(dimensions=args.dimensions,arms=arms,seeds=args.seeds,
                  model=args.model,effort=args.effort,limit_per_dimension=args.limit_per_dimension,
-                 shuffle_seed=args.shuffle_seed,stage=args.stage)
+                 shuffle_seed=args.shuffle_seed,stage=args.stage,scenarios=args.scenarios)
             if args.command=="preview":
                 result=runner.preview(tasks)
             else:
