@@ -66,7 +66,7 @@ font set SOCIALEXEC_UI_ASCII=1. No LLM requests are needed to preview:
 
     uv run --no-sync python -m socialrsi.runtime.monitor
 
-Optional: uv pip install plotext
+Optional: uv pip install "plotext>=6,<7"
 
 The preview uses synthetic values only. No changes to budget, transport,
 scheduler, sandbox or shutdown behavior are made by this visual update.
@@ -86,3 +86,5 @@ The 10-unit account drawdown cap is an adjustable example, not a cost forecast. 
 Analyze strict pass and gate-conditioned pass by stratum, matched arm differences, native changes versus inherited replay, evidence of recognition / explicit plan / actual action / verification, task-level token usage, tool adoption, publication attempts and outcomes, and cache hit counts. Distinguish detecting a contradiction from taking a justified action. Do not use official score feedback to revise prompts or scripts during this screen. Treat ambiguous specification/checker conflicts separately; do not change official scores. Archive failed attempt traces and balance history as well as completed results.
 
 `summary` now reports by-stratum metrics and matched Exec-versus-other pass counts, with gate-conditioned counts and token totals (including failed attempts for completed keys). Global usage still includes unfinished/failed keys.
+
+The chart uses the Plotext 6.x figure/signal API (including ANSI matrix rendering). The preview labels the active chart backend; if drawing fails, it displays the exception and falls back to the built-in chart. Install Plotext separately when using --no-sync. No experiment behavior is changed.

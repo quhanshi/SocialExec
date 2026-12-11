@@ -66,3 +66,34 @@ def test_non_interactive_output_and_event_status():
     mon._interrupt()
     mon._interrupt()
     assert mon.interrupt_requested
+
+
+def test_plotext6_real_chart(monkeypatch):
+    """An installed v6 must render a Braille line, not silently fall back."""
+    plt=pytest.importorskip("plotext")
+    if not str(plt.__version__).startswith("6."):
+        pytest.skip("Requires Plotext 6.x")
+    from socialrsi.runtime import monitor
+    monkeypatch.setattr(monitor,"_plt",plt)
+    monkeypatch.setenv("SOCIALEXEC_UI_ASCII","0")
+    mon=RuntimeMonitor("test",[])
+    chart=mon._chart([1200,850,1600,2500,1000,4200,2800,1750,3900,2500,3100,1400],
+                     {4},92,6)
+    assert mon.chart_error is None, mon.chart_error
+    assert mon.chart_backend.startswith("plotext 6.")
+    assert any("\u2801" <= c <= "\u28ff" for c in chart.plain)
+    # Redraw with different data and no limit marker to exercise clear().
+    chart=mon._chart([0]*12,set(),80,6)
+    assert mon.chart_error is None, mon.chart_error
+    assert mon.chart_backend.startswith("plotext 6.")
+
+
+def test_plotext_fallback_reports_error(monkeypatch):
+    from socialrsi.runtime import monitor
+    monkeypatch.setattr(monitor,"_plt",SimpleNamespace(figure=None))
+    monkeypatch.setenv("SOCIALEXEC_UI_ASCII","0")
+    mon=RuntimeMonitor("test",[])
+    output=render(mon)
+    assert "Chart fallback:" in output
+    assert "AttributeError" in output
+    assert mon.chart_backend=="builtin"

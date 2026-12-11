@@ -19,7 +19,7 @@ except ImportError:
 
 try:
     import plotext as _plt
-except ImportError:
+except (ImportError, OSError):
     _plt = None
 
 _SPINNER_FRAMES = ("⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏")
@@ -101,6 +101,8 @@ class RuntimeMonitor:
         self.nerd = os.environ.get("SOCIALEXEC_UI_ASCII","").strip().lower() not in ("1","true","yes","on")
         self.arm_colors={arm:_ARM_PALETTE[i%len(_ARM_PALETTE)] for i,arm in enumerate(sorted({str(a) for a,_ in self.labels.values()}))}
         self.rate_limits_recent=deque()
+        self.chart_backend="builtin"
+        self.chart_error=None
         self.last_render=0.0
         self.started=time.monotonic()
 
@@ -218,22 +220,34 @@ class RuntimeMonitor:
             return None
         ys=[n/5 for n in bins]
         peak=max(10.0,max(ys,default=0.0)*1.15)
+        self.chart_backend="builtin"
+        self.chart_error=None
         if _plt is not None and self.nerd and width>=56:
             try:
                 xs=list(range(-55,1,5))
-                _plt.clf()
-                _plt.plotsize(width,height)
-                _plt.theme("clear")
-                _plt.frame(False)
-                _plt.plot(xs,ys,marker="braille",color="cyan")
+                fig=_plt.figure
+                fig.clear()
+                fig.plot_size(width,height)
+                fig.theme("simple")
+                fig.axes(False)
+                fig.ruler("x").lim(-55,0).frequency(0)
+                fig.ruler("y").lim(0,peak).frequency(3)
+                signal=fig.signal(xs,ys,marker=_plt.marker("braille",pixel="cyan"))
+                fig.draw(signal.lines().density("full",scope="line"))
                 if limited:
-                    _plt.scatter([xs[i] for i in limited],[ys[i] for i in limited],marker="braille",color="red")
-                _plt.ylim(0,peak)
-                _plt.xlim(-55,0)
-                _plt.xticks([])
-                return Text.from_ansi(_plt.build())
-            except Exception:
-                pass
+                    idx=sorted(limited)
+                    fig.draw(fig.signal([xs[i] for i in idx],[ys[i] for i in idx],
+                                        marker=_plt.marker("dot",pixel="red")))
+                # v6 build() returns a matrix; string() produces ANSI text
+                # without printing to stdout or disturbing Rich Live.
+                rendered=Text.from_ansi(fig.build().string().rstrip("\n"))
+                self.chart_backend="plotext "+str(_plt.__version__)
+                return rendered
+            except Exception as exc:
+                # Keep the dashboard alive, but make fallback visible.
+                self.chart_error=f"{type(exc).__name__}: {exc}"[:160]
+        elif _plt is None and self.nerd and width>=56:
+            self.chart_error="Plotext 6.x not available"
         out=Text()
         # Bounded-width chart: each column is a real measured five-second bin.
         plot_height=height-1
@@ -326,6 +340,9 @@ class RuntimeMonitor:
                 body.append_text(chart)
                 body.append("\n")
                 body.append("  -60s"+ " "*max(1,min(inner-2,92)-20)+"now  (5s bins)",style="dim")
+                body.append("  | "+self.chart_backend,style="dim")
+                if self.chart_error:
+                    body.append("\nChart fallback: "+_truncate_middle(self.chart_error,max(12,inner-16),not self.nerd),style="yellow")
             else:
                 chart=None
         else:
@@ -335,7 +352,7 @@ class RuntimeMonitor:
         # comes from actual runtime events, not a stale last-chunk timestamp.
         if rows:
             body.append("\n")
-            overhead=15 if chart is not None else 8
+            overhead=(15+int(bool(self.chart_error))) if chart is not None else 8
             max_rows=max(1,min(24,height-overhead-min(2,len(logs))))
             def priority(row):
                 return (0 if row[2].startswith("SUSPECT:") else 1 if row[2].startswith("QUIET:") else 2, -row[4])
