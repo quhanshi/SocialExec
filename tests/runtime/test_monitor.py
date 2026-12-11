@@ -97,3 +97,64 @@ def test_plotext_fallback_reports_error(monkeypatch):
     assert "Chart fallback:" in output
     assert "AttributeError" in output
     assert mon.chart_backend=="builtin"
+
+
+def test_refresh_rate_config(monkeypatch):
+    monkeypatch.setenv("SOCIALEXEC_UI_HZ","12")
+    assert RuntimeMonitor("test",[]).refresh_hz == 12
+    monkeypatch.setenv("SOCIALEXEC_UI_HZ","nan")
+    assert RuntimeMonitor("test",[]).refresh_hz == 8
+    monkeypatch.setenv("SOCIALEXEC_UI_HZ","1000")
+    assert RuntimeMonitor("test",[]).refresh_hz == 20
+
+
+def test_bounded_session_history_preserves_tokens_and_limits():
+    mon=RuntimeMonitor("test",[])
+    for i in range(5000):
+        mon._record_history(mon.started+i*5, 7, i%300==0)
+    bins,limited,span=mon._history_bins(mon.started+5000*5)
+    assert len(mon.history)<=512
+    assert len(bins)<=24
+    assert sum(bins)==35000
+    assert limited and max(limited)<len(bins)
+    assert span>=25000
+
+
+@pytest.mark.parametrize("width,height",[(80,24),(90,20),(120,30),(160,30),(240,30),(240,50)])
+def test_responsive_dashboard_fits_terminal(monkeypatch,width,height):
+    from socialrsi.runtime import monitor
+    monkeypatch.setattr(monitor,"_plt",None)
+    monkeypatch.setenv("SOCIALEXEC_UI_ASCII","0")
+    mon=RuntimeMonitor("test",[])
+    output=render(mon,width=width,height=height,count=24)
+    assert len(output.splitlines())<=height
+    assert "completed, 60s" in output
+    assert "UI 8 Hz" in output or "UI 8" in output
+    if width>=160:
+        assert "Completed (30s)" in output
+
+
+def test_live_render_thread_uses_latest_snapshot(monkeypatch):
+    import threading
+    from socialrsi.runtime import monitor
+    mon=RuntimeMonitor("test",[])
+    called=threading.Event()
+    frames=[]
+    class FakeLive:
+        def start(self):
+            pass
+        def stop(self):
+            pass
+    monkeypatch.setattr(mon,"_safe_update",lambda *args:(frames.append(args),called.set()))
+    mon.live=FakeLive()
+    mon._render_thread=threading.Thread(target=mon._render_loop)
+    mon._render_thread.start()
+    try:
+        mon.update({"active":1},{"input_tokens":0,"output_tokens":0},0,None,
+                   balance={},token_limit=None)
+        assert called.wait(2)
+        assert frames[-1][0]["active"]==1
+    finally:
+        mon._render_stop.set()
+        mon._render_thread.join(2)
+    assert not mon._render_thread.is_alive()

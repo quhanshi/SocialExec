@@ -100,3 +100,17 @@ Targeted engineering recheck of the three Screen12 episodes that previously publ
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --scenarios h_l_audit_sample_truncation__q14rec1 r_ib_promptB__lcbhard_0__dsns2k4 r_ib_promptB__lcbhard_1__dsns1k4 --arms exec --run-id p17_publish_recheck --max-balance-drop 5 --concurrency 3 --max-concurrency 3 --docker-concurrency 3
 
 This outcome-selected subset is a regression recheck, not a new efficacy sample. Use a new run ID. Do not retroactively replace Screen12 scores; prior transcripts lack some historical publication bytes. See docs/research_focus.md for the current research objective.
+
+
+## Wide dashboard and refresh rate
+
+The supplied monitor_ui_v2.patch is integrated with bounded session history,
+responsive two-column layout and explicit completed-output throughput labels.
+The UI is redrawn on its own thread at 8 Hz by default, with expensive chart
+rendering cached for one second. Scheduler polling, model calls and balance
+polling are unchanged. Set SOCIALEXEC_UI_HZ to a number from 1 to 20
+(e.g. PowerShell: `$env:SOCIALEXEC_UI_HZ = "12"`). The terminal may render
+more slowly depending on width and output cost; the target is not an FPS
+guarantee. The session chart restarts after process resume; total experiment
+progress and balance remain persistent. Both chart and per-episode bars measure
+completed output tokens, not live generation speed. No Docker image rebuild.
