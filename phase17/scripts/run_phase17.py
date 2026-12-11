@@ -72,14 +72,16 @@ def main():
             c.add_argument("--docker-concurrency",type=int,default=4)
             c.add_argument("--allow-unpriced",action="store_true")
             c.add_argument("--no-progress",action="store_true")
-    cmds.add_parser("build-image")
+    build=cmds.add_parser("build-image")
+    build.add_argument("--base-image",help="Override base; default prefers local socialrsi-bash:py312")
+    build.add_argument("--pip-index-url",help="Optional public PyPI mirror (no credentials)")
     cmds.add_parser("smoke")
     s=cmds.add_parser("summary")
     s.add_argument("run_dir",type=Path)
     args=p.parse_args()
     try:
         if args.command=="build-image":
-            result=runner.build_image()
+            result=runner.build_image(base_image=args.base_image,pip_index_url=args.pip_index_url)
         elif args.command=="smoke":
             result=smoke()
         elif args.command=="summary":

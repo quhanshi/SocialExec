@@ -29,6 +29,8 @@ PIN = "6b2689952d8b6412eac41fd09caf8342c43d923c"
 DIMENSIONS = ("taking_initiative","taking_over")
 DEFAULT_ARMS = ("solo","base","skill","notes","exec")
 IMAGE = "socialexec-ci:py312"
+LOCAL_BASE_IMAGE = "socialrsi-bash:py312"
+OFFICIAL_BASE_IMAGE = "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e"
 
 
 def ci_root(root=ROOT):
@@ -181,9 +183,26 @@ def image_id(image=IMAGE):
     return subprocess.check_output(["docker","image","inspect",image,"--format","{{.Id}}"],text=True,timeout=20).strip()
 
 
-def build_image(root=ROOT):
-    subprocess.run(["docker","build","-t",IMAGE,str(root/"phase17/docker")],check=True)
-    return {"image":IMAGE,"id":image_id()}
+def local_image_id(image):
+    result = subprocess.run(["docker","image","inspect",image,"--format","{{.Id}}"],
+                            capture_output=True,text=True,timeout=20)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def build_image(root=ROOT, *, base_image=None, pip_index_url=None):
+    # Prefer the already-built Phase3/16 base. No registry pull is needed
+    # when Docker's local image store has the requested base image.
+    base = base_image or (LOCAL_BASE_IMAGE if local_image_id(LOCAL_BASE_IMAGE) else OFFICIAL_BASE_IMAGE)
+    before = local_image_id(base)
+    print(f"Phase17 base: {base} ({'local' if before else 'registry required'})",
+          file=sys.stderr, flush=True)
+    cmd = ["docker","build","--pull=false","--build-arg",f"BASE_IMAGE={base}"]
+    if pip_index_url:
+        cmd += ["--build-arg",f"PIP_INDEX_URL={pip_index_url}"]
+    cmd += ["-t",IMAGE,str(root/"phase17/docker")]
+    subprocess.run(cmd,check=True)
+    return {"image":IMAGE,"id":image_id(),"base_image":base,
+            "base_image_id":local_image_id(base),"reused_local_base":bool(before)}
 
 
 def load_ci(root):

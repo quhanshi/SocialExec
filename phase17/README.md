@@ -25,7 +25,11 @@ Restore external/collaborative-intelligence at 6b2689952d8b6412eac41fd09caf8342c
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py build-image
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py smoke
 
-Build uses pinned upstream Python/pytest dependencies. Smoke verifies native pytest copy-back, private refresh, staging isolation and explicit publication, without LLM calls. Engineering pilot: one scenario per dimension; use six arms including mirror_notes to separate sync effects:
+Build prefers the existing local socialrsi-bash:py312 image used by Phase3/16, otherwise it uses the official pinned Python base. Both require Python 3.12 and the exact upstream pytest dependency versions; a reused local base can have a different Python patch version. The resulting image ID is frozen in every run. To force the official base or use a public package mirror, pass --base-image or --pip-index-url to build-image. For example: 
+
+    uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py build-image --base-image socialrsi-bash:py312 --pip-index-url https://pypi.tuna.tsinghua.edu.cn/simple
+
+Reusing the base avoids Docker Hub downloads with the local Docker driver, but installing missing Python packages still requires package-index access. Smoke verifies native pytest copy-back, private refresh, staging isolation and explicit publication, without LLM calls. Engineering pilot: one scenario per dimension; use six arms including mirror_notes to separate sync effects:
 
     uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --run-id p17_pilot --limit-per-dimension 1 --arms solo base skill notes mirror_notes exec --max-budget-usd 10 --concurrency 8 --max-concurrency 24 --docker-concurrency 4
 
