@@ -91,13 +91,28 @@ class BillingProvider:
             raise RuntimeError(f"Balance query failed ({type(exc).__name__}, HTTP {status})") from None
         if not isinstance(body,dict) or lookup(body,self.extractor["error"]):
             raise ValueError("Balance endpoint returned an error or a non-object")
-        value=number(lookup(body,self.extractor["remaining"]))
+        remaining_path=self.extractor["remaining"]
+        remaining=lookup(body,remaining_path)
+        try:
+            value=number(remaining)
+        except ValueError as exc:
+            # Do not expose the raw response or credentials in diagnostics.
+            detail="missing/null" if remaining is None else type(remaining).__name__
+            if isinstance(remaining,str):
+                detail += " (empty)" if not remaining.strip() else " (not a finite decimal)"
+            raise ValueError(f"Invalid remaining balance at JSON field {remaining_path!r}: {detail}; {exc}") from None
         unit=lookup(body,self.extractor["unit"]) or self.unit_fallback
         if not isinstance(unit,str) or not unit.strip():
-            raise ValueError("Balance endpoint did not provide a currency/quota unit")
+            raise ValueError(f"Missing/invalid unit at JSON field {self.extractor['unit']!r}; configure billing.unit_fallback only if the unit is known")
+        # quota is display metadata, not the budget authority. Match the
+        # original extractor's optional finite-number semantics.
         quota=lookup(body,self.extractor["quota"])
+        try:
+            quota_value=number(quota) if quota is not None else None
+        except ValueError:
+            quota_value=None
         mode=lookup(body,self.extractor["mode"])
-        return BalanceReading(value,unit.strip(),number(quota) if quota is not None else None,
+        return BalanceReading(value,unit.strip(),quota_value,
                               str(mode) if mode is not None else None)
 
 

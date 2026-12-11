@@ -133,3 +133,22 @@ def test_missing_cost_does_not_stop_batch(tmp_path):
         initial_concurrency=1,max_concurrency=1,show_progress=False)
     assert result["state"]=="completed"
     assert result["usage"]["unpriced_successes"]==2
+
+
+@pytest.mark.parametrize("quota",["unlimited","",None,"NaN",False,{},[]])
+def test_optional_quota_does_not_block_valid_balance(monkeypatch,quota):
+    real_client=httpx.Client
+    monkeypatch.setattr(httpx,"Client",lambda **kw:real_client(transport=httpx.MockTransport(
+        lambda _:httpx.Response(200,json={"remaining":"98.125","unit":"USD","quota":quota})),**kw))
+    provider=BillingProvider(url="https://mock.invalid/v1/usage",api_key="test-key")
+    assert provider.read()==BalanceReading(Decimal("98.125"),"USD",None,None)
+
+
+@pytest.mark.parametrize("remaining",[None,"","unlimited","NaN",False,{},[]])
+def test_invalid_remaining_still_fails_closed(monkeypatch,remaining):
+    real_client=httpx.Client
+    monkeypatch.setattr(httpx,"Client",lambda **kw:real_client(transport=httpx.MockTransport(
+        lambda _:httpx.Response(200,json={"remaining":remaining,"unit":"USD","quota":"100"})),**kw))
+    provider=BillingProvider(url="https://mock.invalid/v1/usage",api_key="test-key")
+    with pytest.raises(ValueError,match="Invalid remaining balance at JSON field 'remaining'"):
+        provider.read()
