@@ -1052,27 +1052,41 @@ class RuntimeMonitor:
             row2_l.append(" ")
             row2_l.append_text(_pill_group(alert_segs, bg="#f38ba8"))
 
-        row2 = row2_l
+        def _build_cap_meta(compact=False):
+            m = Text()
+            m_sep = " · " if self.nerd else " | "
+            m.append("cap " if compact else "token cap ", style="dim")
+            m.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
+            if balance.get("updated_at") is not None:
+                age = max(0, time.time() - balance["updated_at"])
+                m.append(f"{m_sep}{age:.0f}s" if compact else f"{m_sep}checked {age:.0f}s ago", style="dim")
+            return m
 
-        # Row 3: token cap / checked age on left; token usage pill on right
-        row3_l = Text()
-        compact_r3 = left_hdr_w < 76
-        r3_sep = " · " if compact_r3 and self.nerd else (" | " if compact_r3 else sep_dot)
-        row3_l.append("cap " if compact_r3 else "token cap ", style="dim")
-        row3_l.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
-        if balance.get("updated_at") is not None:
-            age = max(0, time.time() - balance["updated_at"])
-            row3_l.append(f"{r3_sep}checked {age:.0f}s ago", style="dim")
-
-        row3_r = self._render_token_usage(usage)
-        row3 = _justify_pair(row3_l, row3_r, left_hdr_w)
+        token_pill = self._render_token_usage(usage)
+        meta_full = _build_cap_meta(compact=False)
+        meta_compact = _build_cap_meta(compact=True)
 
         header_left = Text()
         header_left.append_text(row1)
-        header_left.append("\n")
-        header_left.append_text(row2)
-        header_left.append("\n")
-        header_left.append_text(row3)
+        if two_col:
+            # Blank line below progress bar so header breathes; pair status pills + cap/checked on row 3
+            if len(row2_l.plain) + 1 + len(meta_full.plain) <= left_hdr_w:
+                header_left.append("\n\n")
+                header_left.append_text(_justify_pair(row2_l, meta_full, left_hdr_w, min_gap=1))
+            elif len(row2_l.plain) + 1 + len(meta_compact.plain) <= left_hdr_w:
+                header_left.append("\n\n")
+                header_left.append_text(_justify_pair(row2_l, meta_compact, left_hdr_w, min_gap=1))
+            else:
+                header_left.append("\n")
+                header_left.append_text(row2_l)
+                header_left.append("\n")
+                header_left.append_text(meta_compact)
+        else:
+            header_left.append("\n\n" if height >= 24 else "\n")
+            header_left.append_text(row2_l)
+            header_left.append("\n")
+            meta_narrow = meta_compact if left_hdr_w < 76 else meta_full
+            header_left.append_text(_justify_pair(meta_narrow, token_pill, left_hdr_w))
         if balance.get("error"):
             header_left.append("\nBalance query: " + str(balance["error"]), style="bold red")
 
@@ -1250,8 +1264,19 @@ class RuntimeMonitor:
             chart_h = 8 if (rem_after_budget >= 20 or (rem_after_budget >= 16 and not logs)) else 6
             ch, c_span, c_bins = _get_chart(right_w, chart_h) if right_w >= 32 and rem_after_budget >= 8 else (None, elapsed_run, max(1, len(bins)))
             if ch is not None:
-                th_l = "\U000f012a Throughput" if self.nerd else "Throughput"
-                right.append(th_l + "\n", style="bold white")
+                th_l = Text("\U000f012a Throughput" if self.nerd else "Throughput", style="bold white")
+                if len(th_l.plain) + 1 + len(token_pill.plain) <= right_w:
+                    right.append_text(_justify_pair(th_l, token_pill, right_w, min_gap=1))
+                else:
+                    compact_tok = Text()
+                    compact_tok.append(f"↓ {_fmt_tokens(usage.get('input_tokens', 0))} in", style="bold #89b4fa")
+                    compact_tok.append(" │ " if self.nerd else " | ", style="dim")
+                    compact_tok.append(f"↑ {_fmt_tokens(usage.get('output_tokens', 0))} out", style="bold #a6e3a1")
+                    if len(th_l.plain) + 1 + len(compact_tok.plain) <= right_w:
+                        right.append_text(_justify_pair(th_l, compact_tok, right_w, min_gap=1))
+                    else:
+                        right.append_text(th_l)
+                right.append("\n")
                 right.append_text(ch)
                 if self.chart_error:
                     right.append(
