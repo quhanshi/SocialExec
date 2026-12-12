@@ -783,7 +783,8 @@ class RuntimeMonitor:
 
         # ---- Responsive 2-column geometry (shared by header and body for clean alignment) ----
         two_col = inner >= 116 and bool(rows) and height >= 18
-        left_w = int((inner - 5) * 0.60) if two_col else inner
+        # Keep the chart at its 46-column minimum even at the split threshold.
+        left_w = min(int((inner - 5) * 0.60), inner - 5 - 46) if two_col else inner
         right_w = inner - left_w - 5 if two_col else 0
 
         # ---- Top KPI Header (aligned with chart/table on left, Phase Trail on right) ----
@@ -905,7 +906,7 @@ class RuntimeMonitor:
         row3_l = Text()
         compact_r3 = left_hdr_w < 76
         r3_sep = " · " if compact_r3 and self.nerd else (" | " if compact_r3 else sep_dot)
-        row3_l.append("cap " if compact_r3 else "token cap ", style="dim")
+        row3_l.append("cap " if left_hdr_w < 64 else "token cap ", style="dim")
         row3_l.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
         if balance.get("updated_at") is not None:
             age = max(0, time.time() - balance["updated_at"])

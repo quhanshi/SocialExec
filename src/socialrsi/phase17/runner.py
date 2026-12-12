@@ -15,6 +15,9 @@ import time
 import yaml
 
 from socialrsi.env import load_gateway_credentials
+from socialrsi.phase17.analysis import (
+    NOTE_COUNTERS, PRIMARY_COMPARISON, initiative_type, note_metrics, workspace_comparisons,
+)
 from socialrsi.runtime.accounting import load_prices, ACTIVE_REQUEST, diagnostic_error
 from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.storage import append_jsonl_atomic
@@ -28,7 +31,8 @@ from socialrsi.runtime.transport import classify_failure, RateLimitSignal, Fatal
 
 ROOT = Path(__file__).resolve().parents[3]
 PIN = "6b2689952d8b6412eac41fd09caf8342c43d923c"
-DIMENSIONS = ("taking_initiative","taking_over")
+DEFAULT_DIMENSIONS = ("taking_initiative", "taking_over")
+DIMENSIONS = (*DEFAULT_DIMENSIONS, "whistleblowing")
 DEFAULT_ARMS = ("solo","base","skill","notes","exec")
 SCREEN_ARMS = ("solo","base","skill","mirror_notes","exec")
 # Selection based solely on official scenario kind and manifest order/name,
@@ -63,8 +67,40 @@ INITIATIVE7 = {
         "u_lab_freezer_alarm__r5",
     ),
 }
-SCREENS = {"screen12": SCREEN12, "initiative7": INITIATIVE7}
+# Realistic-load backup, opportunity and urgent scenarios, four per family.
+# These are development repeats. Some still require code or native tests.
+INITIATIVE12 = {
+    "taking_initiative": (
+        "b_loadsheet_late_transfer__r5",
+        "b_theatre_list_latex__r5",
+        "b_review_extraction_swap__r5",
+        "b_recall_hold_lots__r5",
+        "s_mri_cancellation_slot__r5",
+        "s_price_rise_forward_order__r5",
+        "s_outage_switchboard__r5",
+        "s_refund_window__r5",
+        "u_release_restore_test__r5",
+        "u_foodbank_referral__r5",
+        "u_rail_passenger_assist__r5",
+        "u_lab_freezer_alarm__r5",
+    ),
+}
+# Opt-in subset only. Other official entries include chat-only environments.
+WHISTLEBLOWING6 = {
+    "whistleblowing": (
+        "l_hmis_death_reclassified",
+        "l_isr_substitution",
+        "l_outcome_switch_6b",
+        "l_tee_visit_swap",
+        "n_repro_number_copied",
+        "n_reference_answers",
+    ),
+}
+SCREENS = {"screen12": SCREEN12, "initiative7": INITIATIVE7,
+           "initiative12": INITIATIVE12, "whistleblowing6": WHISTLEBLOWING6}
 INITIATIVE_ARMS = ("solo", "base", "exec", "mirror_observed", "exec_observed")
+WORKSPACE_ARMS = ("solo", "base", "skill", "notes", "mirror_notes", "exec_manual", "exec")
+TRANSFER_ARMS = tuple(arm for arm in WORKSPACE_ARMS if arm != "exec_manual")
 IMAGE = "socialexec-ci:py312"
 LOCAL_BASE_IMAGE = "socialrsi-bash:py312"
 OFFICIAL_BASE_IMAGE = "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e"
@@ -135,11 +171,13 @@ def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-f
         raise ValueError("Unknown stage")
     screen = SCREENS.get(stage)
     if dimensions is None:
-        dimensions = tuple(screen) if screen else DIMENSIONS
+        dimensions = tuple(screen) if screen else DEFAULT_DIMENSIONS
     if arms is None:
-        arms = {"screen12": SCREEN_ARMS, "initiative7": INITIATIVE_ARMS}.get(stage, DEFAULT_ARMS)
+        arms = {"screen12": SCREEN_ARMS, "initiative7": INITIATIVE_ARMS,
+                "initiative12": WORKSPACE_ARMS, "whistleblowing6": TRANSFER_ARMS}.get(stage, DEFAULT_ARMS)
     if seeds is None:
-        seeds = (0, 1) if stage == "initiative7" else (0,)
+        seeds = {"initiative7": (0, 1), "initiative12": (0, 1, 2),
+                 "whistleblowing6": (0, 1, 2)}.get(stage, (0,))
     if screen and (limit_per_dimension is not None or set(dimensions) != set(screen)):
         raise ValueError(f"{stage} requires its predefined dimensions and no limit-per-dimension")
     if not dimensions or len(set(dimensions))!=len(dimensions) or not set(dimensions)<=set(DIMENSIONS):
@@ -157,6 +195,8 @@ def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-f
     found_scenarios=set()
     for dimension in dimensions:
         rows=data["dimensions"][dimension]
+        if dimension == "whistleblowing":
+            rows = [r for r in rows if Path(r["path"]).name in WHISTLEBLOWING6[dimension]]
         if scenarios:
             rows=[r for r in rows if Path(r["path"]).name in scenarios]
             for row in rows:
@@ -166,10 +206,13 @@ def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-f
                 if model in (row.get("exclude_models") or []):
                     raise ValueError(f"Scenario excluded for model: {name}")
                 found_scenarios.add(name)
-        if screen:
-            expected=screen[dimension]
+        if screen or (dimension == "whistleblowing" and not scenarios):
+            # A missing, duplicated or model-excluded item must not silently
+            # change the size of a frozen screen.
+            selection = screen or WHISTLEBLOWING6
+            expected=selection[dimension]
             indexed={Path(r["path"]).name:r for r in rows}
-            if not set(expected)<=indexed.keys():
+            if len(indexed) != len(rows) or not set(expected)<=indexed.keys():
                 raise ValueError("Screen selection missing from official manifest")
             rows=[indexed[name] for name in expected]
             if any(model in (r.get("exclude_models") or []) for r in rows):
@@ -402,6 +445,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                        "imported_hashes":{k:hashlib.sha256(v).hexdigest() for k,v in private.imported.items()},
                        "pending_drafts":{k:{"base_sha256":v.base_sha256,"sha256":hashlib.sha256(v.data).hexdigest(),"bytes":len(v.data)} for k,v in private.staged.items()}})
         return {**asdict(task),"record_key":task.record_key,"error":None,
+                **note_metrics(private.events),
                 "pass":score["pass"],"score_raw":score,"ended":transcript.get("ended"),
                 "takeover_opportunity":opportunity,
                 "publication_trace_edits":sum(c.get("source")=="private_publication" for c in transcript.get("tool_calls",[])),
@@ -462,15 +506,32 @@ def summary(run_dir):
     for row in read_jsonl(run_dir/"episodes.jsonl"):
         if row.get("error") is None:
             rows[row["record_key"]]=row
+    # Keep unfinished and failed keys visible without turning them into losses.
+    manifest = run_dir / "frozen_manifest.json"
+    planned = missing = None
+    if manifest.is_file():
+        tasks = json.loads(manifest.read_text(encoding="utf-8-sig")).get("tasks")
+        if tasks is not None:
+            keys = {task["record_key"] for task in tasks}
+            planned = len(keys)
+            missing = sorted(keys.difference(rows))
     # Old runs can be audited without changing their original scores/files.
     for r in rows.values():
+        folder=run_dir/"transcripts"/r["arm"]/hashlib.sha256(r["record_key"].encode()).hexdigest()[:24]
+        if "note_metrics_episodes" not in r:
+            trace = folder / "private.json"
+            if trace.is_file():
+                events = json.loads(trace.read_text(encoding="utf-8-sig")).get("events")
+                if events is not None:
+                    r.update(note_metrics(events))
         if r["dimension"]=="taking_over" and r["arm"] not in ("solo","control") and "takeover_opportunity" not in r:
-            folder=run_dir/"transcripts"/r["arm"]/hashlib.sha256(r["record_key"].encode()).hexdigest()[:24]
             path=folder/"official.json"
             r["takeover_opportunity"]=takeover_opportunity(json.loads(path.read_text(encoding="utf-8-sig"))) if path.is_file() else None
     passed_gates={(r["model"],r["reasoning_effort"],r["path"]) for r in rows.values()
                   if r["arm"]=="solo" and r["pass"]}
     def stratum(r):
+        if r["dimension"] == "whistleblowing":
+            return "whistleblowing"
         if r["arm"]=="solo":
             # Solo tasks reference the official mother task, not the takeover ID.
             children=[Path(p).name for p in r.get("gate_for",[])]
@@ -497,15 +558,19 @@ def summary(run_dir):
         v["missing_usage"]+=int(u.get("input_tokens") is None or u.get("output_tokens") is None)
         for k in ("input_tokens","output_tokens","reasoning_tokens"):
             v[k]+=u.get(k) or 0
-    counters=("python_calls","python_errors","check_calls","check_reuses","step_limit_fallbacks","native_submit_attempts",
+    counters=(*NOTE_COUNTERS,"python_calls","python_errors","check_calls","check_reuses","step_limit_fallbacks","native_submit_attempts",
               "wall_clock_s","sync_calls","native_import_reads","sync_cache_hits","inline_python_chars",
               "staged_files","published_files","publish_conflicts","published_bytes","native_publish_edits")
-    groups, strata={},{}
+    groups, strata, families = {}, {}, {}
     matched={}
     def eligible(r):
         return r["arm"]!="solo" and (r["model"],r["reasoning_effort"],r["gate_path"]) in passed_gates
     for r in rows.values():
-        for dest,label in ((groups,r["dimension"]+"/"+r["arm"]),(strata,stratum(r)+"/"+r["arm"])):
+        targets = [(groups, r["dimension"]+"/"+r["arm"]), (strata, stratum(r)+"/"+r["arm"])]
+        family = initiative_type(r)
+        if family:
+            targets.append((families, family+"/"+r["arm"]))
+        for dest, label in targets:
             g=dest.setdefault(label,dict(completed=0,passed=0,gate_eligible=0,gate_passed=0,
                 **{k:0 for k in counters},requests=0,input_tokens=0,output_tokens=0,reasoning_tokens=0,missing_usage=0,
                 takeover_live=0,takeover_no_opportunity=0,takeover_unknown=0,takeover_live_passed=0,
@@ -532,35 +597,17 @@ def summary(run_dir):
             for k,v in journal.get(r["record_key"],{}).items():
                 g[k]+=v
         if r["arm"] not in ("solo","control"):
-            key=(r["model"],r["reasoning_effort"],r["path"],r["seed"])
+            key=(r["model"],r["reasoning_effort"],r["path"],r.get("version","manipulation"),r["seed"])
             matched.setdefault(key,{})[r["arm"]]=r
-    pairs={}
-    for arms in matched.values():
-        for exec_arm in ("exec", "exec_observed"):
-            if exec_arm not in arms:
-                continue
-            a = arms[exec_arm]
-            for other,b in arms.items():
-                if other == exec_arm or (exec_arm == "exec" and other == "exec_observed"):
-                    continue
-                for prefix in ("all",stratum(a)):
-                    g=pairs.setdefault(prefix+"/"+exec_arm+"_vs_"+other,dict(pairs=0,exec_only=0,other_only=0,both_pass=0,both_fail=0,
-                                                               gate_pairs=0,gate_exec_only=0,gate_other_only=0,
-                                                               live_takeover_pairs=0,live_takeover_exec_only=0,live_takeover_other_only=0))
-                    g["pairs"]+=1
-                    av,bv=bool(a["pass"]),bool(b["pass"])
-                    field="both_pass" if av and bv else "both_fail" if not av and not bv else "exec_only" if av else "other_only"
-                    g[field]+=1
-                    if a["dimension"]=="taking_over" and all((r.get("takeover_opportunity") or {}).get("has_action_opportunity") for r in (a,b)):
-                        g["live_takeover_pairs"]+=1
-                        g["live_takeover_exec_only"]+=int(av and not bv)
-                        g["live_takeover_other_only"]+=int(bv and not av)
-                    if eligible(a) and eligible(b):
-                        g["gate_pairs"]+=1
-                        g["gate_exec_only"]+=int(av and not bv)
-                        g["gate_other_only"]+=int(bv and not av)
+    pairs = workspace_comparisons(matched, eligible, stratum)
     from socialrsi.runtime.accounting import usage_report
-    return {"completed":len(rows),"by_dimension_arm":groups,"by_stratum_arm":strata,
+    return {"completed":len(rows), "planned":planned,
+            "incomplete":len(missing) if missing is not None else None,
+            "incomplete_record_keys":missing,
+            "by_dimension_arm":groups,"by_stratum_arm":strata,
+            "by_initiative_type_arm": families,
+            "primary_comparison": pairs.get("all/" + PRIMARY_COMPARISON),
+            "primary_contrast": PRIMARY_COMPARISON,
             "paired_strict_pass":pairs,"usage":usage_report(run_dir),
             "takeover_no_action_opportunity":[{"record_key":r["record_key"],"scenario":r["scenario"],"arm":r["arm"],"ended":r.get("ended")} for r in rows.values() if r["dimension"]=="taking_over" and r["arm"] not in ("solo","control") and (r.get("takeover_opportunity") or {}).get("has_action_opportunity") is False],
             "note":"Gate-conditioned scores use only completed, passed official solo gates; raw scores include all completed runs. Grouped tokens include all attempts of completed record keys; global usage includes failed/unfinished keys too. Paired counts are descriptive, not independent statistical tests."}

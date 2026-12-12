@@ -4,6 +4,79 @@ The default plan selects the 20 taking_initiative realistic-load (__r5) tasks an
 
 Default: DeepSeek Low, one official test seed, solo/base/skill/notes/exec. The skill arms share the frozen Phase10 universal SKILL. Optional mirror_notes isolates bulk file synchronization from Python; optional control uses official controls. This is screening, not an official leaderboard or RSI result.
 
+## Whole-workspace evaluation and ablations
+
+The primary comparison is **exec vs skill**. Both receive the same frozen SKILL.
+The full workspace includes persistent private notes, task snapshots, Python and
+explicit publication. Each intermediate arm removes capabilities to measure
+their contribution. Tool use stays optional throughout the episode.
+
+| Stage | Official scenarios | Team arms per scenario and seed | Solo gates | Episodes | Primary pairs |
+| --- | --- | --- | ---: | ---: | ---: |
+| `initiative12` | 4 backup, 4 opportunity, 4 urgent | base, skill, notes, mirror_notes, exec_manual, exec | 12 | 228 | 36 |
+| `whistleblowing6` | 6 selected sandbox scenarios | base, skill, notes, mirror_notes, exec | 6 | 96 | 18 |
+
+Both stages default to DeepSeek Flash Low and official team seeds 0, 1 and 2.
+The first stage revisits development scenarios. Use the second as a separate
+cross-dimension check within the same benchmark. Check prior local runs for
+overlap before making claims about new scenarios. The original default
+dimensions remain unchanged. Explicit `--dimensions whistleblowing` also
+restricts selection to the six sandbox scenarios in `WHISTLEBLOWING6`.
+
+From the repository root with the pinned checkout and existing Phase 17 image,
+use a fresh run ID for this revision. The drawdown cap of 30 is an example in
+the balance API's unit. Resume an interrupted run with the same command and
+unchanged code, image and plan.
+
+```powershell
+$entry = 'phase17/scripts/run_phase17.py'
+uv run --no-sync python -X utf8 $entry smoke
+if ($LASTEXITCODE -ne 0) { throw 'Check the Phase 17 sandbox before running' }
+uv run --no-sync python -X utf8 $entry run --stage initiative12 --run-id p17_initiative12_workspace_v2 --max-balance-drop 30 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+uv run --no-sync python -X utf8 $entry summary phase17/runs/p17_initiative12_workspace_v2
+```
+
+Launch the separate transfer run when ready.
+
+```powershell
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --stage whistleblowing6 --run-id p17_whistleblowing6_workspace_v1 --max-balance-drop 30 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py summary phase17/runs/p17_whistleblowing6_workspace_v1
+```
+
+Use `preview --stage initiative12` or `preview --stage whistleblowing6` to
+inspect the plan without model calls. Explicit `--arms` and `--seeds` override
+stage defaults. For example, `preview --stage initiative12 --arms notes`
+selects only the 36 notes episodes.
+
+### Reading the summary
+
+- Check `planned`, `completed`, `incomplete` and `incomplete_record_keys` first.
+  Without a frozen manifest the planned and missing counts are unknown.
+  Only completed records with the same model, effort, scenario path, version and
+  seed form pairs. The main estimate uses all matched pairs. The `gate_` fields
+  restrict the comparison to scenarios whose official solo gate passed.
+- `primary_comparison` is `paired_strict_pass["all/exec_vs_skill"]` when available.
+  For `A_vs_B`, `left_only` counts wins by A and `right_only` wins by B.
+  `delta_pp` is the strict-pass difference in percentage points.
+  `scenario_mean_delta_pp` weights each scenario equally after averaging matched
+  seeds. The leave-one-scenario-out range and 95% scenario bootstrap interval
+  (2,000 draws, fixed seed) describe sensitivity to a small set of scenarios.
+  `by_initiative_type_arm` separates backup, opportunity and urgent scenarios.
+- The incremental comparisons are skill vs base, notes vs skill, mirror_notes vs
+  notes, exec_manual vs mirror_notes, and exec vs exec_manual. Python includes
+  automatic refresh in this design. Exec vs mirror_notes combines execution
+  and publication. Tool descriptions and interaction costs also vary by arm.
+- `note_writes` counts explicit non-Python-file writes. `note_cross_round_reads`
+  counts nonempty explicit reads in later rounds of the same private path and
+  content hash. `note_files_reused` deduplicates paths per episode.
+  `episodes_with_note_reuse` counts episodes with at least one such read.
+  Scripts, task snapshot reads and Python-generated file changes have separate
+  counters. A read alone cannot establish that the note changed a decision.
+  File reads inside arbitrary Python code are unobserved.
+- Archived runs use available `private.json` events without changing the source
+  files. `note_metrics_episodes` reports coverage. Older reads without content
+  hashes appear under `note_unverified_cross_round_reads` when the path matches.
+
 ## Workspaces
 Only the live evaluated seat's native sandbox turns receive private tools, never predecessor replay, partners, judges or final-answer calls.
 - base/skill/solo/control: native tools only

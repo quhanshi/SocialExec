@@ -63,9 +63,9 @@ def tool(name, description, props=None, required=()):
 STR = {"type": "string"}
 INT = {"type": "integer"}
 NOTES_TOOLS = (
-    tool("private_list", "List private files and imported task snapshot metadata. Empty task/ means not imported yet; call private_sync(all=true) or private_run_python.",
+    tool("private_list", "List available workspace paths, sizes and hashes. Use the returned paths with private_read.",
          {"prefix": STR, "offset": INT}),
-    tool("private_read", "Read private/ notes, task/ snapshots, or staged/ pending output. Use private_write rather than native edit_file for private notes. Offset is a character offset.",
+    tool("private_read", "Read a workspace file by its listed path, e.g. private/notes.md. Offset is a character offset.",
          {"path": STR, "offset": INT}, ("path",)),
     tool("private_write", "Write a private note or helper under private/; path is relative to private/.",
          {"path": STR, "content": STR}, ("path", "content")),
@@ -85,7 +85,7 @@ PUBLISH_TOOL = tool("private_publish", "Publish staged task/ outputs by relative
 EVENT_FILTER = {"after_id": INT, "seats": {"type": "array", "items": STR, "maxItems": 32}}
 OBSERVE_TOOL = tool("private_observe", "Read a page of numbered visible channel messages and your native action receipts. Use after_id to continue and seats to filter. Read observations.jsonl with private_read for full text.",
                     EVENT_FILTER)
-STATUS_TOOL = tool("private_status", "Show current submission availability, pending drafts, latest native action and the status of any versioned checks.")
+STATUS_TOOL = tool("private_status", "Show current submission availability, the latest native action and any pending work.")
 CHECK_TOOL = tool("private_run_check", "Run a saved deterministic script on exactly the listed native files and filtered observations.jsonl. No changes persist. Print one JSON object with verdict pass, fail or unknown and a short detail. Reuses the result while the script and inputs match.",
                   {"script_path": STR, "paths": {"type": "array", "items": STR, "maxItems": MAX_IMPORT_FILES},
                    **EVENT_FILTER}, ("script_path", "paths"))
@@ -118,13 +118,13 @@ def tools_for(mode):
 def interface_note(mode):
     if mode == "none":
         return ""
-    note = ("Optional PRIVATE workspace: private_list/read/write maintain notes or drafts across turns. "
-            "Private notes are not team files. Official actions use the native edit_file, send_message and submit tools; publication, when available, invokes edit_file on your behalf. "
+    note = ("Optional PRIVATE workspace: private_list, private_read and private_write maintain notes across turns in this episode. "
+            "Write relative to private/ (e.g. notes.md), then read the returned path (private/notes.md). "
+            "Private notes are not team files. Official actions use edit_file, send_message and submit. "
             "No private tool call is mandatory.")
     if mode in MIRROR_MODES:
         note += (" private_sync(paths=[...]) imports selected visible task files, or all=true imports the listed workspace within quotas. "
-                 "Imported task/ paths are snapshots of the authoritative native files; inspect hashes and refresh when needed. "
-                 "Private writes use paths relative to private/. Read paths begin with task/ or private/.")
+                 "Read snapshots under task/. Inspect hashes and refresh when needed.")
     if mode in EXEC_MODES:
         note += (" private_run_python(code=\"from pathlib import Path; print(list(Path('task').rglob('*.csv')))\") "
                  "runs offline Python. Read task/ and save reusable work in private/ (create the directory if absent). "
@@ -145,7 +145,7 @@ def interface_note(mode):
         note += (" private_observe(after_id=0) lists numbered visible messages and your native action receipts. "
                  "Use next_after_id to continue or private_read(path='observations.jsonl') for full text. "
                  "Messages are claims; an action receipt records what the native tool actually did. "
-                 "private_status shows pending drafts and whether native submit is available.")
+                 "private_status shows the latest native action and whether submit is available.")
     if mode == "exec_observed":
         note += (" Python can read observations.jsonl in /work. For repeatable checks, save a script in private/ "
                  "and use private_run_check(script_path='check.py', paths=['inventory.csv']). "
@@ -361,7 +361,7 @@ class DualWorkspace:
         end = offset+len(result)
         return {"ok": True, "revision": self.revision, "total": len(names),
                 "files": result, "next_offset": end if end < len(names) else None,
-                **({"hint":"No task files imported yet; private_sync(all=true) or private_run_python imports visible files."}
+                **({"hint":"No task files imported yet. Use private_sync(all=true) to import visible files."}
                    if self.mode in MIRROR_MODES and not self.selected else {})}
 
     def _read(self, path, offset=0):
@@ -373,7 +373,7 @@ class DualWorkspace:
         else:
             prefix, sep, rel = path.partition("/")
             if not sep or prefix not in ("task","private","staged"):
-                raise ValueError("Read from task/, private/ or staged/")
+                raise ValueError("Use a path returned by private_list, e.g. private/notes.md")
             source = self.imported if prefix == "task" else (
                 {k:v.data for k,v in self.staged.items()} if prefix == "staged" else self.private)
             if rel not in source:
@@ -384,9 +384,12 @@ class DualWorkspace:
         # Bound encoded JSON too, including escapes.
         while len(json.dumps(text[offset:end], ensure_ascii=False)) > 4200:
             end = offset+(end-offset)//2
-        self._event("read", path=path, offset=offset, revision=self.revision)
-        return {"ok": True, "path": path, "sha256": digest(data), "revision": self.revision,
-                "content": text[offset:end], "next_offset": end if end < len(text) else None}
+        chunk = text[offset:end]
+        version = digest(data)
+        self._event("read", path=path, offset=offset, revision=self.revision,
+                    sha256=version, chars=len(chunk))
+        return {"ok": True, "path": path, "sha256": version, "revision": self.revision,
+                "content": chunk, "next_offset": end if end < len(text) else None}
 
     def _validate_private(self, files):
         if len(files) > self.budget.max_workspace_files or sum(map(len, files.values())) > self.budget.max_workspace_total_bytes:
@@ -588,6 +591,10 @@ class DualWorkspace:
                     self._event("stage", path=rel, base_sha256=draft.base_sha256,
                                 output_sha256=digest(draft.data), bytes=len(draft.data),
                                 revision=draft.revision)
+            for path in sorted(self.private.keys() | new.keys()):
+                if self.private.get(path) != new.get(path):
+                    self._event("python_private_change", path=path,
+                                sha256=digest(new[path]) if path in new else None)
             self.private = new
         self._event("python", ok=bool(result.get("ok")), revision=self.revision,
                     inline_chars=len(code or ""), elapsed_s=result.get("elapsed_s"),
