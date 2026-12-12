@@ -232,3 +232,24 @@ def test_phase_trail_records_transitions_and_blinks_active(monkeypatch):
     Console(file=out_on, width=160, height=28, force_terminal=True, color_system="truecolor").print(p_on)
     Console(file=out_off, width=160, height=28, force_terminal=True, color_system="truecolor").print(p_off)
     assert out_on.getvalue() != out_off.getvalue()
+
+
+def test_turn_progress_renders_round_and_max_remaining_steps(monkeypatch):
+    monkeypatch.setenv("SOCIALEXEC_UI_ASCII", "0")
+    key = "p17::exec::m::low::benchmark/scenarios/s/a::cat::seed0"
+    mon = RuntimeMonitor("p17", [SimpleNamespace(record_key=key, arm="exec", scenario="scenario_a")])
+    mon.event(key, "turn_progress", round_no=2, max_rounds=5, step=3, max_steps=12)
+    assert mon.states[key]["turn"] == (2, 5, 3, 12)
+
+    snapshot = {
+        "completed": 0, "active": 1, "pending": 0, "errors": 0,
+        "retries": 0, "rate_limits": 0, "pools": {"g": {"target": 1, "paused": False}},
+    }
+    balance = {"initial": "100", "remaining": "99", "drawdown": "1", "limit": "10", "unit": "USD"}
+    usage = {"input_tokens": 1000, "output_tokens": 200}
+    rows = [("exec", "scenario_a", "STREAM", "evaluated", 0.1, 4, 200, 10.0, 20.0, ("STREAM",), mon.states[key]["turn"])]
+    panel = mon._render_dashboard(snapshot, usage, 0, None, balance, None, rows, [100]*4, set(), 20.0, [], 10.0, 160, 26)
+    out = io.StringIO()
+    Console(file=out, width=160, height=26, force_terminal=False, color_system=None).print(panel)
+    txt = out.getvalue()
+    assert "R2/5 ≤45" in txt
