@@ -81,8 +81,9 @@ def _nice_y_ticks(raw_peak, intervals=4):
     else:
         step = 10.0 * mag
     top = step * intervals
-    while top < target:
-        intervals += 1
+    if top < target - 1e-9:
+        # Keep exact interval count so vertical tick spacing stays uniform
+        step *= 2.0
         top = step * intervals
     positions = [round(step * i, 6) for i in range(intervals + 1)]
     labels = [_fmt_rate_tick(p) for p in positions]
@@ -669,7 +670,12 @@ class RuntimeMonitor:
         span = float(span_s) if span_s and span_s > 0 else float(n * 5)
         bin_w = max(0.5, span / n)
         ys = [b / bin_w for b in bins]
-        y_top, y_pos, y_lbl = _nice_y_ticks(max(ys, default=0.0), intervals=4)
+        y_span = max(2, height - 2)
+        if y_span % 2 == 0 and 2 <= y_span // 2 <= 4:
+            y_intervals = y_span // 2
+        else:
+            y_intervals = next((k for k in (3, 4, 2) if y_span % k == 0), 2)
+        y_top, y_pos, y_lbl = _nice_y_ticks(max(ys, default=0.0), intervals=y_intervals)
 
         self.chart_backend = "builtin"
         self.chart_error = None
@@ -713,10 +719,15 @@ class RuntimeMonitor:
         step_cols = max(1, avail // n)
         bar_w = max(1, step_cols - (1 if step_cols >= 3 else 0))
         gap_w = step_cols - bar_w
+        row_stride = plot_height // y_intervals if plot_height % y_intervals == 0 else 1
         for row in range(plot_height, 0, -1):
-            tick_val = y_top * row / plot_height
-            out.append(f"{_fmt_rate_tick(tick_val):>6} ", style="dim")
-            out.append("┤" if self.nerd else "|", style="bright_black")
+            if row % row_stride == 0:
+                tick_val = y_top * row / plot_height
+                out.append(f"{_fmt_rate_tick(tick_val):>6} ", style="dim")
+                out.append("┤" if self.nerd else "|", style="bright_black")
+            else:
+                out.append("       ", style="dim")
+                out.append("│" if self.nerd else "|", style="bright_black")
             for i, y in enumerate(ys):
                 fraction = max(0.0, min(1.0, y / (y_top / plot_height) - (row - 1)))
                 if self.nerd:
