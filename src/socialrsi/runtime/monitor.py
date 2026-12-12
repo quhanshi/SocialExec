@@ -4,6 +4,7 @@ import math
 import os
 import signal
 import sys
+import textwrap
 import threading
 import time
 
@@ -251,7 +252,7 @@ class RuntimeMonitor:
         self.recent = deque()
         self.history = {}
         self.history_step = 5.0
-        self.logs = deque(maxlen=3)
+        self.logs = deque(maxlen=12)
         self.interrupt_requested = False
         try:
             self.warn = max(1, float(os.environ.get("SOCIALEXEC_WARN_SECONDS", "30")))
@@ -516,9 +517,9 @@ class RuntimeMonitor:
             out.append("]", style="dim")
         return out
 
-    def _render_speed_gauge(self, avg_rate, scale_top, labels, bar_width, total_width=None):
+    def _render_speed_gauge(self, avg_rate, scale_top, labels, bar_width, total_width=None, readout_w=13):
         """3-line linear gradient speedometer with pointer and right-aligned readout."""
-        readout_w = 13
+        readout_w = max(13, int(readout_w))
         gap_w = 3
         if total_width is not None:
             bar_w = max(13, int(total_width) - readout_w - gap_w)
@@ -574,6 +575,90 @@ class RuntimeMonitor:
                     ticks[start + j] = ch
         out.append("".join(ticks), style="grey58" if self.nerd else "dim")
         out.append(f"{pad_gap}{unit_txt:>{readout_w}}", style="dim")
+        return out
+
+    def _budget_readout_lines(self, balance):
+        unit = balance.get("unit") or ""
+        rem_txt = _fmt_balance(balance.get("remaining"))
+        draw_txt = _fmt_balance(balance.get("drawdown"))
+        lim_txt = _fmt_balance(balance.get("limit"))
+        init_txt = _fmt_balance(balance.get("initial"))
+        l1 = f"Bal {rem_txt} {unit}".strip()
+        l2 = f"{draw_txt}/{lim_txt} {unit}".strip()
+        l3 = f"start {init_txt}" if balance.get("initial") is not None else "budget"
+        return l1, l2, l3
+
+    def _render_budget_gauge(self, balance, bar_width, total_width=None, readout_w=16):
+        """3-line linear gradient cost/budget gauge matching the speed gauge style."""
+        def _to_f(val):
+            try:
+                v = float(val)
+                return v if math.isfinite(v) else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        drawdown = max(0.0, _to_f(balance.get("drawdown")))
+        limit = max(0.0, _to_f(balance.get("limit")))
+        if limit > 0:
+            scale_top = limit
+            labels = [f"{(limit * k / 4):.1f}".rstrip("0").rstrip(".") for k in range(5)]
+        else:
+            scale_top, _, labels = _nice_y_ticks(max(drawdown, 1.0), intervals=4)
+
+        l1, l2, l3 = self._budget_readout_lines(balance)
+        readout_w = max(int(readout_w), len(l1), len(l2), len(l3))
+        gap_w = 3
+        if total_width is not None:
+            bar_w = max(13, int(total_width) - readout_w - gap_w)
+        else:
+            bar_w = max(13, int(bar_width))
+
+        ratio = max(0.0, min(1.0, drawdown / scale_top)) if scale_top > 0 else 0.0
+        pos = round(ratio * (bar_w - 1))
+        pad_gap = " " * gap_w
+
+        out = Text(no_wrap=True, overflow="crop")
+        # Line 1: sliding pointer + live remaining balance
+        out.append(" " * pos)
+        out.append("▼" if self.nerd else "v", style="bold white")
+        out.append(" " * (bar_w - 1 - pos))
+        out.append(f"{pad_gap}{l1:>{readout_w}}\n", style="bold green")
+
+        # Line 2: green -> yellow -> red gradient bar + drawdown/limit readout
+        for i in range(bar_w):
+            t = i / max(1, bar_w - 1)
+            if i == pos:
+                out.append("┃" if self.nerd else "|", style="bold white")
+            elif i < pos:
+                if self.nerd:
+                    out.append("█", style=_speed_grad_color(t, 1.0))
+                else:
+                    out.append("#", style="green" if t < 0.5 else "yellow" if t < 0.8 else "red")
+            else:
+                if self.nerd:
+                    out.append("█", style=_speed_grad_color(t, 0.28))
+                else:
+                    out.append("-", style="bright_black")
+
+        cost_style = f"bold {_speed_grad_color(ratio)}" if self.nerd else "bold cyan"
+        out.append(f"{pad_gap}{l2:>{readout_w}}\n", style=cost_style)
+
+        # Line 3: budget scale ticks + starting balance
+        ticks = [" "] * bar_w
+        n_lbl = len(labels)
+        for k, lbl in enumerate(labels):
+            idx = round(k * (bar_w - 1) / max(1, n_lbl - 1))
+            if k == 0:
+                start = 0
+            elif k == n_lbl - 1:
+                start = max(0, bar_w - len(lbl))
+            else:
+                start = max(0, min(bar_w - len(lbl), idx - len(lbl) // 2))
+            for j, ch in enumerate(lbl):
+                if 0 <= start + j < bar_w:
+                    ticks[start + j] = ch
+        out.append("".join(ticks), style="grey58" if self.nerd else "dim")
+        out.append(f"{pad_gap}{l3:>{readout_w}}", style="dim")
         return out
 
     def _chart(self, bins, limited, width, height=8, *, span_s=None):
@@ -761,6 +846,60 @@ class RuntimeMonitor:
         out.append(_truncate_middle(footer, width, not self.nerd), style="dim")
         return out
 
+    def _render_right_logs(self, logs, width, max_lines):
+        """Render recent errors/warnings in the right column below Thread Status."""
+        out = Text(no_wrap=True, overflow="crop")
+        if not logs or width < 24 or max_lines < 3:
+            return out
+
+        hdr_l = "\uf071 Logs" if self.nerd else "Logs"
+        hdr_r = f"{len(logs)}"
+        gap = max(1, width - len(hdr_l) - len(hdr_r))
+        out.append(hdr_l, style="bold #f9e2af" if self.nerd else "bold yellow")
+        out.append(" " * gap + hdr_r + "\n", style="dim")
+        out.append(("─" if self.nerd else "-") * width + "\n", style="bright_black")
+
+        budget = max_lines - 2
+        body_w = max(12, width - 2)
+        entries = []
+        def _compact_log(raw):
+            text = str(raw).strip()
+            parts = text.split(" ", 1)
+            if parts and "::" in parts[0] and parts[0].startswith(("p16::", "p17::")):
+                arm, scen = parse_record_key(parts[0])
+                scen = scen.rsplit("/", 1)[-1]
+                rest = f" {parts[1]}" if len(parts) > 1 else ""
+                return f"[{arm}] {scen}{rest}" if arm else f"{scen}{rest}"
+            return text
+
+        # Walk backwards from newest so the most recent errors are always visible
+        for msg in reversed(logs):
+            compact = _compact_log(msg)
+            wrapped = textwrap.wrap(compact, width=body_w, break_long_words=True, break_on_hyphens=False) or [""]
+            if len(wrapped) > 2:
+                wrapped = [wrapped[0], _truncate_middle(" ".join(wrapped[1:]), body_w, not self.nerd)]
+            if len(wrapped) > budget:
+                if budget >= 1:
+                    wrapped = [_truncate_middle(compact, body_w, not self.nerd)]
+                else:
+                    break
+            entries.append((str(msg), wrapped))
+            budget -= len(wrapped)
+            if budget <= 0:
+                break
+        entries.reverse()
+
+        for e_idx, (raw_msg, lines) in enumerate(entries):
+            is_err = any(tok in raw_msg.lower() for tok in ("failed", "error", "exception", "traceback"))
+            line_style = "#f38ba8" if (self.nerd and is_err) else ("#f9e2af" if self.nerd else "yellow")
+            for l_idx, ln in enumerate(lines):
+                prefix = ("• " if self.nerd else "- ") if l_idx == 0 else "  "
+                out.append(prefix, style="dim " + line_style if l_idx == 0 else "dim")
+                out.append(ln, style=line_style)
+                if not (e_idx == len(entries) - 1 and l_idx == len(lines) - 1):
+                    out.append("\n")
+        return out
+
     def _render_dashboard(
         self,
         snapshot,
@@ -798,14 +937,6 @@ class RuntimeMonitor:
             ("\U000f0954 " if self.nerd else "") + _fmt_duration(now - self.started),
             "bold #cdd6f4 on #313244",
             "#313244",
-        )
-        subtitle.append(" ")
-        subtitle.append_text(
-            self._pill(
-                f"{_fmt_balance(balance.get('drawdown'))}/{_fmt_balance(balance.get('limit'))} {balance.get('unit') or ''}".strip(),
-                "bold #1e1e2e on #a6e3a1",
-                "#a6e3a1",
-            )
         )
 
         # ---- Responsive 2-column geometry (shared by header and body for clean alignment) ----
@@ -921,12 +1052,7 @@ class RuntimeMonitor:
             row2_l.append(" ")
             row2_l.append_text(_pill_group(alert_segs, bg="#f38ba8"))
 
-        row2_r = Text()
-        row2_r.append("Bal " if left_hdr_w < 84 else "Balance ", style="dim")
-        row2_r.append(f"{_fmt_balance(balance.get('remaining'))} {balance.get('unit') or ''}".strip(), style="bold green")
-        if left_hdr_w >= 96 and balance.get("initial") is not None:
-            row2_r.append(f"  (start {_fmt_balance(balance.get('initial'))})", style="dim")
-        row2 = _justify_pair(row2_l, row2_r, left_hdr_w)
+        row2 = row2_l
 
         # Row 3: token cap / checked age on left; token usage pill on right
         row3_l = Text()
@@ -950,12 +1076,21 @@ class RuntimeMonitor:
         if balance.get("error"):
             header_left.append("\nBalance query: " + str(balance["error"]), style="bold red")
 
+        b_l1, b_l2, b_l3 = self._budget_readout_lines(balance)
+        shared_readout_w = max(14, len(b_l1), len(b_l2), len(b_l3))
         gauge = self._render_speed_gauge(
             avg_rate,
             gauge_top,
             gauge_labels,
             gauge_bar_w,
             total_width=right_w if two_col else None,
+            readout_w=shared_readout_w,
+        )
+        budget_gauge = self._render_budget_gauge(
+            balance,
+            gauge_bar_w,
+            total_width=right_w if two_col else None,
+            readout_w=shared_readout_w,
         )
         if two_col:
             header = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
@@ -966,9 +1101,11 @@ class RuntimeMonitor:
         elif wide_header:
             header = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
             header.add_column(ratio=1)
-            header.add_column(width=gauge_col_w, justify="left")
+            header.add_column(width=max(gauge_col_w, gauge_bar_w + shared_readout_w + 3), justify="left")
+            header_left.append(f"\n{b_l1}  ·  {b_l2}", style="dim")
             header.add_row(header_left, gauge)
         else:
+            header_left.append(f"\n{b_l1}  ·  {b_l2}", style="dim")
             header_left.append("\n")
             header_left.append_text(gauge)
             header = header_left
@@ -977,7 +1114,7 @@ class RuntimeMonitor:
         measure = Console(width=inner, color_system=None)
         header_lines = len(measure.render_lines(header, measure.options))
         header_gap = 1 if height >= 24 else 0
-        visible_logs = logs[-2:] if height >= 20 else []
+        visible_logs = [] if two_col else (logs[-2:] if height >= 20 else [])
         body_h = max(0, height - 3 - header_lines - header_gap - len(visible_logs))
 
         def _get_chart(c_width, c_height):
@@ -1028,7 +1165,7 @@ class RuntimeMonitor:
             avail_lines = max(2, body_h - used_left - 2)  # subtract column header + divider
 
             def priority(row):
-                return (0 if row[2].startswith("SUSPECT:") else 1 if row[2].startswith("QUIET:") else 2, -row[4])
+                return 0 if row[2].startswith("SUSPECT:") else 1 if row[2].startswith("QUIET:") else 2
 
             if len(rows) * 2 <= avail_lines:
                 shown = list(rows)
@@ -1105,10 +1242,13 @@ class RuntimeMonitor:
                     style="dim",
                 )
 
-        # ---- Right Column (wide terminals): Throughput Chart + Thread Status Summary ----
+        # ---- Right Column (wide terminals): Budget Gauge + Throughput Chart + Thread Status + Logs ----
         if two_col:
-            chart_h = 10 if body_h >= 22 else 8 if body_h >= 16 else 6
-            ch, c_span, c_bins = _get_chart(right_w, chart_h) if right_w >= 32 and body_h >= 8 else (None, elapsed_run, max(1, len(bins)))
+            right.append_text(budget_gauge)
+            right.append("\n\n")
+            rem_after_budget = max(0, body_h - 4)
+            chart_h = 8 if (rem_after_budget >= 20 or (rem_after_budget >= 16 and not logs)) else 6
+            ch, c_span, c_bins = _get_chart(right_w, chart_h) if right_w >= 32 and rem_after_budget >= 8 else (None, elapsed_run, max(1, len(bins)))
             if ch is not None:
                 th_l = "\U000f012a Throughput" if self.nerd else "Throughput"
                 right.append(th_l + "\n", style="bold white")
@@ -1126,7 +1266,22 @@ class RuntimeMonitor:
                 if right.plain:
                     right.append("\n")
                     rem_right -= 1
-                right.append_text(self._render_thread_status(rows, active, target, avg_rate, right_w, rem_right))
+                # Leave room below Thread Status for recent logs when present
+                reserve_logs = min(max(4, len(logs) * 2 + 3), max(4, rem_right // 2)) if logs and rem_right >= 10 else 0
+                ts_max = max(5, rem_right - reserve_logs)
+                right.append_text(self._render_thread_status(rows, active, target, avg_rate, right_w, ts_max))
+
+            if logs:
+                used_right = len(measure.render_lines(right, measure.options.update(width=right_w))) if right.plain else 0
+                rem_logs = body_h - used_right
+                if rem_logs >= 3:
+                    if right.plain:
+                        if rem_logs >= 5:
+                            right.append("\n\n")
+                            rem_logs -= 1
+                        else:
+                            right.append("\n")
+                    right.append_text(self._render_right_logs(logs, right_w, rem_logs))
 
         # ---- Assemble body (2-col grid on wide terminals, single-col on narrow) ----
         renderables = [header, Text("")] if header_gap else [header]
