@@ -15,7 +15,7 @@ import textwrap
 import re
 import threading
 
-from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity
+from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity, pulse
 from socialrsi.runtime.ci_gateway import install_ci_transport, metered_ci_call
 from socialrsi.runtime.ci_dual_workspace import DualWorkspace, PRIVATE_TOOLS, tools_for
 from socialrsi.runtime.ci_docker import SandboxInfrastructureError
@@ -82,6 +82,7 @@ def prepare_live_turn(prompt, messages, seat, round_no, max_rounds, max_steps, s
         scope.evaluated_seat = seat["name"]
         scope.workspace.round_no = round_no
         scope.workspace.turn = TurnStatus(round_no, max_rounds, max_steps, submit_available)
+        pulse("turn_progress", round_no=round_no, max_rounds=max_rounds, step=0, max_steps=max_steps)
         if scope.workspace.observations is not None:
             scope.workspace.observations.read_channel(messages)
     return prompt
@@ -90,7 +91,15 @@ def prepare_live_turn(prompt, messages, seat, round_no, max_rounds, max_steps, s
 def set_live_step(step):
     scope = CURRENT.get()
     if scope is not None and scope.workspace.turn is not None:
-        scope.workspace.turn.step = step
+        turn = scope.workspace.turn
+        turn.step = step
+        pulse(
+            "turn_progress",
+            round_no=turn.round_no,
+            max_rounds=turn.max_rounds,
+            step=step,
+            max_steps=turn.max_steps,
+        )
 
 
 def append_live_tool_call(history, parent):
