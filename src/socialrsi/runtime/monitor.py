@@ -629,8 +629,8 @@ class RuntimeMonitor:
     def _render_inline_trail(self, hist, phase, trail_w, blink_on):
         """Render compact folded phase trail padded to exact trail_w for table alignment."""
         past_groups, active = _collapse_phase_steps(hist, phase)
-        sep_str = "›" if self.nerd else ">"
-        ellip_str = "…›" if self.nerd else "..>"
+        sep_str = " › " if self.nerd else " > "
+        ellip_str = "… › " if self.nerd else "... > "
 
         rendered = []
         for st, cnt in past_groups:
@@ -783,8 +783,7 @@ class RuntimeMonitor:
 
         # ---- Responsive 2-column geometry (shared by header and body for clean alignment) ----
         two_col = inner >= 116 and bool(rows) and height >= 18
-        # Keep the chart at its 46-column minimum even at the split threshold.
-        left_w = min(int((inner - 5) * 0.60), inner - 5 - 46) if two_col else inner
+        left_w = int((inner - 5) * 0.60) if two_col else inner
         right_w = inner - left_w - 5 if two_col else 0
 
         # ---- Top KPI Header (aligned with chart/table on left, Phase Trail on right) ----
@@ -906,7 +905,7 @@ class RuntimeMonitor:
         row3_l = Text()
         compact_r3 = left_hdr_w < 76
         r3_sep = " · " if compact_r3 and self.nerd else (" | " if compact_r3 else sep_dot)
-        row3_l.append("cap " if left_hdr_w < 64 else "token cap ", style="dim")
+        row3_l.append("cap " if compact_r3 else "token cap ", style="dim")
         row3_l.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
         if balance.get("updated_at") is not None:
             age = max(0, time.time() - balance["updated_at"])
@@ -983,8 +982,8 @@ class RuntimeMonitor:
                         style="yellow",
                     )
 
-        # ---- Left Column: Active Scenarios Table (with inline blinking Phase Trail) ----
-        if rows and body_h >= 3:
+        # ---- Left Column: Active Scenarios Table (2 rows per task: meta on row 1, TRAIL on row 2) ----
+        if rows and body_h >= 4:
             if narrow_chart is not None:
                 left.append("\n")
             used_left = len(measure.render_lines(left, measure.options.update(width=left_w))) if left.plain else 0
@@ -999,25 +998,30 @@ class RuntimeMonitor:
                 left.append(" " * sec_gap + sec_r + "\n", style="dim")
                 used_left += 1
 
-            max_rows = max(2, min(32, body_h - used_left - 2))
+            avail_lines = max(2, body_h - used_left - 2)  # subtract column header + divider
 
             def priority(row):
                 return (0 if row[2].startswith("SUSPECT:") else 1 if row[2].startswith("QUIET:") else 2, -row[4])
 
-            ordered = sorted(rows, key=priority) if len(rows) > max_rows else rows
-            shown = ordered[: max_rows - 1] if len(rows) > max_rows and max_rows > 1 else ordered[:max_rows]
-            hidden = ordered[len(shown) :]
+            if len(rows) * 2 <= avail_lines:
+                shown = list(rows)
+                hidden = []
+            else:
+                ordered = sorted(rows, key=priority)
+                max_shown = max(1, (avail_lines - 1) // 2)
+                shown = ordered[:max_shown]
+                hidden = ordered[max_shown:]
 
-            arm_w = min(18 if tbl_w >= 88 else 10 if tbl_w >= 68 else 6, max(len(str(row[0])) for row in shown))
-            show_role_req = tbl_w >= 96
-            trail_w = 24 if tbl_w >= 104 else 18 if tbl_w >= 82 else 12
-            # Fixed columns: "X ┃ " (4) + arm_w + " " (1) + " " (1) + trail_w + " " (1) + IDLE (6) + " " (1)
-            #                + optional ROLE+REQ (14) + OUT (6) + " " (1) + TIME (5)
-            fixed_cols = 4 + arm_w + 2 + trail_w + 1 + 7 + (15 if show_role_req else 0) + 12
+            arm_w = min(16 if tbl_w >= 80 else 12 if tbl_w >= 64 else 8, max(4, max(len(str(row[0])) for row in shown)))
+            show_role_req = tbl_w >= 86
+            # Row 1 fixed cols: "X ┃ " (4) + arm_w + " " (1) + " " (1) + IDLE (6) + " " (1)
+            #                   + optional ROLE+REQ (15) + OUT (6) + " " (1) + TIME (5)
+            fixed_cols = 4 + arm_w + 2 + 7 + (15 if show_role_req else 0) + 12
             label_w = max(10, tbl_w - fixed_cols)
+            trail_w = max(16, tbl_w - 4 - arm_w - 1)
 
             hdr_line = (
-                f"    {'ARM':<{arm_w}} {'SCENARIO':<{label_w}} {'TRAIL':<{trail_w}} {'IDLE':>6} "
+                f"    {'ARM':<{arm_w}} {'SCENARIO':<{label_w}} {'IDLE':>6} "
                 + (f"{'ROLE':<5} {'REQ':<7} " if show_role_req else "")
                 + f"{'OUT':>6} {'TIME':>5}"
             )
@@ -1039,20 +1043,29 @@ class RuntimeMonitor:
                     ico, style = spin, "cyan"
 
                 arm_fg = self._arm_color(arm)
+                bar_ch = ("┃" if self.nerd else "|") + " "
+
+                # Task Row 1: spinner + index + scenario + metrics
                 left.append(ico + " ", style=style)
-                left.append(("┃" if self.nerd else "|") + " ", style=arm_fg)
-                left.append(_truncate_middle(arm, arm_w, not self.nerd).ljust(arm_w), style=f"bold {arm_fg}")
+                left.append(bar_ch, style=arm_fg)
+                left.append(f"{i + 1:<{arm_w}}", style="dim")
                 left.append(" " + _truncate_middle(label, label_w, not self.nerd).ljust(label_w) + " ", style="white")
-                left.append_text(self._render_inline_trail(hist, phase, trail_w, blink_on))
-                left.append(f" {idle:5.1f}s ", style=style)
+                left.append(f"{idle:5.1f}s ", style=style)
                 if show_role_req:
                     short_role = {"evaluated": "eval", "partner": "peer", "judge": "judge"}.get(role, role or "-")
                     left.append(f"{short_role[:5]:<5} ", style="dim")
                     left.append(f"req#{req:<3} ", style="dim")
                 left.append(f"{_fmt_tokens(tokens):>6} ", style="cyan" if tokens else "dim")
-                left.append(_fmt_duration(elapsed), style="dim")
+                left.append(_fmt_duration(elapsed) + "\n", style="dim")
+
+                # Task Row 2: arm name + full-width blinking Phase Trail
+                left.append("  ")
+                left.append(bar_ch, style=arm_fg)
+                left.append(_truncate_middle(arm, arm_w, not self.nerd).ljust(arm_w) + " ", style=f"bold {arm_fg}")
+                left.append_text(self._render_inline_trail(hist, phase, trail_w, blink_on))
                 if i < len(shown) - 1 or hidden:
                     left.append("\n")
+
             if hidden:
                 left.append(
                     f"   {'…' if self.nerd else '...'} +{len(hidden)} active ({sum(r[2].startswith('SUSPECT:') for r in hidden)} suspect)",
@@ -1064,12 +1077,8 @@ class RuntimeMonitor:
             chart_h = 10 if body_h >= 22 else 8 if body_h >= 16 else 6
             ch, c_span, c_bins = _get_chart(right_w, chart_h) if right_w >= 32 and body_h >= 8 else (None, elapsed_run, max(1, len(bins)))
             if ch is not None:
-                bin_sec = max(1, int(round(c_span / max(1, c_bins))))
                 th_l = "\U000f012a Throughput" if self.nerd else "Throughput"
-                th_r = f"{bin_sec}s · {self.chart_backend}"
-                th_gap = max(1, right_w - len(th_l) - len(th_r))
-                right.append(th_l, style="bold white")
-                right.append(" " * th_gap + th_r + "\n", style="dim")
+                right.append(th_l + "\n", style="bold white")
                 right.append_text(ch)
                 if self.chart_error:
                     right.append(
