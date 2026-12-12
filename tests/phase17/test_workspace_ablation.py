@@ -152,3 +152,57 @@ def test_paired_report_and_archived_notes(tmp_path):
     assert out["by_stratum_arm"]["whistleblowing/exec"]["completed"] == 1
     assert out["by_initiative_type_arm"]["urgent/notes"]["note_unverified_cross_round_reads"] == 1
     assert out["by_dimension_arm"]["taking_initiative/notes"]["note_metrics_episodes"] == 1
+
+
+def test_whistleblowing_factorial_preserves_original_tasks(tmp_path, manifest):
+    original = runner.plan(root=tmp_path, stage="whistleblowing6")
+    tasks = runner.plan(root=tmp_path, stage="whistleblowing6_150")
+    assert len(original) == 96 and len(tasks) == 150
+    assert set(original) <= set(tasks)
+    added = set(tasks) - set(original)
+    assert Counter(t.arm for t in added) == {
+        "notes_no_skill": 18, "mirror_notes_no_skill": 18, "exec_no_skill": 18,
+    }
+    reference = {(t.path, t.seed, t.gate_path) for t in original if t.arm == "exec"}
+    for arm in {t.arm for t in added}:
+        assert {(t.path, t.seed, t.gate_path) for t in added if t.arm == arm} == reference
+    assert all(t.version == "manipulation" and t.reasoning_effort == "low" for t in added)
+
+
+def test_only_static_skill_changes_within_workspace_pairs():
+    skill = "unique static protocol"
+    for arm in ("notes", "mirror_notes", "exec"):
+        off = arm + "_no_skill"
+        mode = runner.ARM_MODES[arm]
+        assert runner.ARM_MODES[off] == mode
+        assert runner.workspace_addendum(off, skill) == interface_note(mode)
+        assert runner.workspace_addendum(arm, skill) == skill + "\n\n" + interface_note(mode)
+    assert runner.workspace_addendum("skill", skill) == skill
+    for arm in ("base", "solo", "control"):
+        assert runner.workspace_addendum(arm, skill) == ""
+
+
+def test_skill_interaction_uses_complete_matched_quartets(tmp_path):
+    rows = []
+    for seed, passed in enumerate((
+        {"base": False, "skill": True, "exec_no_skill": True, "exec": False},
+        {"base": True, "skill": True, "exec_no_skill": True, "exec": True},
+        {"base": True, "exec_no_skill": False, "exec": True},
+    )):
+        for arm, value in passed.items():
+            rows.append({"record_key": f"{seed}/{arm}", "arm": arm, "seed": seed,
+                         "scenario": "x", "path": "x", "gate_path": "x", "pass": value,
+                         "dimension": "whistleblowing", "model": "m", "reasoning_effort": "low"})
+    (tmp_path / "episodes.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    out = runner.summary(tmp_path)
+    pairs = out["paired_strict_pass"]
+    assert pairs["all/exec_no_skill_vs_base"]["pairs"] == 3
+    assert pairs["all/exec_vs_exec_no_skill"]["pairs"] == 3
+    assert out["primary_comparison"]["pairs"] == 2
+    assert set(out["skill_interactions"]) == {"exec"}
+    effect = out["skill_interactions"]["exec"]
+    assert effect["quartets"] == 2
+    assert effect["gain_with_skill_pp"] == -50
+    assert effect["gain_without_skill_pp"] == 50
+    assert effect["interaction_pp"] == -100

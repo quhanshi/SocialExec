@@ -14,6 +14,15 @@ EXTRA_PAIRS = (
     ("notes", "skill"),
     ("mirror_notes", "notes"),
     ("exec_manual", "mirror_notes"),
+    ("notes", "notes_no_skill"),
+    ("mirror_notes", "mirror_notes_no_skill"),
+    ("mirror_notes", "skill"),
+    ("notes_no_skill", "base"),
+    ("mirror_notes_no_skill", "base"),
+    ("mirror_notes_no_skill", "notes_no_skill"),
+    ("exec_no_skill", "base"),
+    ("exec_no_skill", "notes_no_skill"),
+    ("exec_no_skill", "mirror_notes_no_skill"),
 )
 NOTE_COUNTERS = (
     "note_metrics_episodes", "note_writes", "note_reads", "note_cross_round_reads",
@@ -151,3 +160,28 @@ def workspace_comparisons(matched, eligible, stratum):
             for label in labels:
                 groups[f"{label}/{left}_vs_{right}"].append((a, b))
     return {key: _pair_stats(groups[key], eligible) for key in sorted(groups)}
+
+
+def skill_interactions(matched):
+    """Workspace gain with SKILL minus gain without it on complete quartets."""
+    out = {}
+    for workspace in ("notes", "mirror_notes", "exec"):
+        required = (workspace, "skill", workspace + "_no_skill", "base")
+        differences = defaultdict(list)
+        with_skill, without_skill = [], []
+        for arms in matched.values():
+            if not all(a in arms for a in required):
+                continue
+            on, skill, off, base = (int(arms[a]["pass"]) for a in required)
+            with_skill.append(on - skill)
+            without_skill.append(off - base)
+            differences[arms[workspace]["path"]].append((on - skill) - (off - base))
+        if with_skill:
+            out[workspace] = {
+                "quartets": len(with_skill),
+                "gain_with_skill_pp": round(100 * fmean(with_skill), 3),
+                "gain_without_skill_pp": round(100 * fmean(without_skill), 3),
+                "interaction_pp": round(100 * (fmean(with_skill) - fmean(without_skill)), 3),
+                **_scenario_summary(differences),
+            }
+    return out

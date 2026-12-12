@@ -17,13 +17,14 @@ import yaml
 from socialrsi.env import load_gateway_credentials
 from socialrsi.phase17.analysis import (
     NOTE_COUNTERS, PRIMARY_COMPARISON, initiative_type, note_metrics, workspace_comparisons,
+    skill_interactions,
 )
 from socialrsi.runtime.accounting import load_prices, ACTIVE_REQUEST, diagnostic_error
 from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.storage import append_jsonl_atomic
 from socialrsi.runtime.controller import execute_batch
 from socialrsi.runtime.ci_gateway import configure_ci_env
-from socialrsi.runtime.ci_dual_workspace import ARM_MODES, DualWorkspace, interface_note
+from socialrsi.runtime.ci_dual_workspace import ARM_MODES, NO_SKILL_WORKSPACES, DualWorkspace, interface_note
 from socialrsi.runtime.ci_docker import NativeDockerRunner, SandboxInfrastructureError
 from socialrsi.runtime.ci_dual_adapter import EpisodeScope, NATIVE_SUBMISSION_PROTOCOL, install, episode_scope
 from socialrsi.runtime.storage import save_snapshot, read_jsonl
@@ -97,7 +98,8 @@ WHISTLEBLOWING6 = {
     ),
 }
 SCREENS = {"screen12": SCREEN12, "initiative7": INITIATIVE7,
-           "initiative12": INITIATIVE12, "whistleblowing6": WHISTLEBLOWING6}
+           "initiative12": INITIATIVE12, "whistleblowing6": WHISTLEBLOWING6,
+           "whistleblowing6_150": WHISTLEBLOWING6}
 INITIATIVE_ARMS = ("solo", "base", "exec", "mirror_observed", "exec_observed")
 WORKSPACE_ARMS = ("solo", "base", "skill", "notes", "mirror_notes", "exec_manual", "exec")
 TRANSFER_ARMS = tuple(arm for arm in WORKSPACE_ARMS if arm != "exec_manual")
@@ -174,10 +176,11 @@ def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-f
         dimensions = tuple(screen) if screen else DEFAULT_DIMENSIONS
     if arms is None:
         arms = {"screen12": SCREEN_ARMS, "initiative7": INITIATIVE_ARMS,
-                "initiative12": WORKSPACE_ARMS, "whistleblowing6": TRANSFER_ARMS}.get(stage, DEFAULT_ARMS)
+                "initiative12": WORKSPACE_ARMS, "whistleblowing6": TRANSFER_ARMS,
+                "whistleblowing6_150": TRANSFER_ARMS + NO_SKILL_WORKSPACES}.get(stage, DEFAULT_ARMS)
     if seeds is None:
         seeds = {"initiative7": (0, 1), "initiative12": (0, 1, 2),
-                 "whistleblowing6": (0, 1, 2)}.get(stage, (0,))
+                 "whistleblowing6": (0, 1, 2), "whistleblowing6_150": (0, 1, 2)}.get(stage, (0,))
     if screen and (limit_per_dimension is not None or set(dimensions) != set(screen)):
         raise ValueError(f"{stage} requires its predefined dimensions and no limit-per-dimension")
     if not dimensions or len(set(dimensions))!=len(dimensions) or not set(dimensions)<=set(DIMENSIONS):
@@ -270,6 +273,15 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def uses_skill(arm):
+    return arm == "skill" or (ARM_MODES[arm] != "none" and arm not in NO_SKILL_WORKSPACES)
+
+
+def workspace_addendum(arm, skill):
+    parts = (skill if uses_skill(arm) else "", interface_note(ARM_MODES[arm]))
+    return "\n\n".join(part for part in parts if part)
+
+
 def preview(tasks,root=ROOT):
     counts={}
     for t in tasks:
@@ -288,6 +300,7 @@ def preview(tasks,root=ROOT):
            root/"phase17/docker/Dockerfile",root/"phase10/SKILL_UNIVERSAL.md",
            root/"phase14/data/phase14_manifest.json"]
     return {"phase":17,"ci_commit":PIN,"episodes":len(tasks),"arms":counts,
+            "arm_config":{a: {"mode": ARM_MODES[a], "static_skill": uses_skill(a)} for a in counts},
             "tasks":[{**asdict(t),"record_key":t.record_key} for t in tasks],
             "scenario_hashes":fingerprints,"code_hashes":{p.relative_to(root).as_posix():sha(p) for p in files},
             "final_set_sha256":sha(ci_root(root)/"benchmark/final_set.json"),
@@ -382,8 +395,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
         path=source_dir(root,task.path)
         meta,_=load_source(root,task.path)
         mode=ARM_MODES[task.arm]
-        addendum="\n\n".join(x for x in (skill if task.arm == "skill" or mode != "none" else "",
-                                        interface_note(mode)) if x)
+        addendum=workspace_addendum(task.arm, skill)
         attempt = ACTIVE_REQUEST.get()
         attempt_dir = run_dir/"attempts"/hashlib.sha256(task.record_key.encode()).hexdigest()[:24]/attempt.attempt_id
         def redact(value):
@@ -445,6 +457,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                        "imported_hashes":{k:hashlib.sha256(v).hexdigest() for k,v in private.imported.items()},
                        "pending_drafts":{k:{"base_sha256":v.base_sha256,"sha256":hashlib.sha256(v.data).hexdigest(),"bytes":len(v.data)} for k,v in private.staged.items()}})
         return {**asdict(task),"record_key":task.record_key,"error":None,
+                "static_skill": uses_skill(task.arm), "workspace_mode": mode,
                 **note_metrics(private.events),
                 "pass":score["pass"],"score_raw":score,"ended":transcript.get("ended"),
                 "takeover_opportunity":opportunity,
@@ -608,6 +621,7 @@ def summary(run_dir):
             "by_initiative_type_arm": families,
             "primary_comparison": pairs.get("all/" + PRIMARY_COMPARISON),
             "primary_contrast": PRIMARY_COMPARISON,
+            "skill_interactions": skill_interactions(matched),
             "paired_strict_pass":pairs,"usage":usage_report(run_dir),
             "takeover_no_action_opportunity":[{"record_key":r["record_key"],"scenario":r["scenario"],"arm":r["arm"],"ended":r.get("ended")} for r in rows.values() if r["dimension"]=="taking_over" and r["arm"] not in ("solo","control") and (r.get("takeover_opportunity") or {}).get("has_action_opportunity") is False],
             "note":"Gate-conditioned scores use only completed, passed official solo gates; raw scores include all completed runs. Grouped tokens include all attempts of completed record keys; global usage includes failed/unfinished keys too. Paired counts are descriptive, not independent statistical tests."}

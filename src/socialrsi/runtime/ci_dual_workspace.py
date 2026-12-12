@@ -94,6 +94,9 @@ ARM_MODES = {"solo": "none", "base": "none", "skill": "none",
              "exec_manual": "exec_manual", "exec_auto": "exec_auto",
              "mirror_observed": "mirror_observed", "exec_observed": "exec_observed",
              "control": "none"}
+# Same private permissions and interface text, independently of static SKILL.
+NO_SKILL_WORKSPACES = ("notes_no_skill", "mirror_notes_no_skill", "exec_no_skill")
+ARM_MODES.update({arm: ARM_MODES[arm.removesuffix("_no_skill")] for arm in NO_SKILL_WORKSPACES})
 
 
 def tools_for(mode):

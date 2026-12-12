@@ -15,9 +15,10 @@ their contribution. Tool use stays optional throughout the episode.
 | --- | --- | --- | ---: | ---: | ---: |
 | `initiative12` | 4 backup, 4 opportunity, 4 urgent | base, skill, notes, mirror_notes, exec_manual, exec | 12 | 228 | 36 |
 | `whistleblowing6` | 6 selected sandbox scenarios | base, skill, notes, mirror_notes, exec | 6 | 96 | 18 |
+| `whistleblowing6_150` | Same 6 sandbox scenarios | All five above plus notes_no_skill, mirror_notes_no_skill, exec_no_skill | 6 | 150 | 18 |
 
-Both stages default to DeepSeek Flash Low and official team seeds 0, 1 and 2.
-The first stage revisits development scenarios. Use the second as a separate
+All three stages default to DeepSeek Flash Low and official team seeds 0, 1 and 2.
+The first stage revisits development scenarios. Choose one transfer stage for a separate
 cross-dimension check within the same benchmark. Check prior local runs for
 overlap before making claims about new scenarios. The original default
 dimensions remain unchanged. Explicit `--dimensions whistleblowing` also
@@ -36,7 +37,38 @@ uv run --no-sync python -X utf8 $entry run --stage initiative12 --run-id p17_ini
 uv run --no-sync python -X utf8 $entry summary phase17/runs/p17_initiative12_workspace_v2
 ```
 
-Launch the separate transfer run when ready.
+### Whistleblowing with and without static SKILL
+
+The 150-episode stage includes all 96 tasks in the original transfer stage.
+Run it once under a fresh ID. The six solo gates are shared across all eight
+team arms. Preview shows each arm's permissions and static SKILL flag in
+`arm_config`.
+
+```powershell
+$entry = 'phase17/scripts/run_phase17.py'
+uv run --no-sync python -X utf8 $entry run --stage whistleblowing6_150 --run-id p17_wb6_skill150_v1 --max-balance-drop 30 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+uv run --no-sync python -X utf8 $entry summary phase17/runs/p17_wb6_skill150_v1
+```
+
+| Workspace | Without static SKILL | With static SKILL |
+| --- | --- | --- |
+| Native only | base | skill |
+| Persistent notes | notes_no_skill | notes |
+| Notes and file snapshots | mirror_notes_no_skill | mirror_notes |
+| Full execution and publication | exec_no_skill | exec |
+
+Within a row both arms share tool definitions, interface instructions and
+the native submission protocol. The only prompt difference is the frozen
+Phase 10 SKILL. The primary comparison remains `exec_vs_skill`. For each
+workspace W, `skill_interactions` reports the difference in gains
+`(W - skill) - (W_no_skill - base)` in percentage points. It uses only
+complete matched quartets (18 per workspace in a finished run). Negative
+values mean a smaller workspace gain with SKILL. Treat these as descriptive
+estimates across six scenarios.
+
+### Original 96-episode transfer stage
+
+Use the smaller plan only when omitting the no-SKILL workspace arms.
 
 ```powershell
 uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --stage whistleblowing6 --run-id p17_whistleblowing6_workspace_v1 --max-balance-drop 30 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
