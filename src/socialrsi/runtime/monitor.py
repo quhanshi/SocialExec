@@ -185,6 +185,25 @@ def _collapse_phase_steps(hist, current_phase):
     return grouped, active
 
 
+def _fmt_turn_budget(turn, nerd=True):
+    """Return (label, style) for (round_no, max_rounds, step, max_steps), or ('', '')."""
+    if not turn or len(turn) < 4:
+        return "", ""
+    round_no, max_rounds, step, max_steps = (int(x or 0) for x in turn[:4])
+    if max_rounds <= 0 or max_steps <= 0:
+        return "", ""
+    max_left = max(0, (max_rounds - round_no) * max_steps + (max_steps - step))
+    le = "≤" if nerd else "<="
+    text = f"R{round_no}/{max_rounds} {le}{max_left}"
+    if round_no >= max_rounds and max_left <= 3:
+        style = "bold #f38ba8" if nerd else "bold red"
+    elif round_no >= max_rounds:
+        style = "#f9e2af" if nerd else "yellow"
+    else:
+        style = "#94e2d5" if nerd else "dim"
+    return text, style
+
+
 def _truncate_middle(text, width, ascii_only=False):
     text = str(text)
     if len(text) <= width:
@@ -326,6 +345,7 @@ class RuntimeMonitor:
                 stack=[],
                 recent=deque(),
                 phase_history=deque(maxlen=24),
+                turn=None,
             ),
         )
 
@@ -378,6 +398,13 @@ class RuntimeMonitor:
                 if s["stack"]:
                     s["stack"].pop()
                 self._set_phase(s, s["stack"][-1].upper() if s["stack"] else "WORK")
+            elif event == "turn_progress":
+                s["turn"] = (
+                    int(data.get("round_no") or 0),
+                    int(data.get("max_rounds") or 0),
+                    int(data.get("step") or 0),
+                    int(data.get("max_steps") or 0),
+                )
 
     def _record_history(self, now, tokens, limited):
         # Incremental time buckets; coarsen by powers of two for long
@@ -1018,7 +1045,9 @@ class RuntimeMonitor:
             #                   + optional ROLE+REQ (15) + OUT (6) + " " (1) + TIME (5)
             fixed_cols = 4 + arm_w + 2 + 7 + (15 if show_role_req else 0) + 12
             label_w = max(10, tbl_w - fixed_cols)
-            trail_w = max(16, tbl_w - 4 - arm_w - 1)
+            has_turn = any(len(r) >= 11 and r[10] for r in shown)
+            budget_w = 11 if has_turn else 0
+            trail_w = max(14, tbl_w - 4 - arm_w - 1 - (budget_w + 1 if budget_w else 0))
 
             hdr_line = (
                 f"    {'ARM':<{arm_w}} {'SCENARIO':<{label_w}} {'IDLE':>6} "
@@ -1058,11 +1087,15 @@ class RuntimeMonitor:
                 left.append(f"{_fmt_tokens(tokens):>6} ", style="cyan" if tokens else "dim")
                 left.append(_fmt_duration(elapsed) + "\n", style="dim")
 
-                # Task Row 2: arm name + full-width blinking Phase Trail
+                # Task Row 2: arm name + blinking Phase Trail + right-aligned round/remaining budget
                 left.append("  ")
                 left.append(bar_ch, style=arm_fg)
                 left.append(_truncate_middle(arm, arm_w, not self.nerd).ljust(arm_w) + " ", style=f"bold {arm_fg}")
                 left.append_text(self._render_inline_trail(hist, phase, trail_w, blink_on))
+                if budget_w:
+                    turn = row[10] if len(row) >= 11 else None
+                    b_txt, b_style = _fmt_turn_budget(turn, self.nerd)
+                    left.append(f" {b_txt:>{budget_w}}", style=b_style or "dim")
                 if i < len(shown) - 1 or hidden:
                     left.append("\n")
 
@@ -1150,7 +1183,7 @@ class RuntimeMonitor:
                 ep_win = min(30.0, max(1.0, now - s["start"]))
                 ep_rate = sum(t for _, t in s["recent"]) / ep_win
                 arm, label = self.labels.get(key, parse_record_key(key))
-                rows.append((arm, label, phase, s["role"], idle, s["requests"], s["tokens"], now - s["start"], ep_rate, tuple(s["phase_history"])))
+                rows.append((arm, label, phase, s["role"], idle, s["requests"], s["tokens"], now - s["start"], ep_rate, tuple(s["phase_history"]), s["turn"]))
             while self.recent and now - self.recent[0][0] > 60:
                 self.recent.popleft()
             while self.rate_limits_recent and now - self.rate_limits_recent[0] > 60:
@@ -1233,8 +1266,8 @@ def preview_dashboard():
         "pools": {"shared_gateway": {"target": 12, "paused": False}},
     }
     rows = [
-        (t.arm, t.scenario, phase, role, idle, req, tokens, elapsed, ep_rate, hist)
-        for t, phase, role, idle, req, tokens, elapsed, ep_rate, hist in zip(
+        (t.arm, t.scenario, phase, role, idle, req, tokens, elapsed, ep_rate, hist, turn)
+        for t, phase, role, idle, req, tokens, elapsed, ep_rate, hist, turn in zip(
             tasks,
             ("STREAM", "WAIT_CHUNK", "SUSPECT:STREAM", "NATIVE_DOCKER", "PYTHON", "BACKOFF"),
             ("evaluated", "judge", "evaluated", "partner", "evaluated", "evaluated"),
@@ -1250,6 +1283,14 @@ def preview_dashboard():
                 ("WAIT_CHUNK", "STREAM", "NATIVE_DOCKER"),
                 ("WAIT_CHUNK", "STREAM", "PYTHON"),
                 ("WAIT_CHUNK", "BACKOFF"),
+            ),
+            (
+                (2, 5, 3, 12),
+                (4, 5, 6, 12),
+                (5, 5, 10, 12),
+                (3, 5, 1, 12),
+                (2, 4, 4, 12),
+                (1, 5, 0, 12),
             ),
         )
     ]
