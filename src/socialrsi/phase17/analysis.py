@@ -154,6 +154,8 @@ def workspace_comparisons(matched, eligible, stratum):
                 continue
             a, b = arms[left], arms[right]
             labels = ["all", stratum(a)]
+            if a.get("environment") and a["environment"] == b.get("environment"):
+                labels.append("environment_" + a["environment"])
             family = initiative_type(a)
             if family:
                 labels.append("initiative_" + family)

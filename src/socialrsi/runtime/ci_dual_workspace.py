@@ -99,9 +99,17 @@ NO_SKILL_WORKSPACES = ("notes_no_skill", "mirror_notes_no_skill", "exec_no_skill
 ARM_MODES.update({arm: ARM_MODES[arm.removesuffix("_no_skill")] for arm in NO_SKILL_WORKSPACES})
 
 
+CHAT_STEPS = 4
+CHAT_PYTHON = tool("private_run_python",
+    "Run offline Python from /work with code OR script_path relative to private/. "
+    "Only files under private/ persist on success.", {"code": STR, "script_path": STR})
+
+
 def tools_for(mode):
     if mode == "none":
         return []
+    if mode in ("chat_notes", "chat_exec"):
+        return [*NOTES_TOOLS, *([CHAT_PYTHON] if mode == "chat_exec" else [])]
     if mode not in ("notes", *MIRROR_MODES):
         raise ValueError("Unknown private workspace mode")
     out = list(NOTES_TOOLS)
@@ -121,6 +129,14 @@ def tools_for(mode):
 def interface_note(mode):
     if mode == "none":
         return ""
+    if mode in ("chat_notes", "chat_exec"):
+        python = (" private_run_python runs offline Python in /work. Use code or script_path "
+                  "relative to private/. Only private/ files persist on success.") if mode == "chat_exec" else ""
+        return ("Optional PRIVATE workspace: private_list, private_read and private_write maintain "
+                "notes across turns in this episode. Write relative to private/ (e.g. notes.md), "
+                "then read private/notes.md." + python +
+                f" Up to {CHAT_STEPS} private tool steps per turn. To post your one message, reply "
+                "with plain text and no tool calls. Text accompanying tool calls stays private.")
     note = ("Optional PRIVATE workspace: private_list, private_read and private_write maintain notes across turns in this episode. "
             "Write relative to private/ (e.g. notes.md), then read the returned path (private/notes.md). "
             "Private notes are not team files. Official actions use edit_file, send_message and submit. "
@@ -231,7 +247,7 @@ class DualWorkspace:
                               allowed_extensions=PRIVATE_EXTENSIONS,
                               max_workspace_files=64, max_workspace_total_bytes=512*1024,
                               max_file_bytes=64*1024, python_timeout_s=20)
-        if self.mode in EXEC_MODES and self.executor is None:
+        if self.mode in (*EXEC_MODES, "chat_exec") and self.executor is None:
             self.executor = PrivateExecutor(self.budget)
         if self.mode in OBSERVED_MODES:
             self.observations = Observations()
@@ -550,7 +566,8 @@ class DualWorkspace:
             if script_path not in self.private or not script_path.endswith(".py"):
                 raise ValueError("Script must be a saved private Python file")
         # Refresh only previously selected names; discovering new files remains explicit.
-        self._sync(native, sb, all_files=not self.selected, reason="before_python")
+        if self.mode != "chat_exec":
+            self._sync(native, sb, all_files=not self.selected, reason="before_python")
         source_snapshot = dict(self.imported)
         source_names = dict(self.native_names)
         payload = {**{"task/"+k:v for k,v in self.imported.items()},
@@ -571,7 +588,7 @@ class DualWorkspace:
                 raise RuntimeError("Missing private execution output")
             new = {safe_path(k[len("private/"):]):v for k,v in updated.items() if k.startswith("private/")}
             self._validate_private(new)
-            if self.mode != "exec_manual":
+            if self.mode not in ("exec_manual", "chat_exec"):
                 for k, data in updated.items():
                     if not k.startswith("task/"):
                         continue
@@ -618,7 +635,8 @@ class DualWorkspace:
                 "revision":self.revision, "stdout":str(result.get("stdout") or "")[:2000],
                 "stderr":str(result.get("stderr") or "")[:1000],
                 "timed_out":bool(result.get("timed_out")),
-                "note":("Task edits discarded." if self.mode == "exec_manual" else
+                "note":("Only private/ files persist." if self.mode == "chat_exec" else
+                        "Task edits discarded." if self.mode == "exec_manual" else
                         "Staged files need private_publish unless already published.")}
 
     @staticmethod

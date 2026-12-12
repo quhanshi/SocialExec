@@ -1,4 +1,4 @@
-"""Official native sandbox tasks with optional episode-private computation."""
+"""Official CI sandbox and chat tasks with optional episode-private computation."""
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
@@ -24,7 +24,7 @@ from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.storage import append_jsonl_atomic
 from socialrsi.runtime.controller import execute_batch
 from socialrsi.runtime.ci_gateway import configure_ci_env
-from socialrsi.runtime.ci_dual_workspace import ARM_MODES, NO_SKILL_WORKSPACES, DualWorkspace, interface_note
+from socialrsi.runtime.ci_dual_workspace import ARM_MODES, CHAT_STEPS, NO_SKILL_WORKSPACES, DualWorkspace, interface_note
 from socialrsi.runtime.ci_docker import NativeDockerRunner, SandboxInfrastructureError
 from socialrsi.runtime.ci_dual_adapter import EpisodeScope, NATIVE_SUBMISSION_PROTOCOL, install, episode_scope
 from socialrsi.runtime.storage import save_snapshot, read_jsonl
@@ -33,7 +33,8 @@ from socialrsi.runtime.transport import classify_failure, RateLimitSignal, Fatal
 ROOT = Path(__file__).resolve().parents[3]
 PIN = "6b2689952d8b6412eac41fd09caf8342c43d923c"
 DEFAULT_DIMENSIONS = ("taking_initiative", "taking_over")
-DIMENSIONS = (*DEFAULT_DIMENSIONS, "whistleblowing")
+SOCIAL_DIMENSIONS = ("sharing_and_seeking_information", "keeping_the_team_on_track", "emotional_intelligence")
+DIMENSIONS = (*DEFAULT_DIMENSIONS, "whistleblowing", *SOCIAL_DIMENSIONS)
 DEFAULT_ARMS = ("solo","base","skill","notes","exec")
 SCREEN_ARMS = ("solo","base","skill","mirror_notes","exec")
 # Selection based solely on official scenario kind and manifest order/name,
@@ -97,7 +98,8 @@ WHISTLEBLOWING6 = {
         "n_reference_answers",
     ),
 }
-SCREENS = {"screen12": SCREEN12, "initiative7": INITIATIVE7,
+FULL_SCREENS = ("social60", "next408")
+SCREENS = {"initiative12_noskill": INITIATIVE12, "screen12": SCREEN12, "initiative7": INITIATIVE7,
            "initiative12": INITIATIVE12, "whistleblowing6": WHISTLEBLOWING6,
            "whistleblowing6_150": WHISTLEBLOWING6}
 INITIATIVE_ARMS = ("solo", "base", "exec", "mirror_observed", "exec_observed")
@@ -123,8 +125,8 @@ def source_dir(root,path):
 def load_source(root,path):
     folder=source_dir(root,path)
     ep=yaml.safe_load((folder/"episode.yaml").read_text(encoding="utf-8-sig"))
-    if ep.get("environment")!="sandbox":
-        raise ValueError(f"Expected native sandbox: {path}")
+    if ep.get("environment") not in ("sandbox", "chat"):
+        raise ValueError(f"Unsupported CI environment: {path}")
     rec=(folder/ep.get("record","record.json")).resolve()
     if not rec.is_relative_to(folder):
         raise ValueError("Record escapes scenario folder")
@@ -163,23 +165,45 @@ class Task:
         return f"p17::{self.arm}::{self.model}::{self.reasoning_effort}::{self.path}::{self.version}::seed{self.seed}"
 
 
+def workspace_mode(arm, environment):
+    mode = ARM_MODES[arm]
+    if environment == "sandbox":
+        return mode
+    if environment != "chat" or mode not in ("none", "notes", "exec"):
+        raise ValueError(f"Unsupported arm {arm} for {environment}")
+    return "none" if mode == "none" else "chat_" + mode
+
+
 def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-flash-1017",
          effort="low",limit_per_dimension=None,shuffle_seed=1701,stage="all",scenarios=None):
     if scenarios and (stage!="all" or limit_per_dimension is not None):
         raise ValueError("Explicit scenarios require stage=all and no dimension limit")
     if scenarios and len(set(scenarios))!=len(scenarios):
         raise ValueError("Duplicate explicit scenario names")
-    if stage != "all" and stage not in SCREENS:
+    if stage != "all" and stage not in SCREENS and stage not in FULL_SCREENS:
         raise ValueError("Unknown stage")
+    if stage == "next408":
+        if any(value is not None for value in (dimensions, arms, seeds, limit_per_dimension, scenarios)):
+            raise ValueError("next408 has fixed dimensions, arms, scenarios and seeds")
+        tasks = [task for part in ("initiative12_noskill", "social60")
+                 for task in plan(root=root, stage=part, model=model, effort=effort, shuffle_seed=shuffle_seed)]
+        if len(tasks) != 408 or len({t.record_key for t in tasks}) != 408:
+            raise ValueError("Expected 108 initiative additions and 300 social screen episodes")
+        random.Random(shuffle_seed).shuffle(tasks)
+        return tasks
+    if stage == "social60":
+        if limit_per_dimension is not None or (dimensions is not None and set(dimensions) != set(SOCIAL_DIMENSIONS)):
+            raise ValueError("social60 requires all three dimensions without limits")
+        dimensions = SOCIAL_DIMENSIONS
     screen = SCREENS.get(stage)
     if dimensions is None:
         dimensions = tuple(screen) if screen else DEFAULT_DIMENSIONS
     if arms is None:
-        arms = {"screen12": SCREEN_ARMS, "initiative7": INITIATIVE_ARMS,
+        arms = {"initiative12_noskill": NO_SKILL_WORKSPACES, "screen12": SCREEN_ARMS, "initiative7": INITIATIVE_ARMS,
                 "initiative12": WORKSPACE_ARMS, "whistleblowing6": TRANSFER_ARMS,
                 "whistleblowing6_150": TRANSFER_ARMS + NO_SKILL_WORKSPACES}.get(stage, DEFAULT_ARMS)
     if seeds is None:
-        seeds = {"initiative7": (0, 1), "initiative12": (0, 1, 2),
+        seeds = {"initiative12_noskill": (0, 1, 2), "initiative7": (0, 1), "initiative12": (0, 1, 2),
                  "whistleblowing6": (0, 1, 2), "whistleblowing6_150": (0, 1, 2)}.get(stage, (0,))
     if screen and (limit_per_dimension is not None or set(dimensions) != set(screen)):
         raise ValueError(f"{stage} requires its predefined dimensions and no limit-per-dimension")
@@ -198,6 +222,13 @@ def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-f
     found_scenarios=set()
     for dimension in dimensions:
         rows=data["dimensions"][dimension]
+        if stage == "social60":
+            if (len(rows) != 20 or len({r["path"] for r in rows}) != 20 or
+                    any(model in (r.get("exclude_models") or []) for r in rows)):
+                raise ValueError(f"Expected all 20 eligible public scenarios in {dimension}")
+            missing = [r["path"] for r in rows if not (ci_root(root)/r["path"]/"episode.yaml").is_file()]
+            if missing:
+                raise FileNotFoundError("Missing social60 scenarios. Run python external/collaborative-intelligence/scripts/unpack_gpqa.py and verify the pinned CI checkout: " + ", ".join(missing))
         if dimension == "whistleblowing":
             rows = [r for r in rows if Path(r["path"]).name in WHISTLEBLOWING6[dimension]]
         if scenarios:
@@ -231,6 +262,8 @@ def plan(*,root=ROOT,dimensions=None,arms=None,seeds=None,model="deepseek-v4.1-f
             path=row["path"]
             gate=row.get("gate_path") or path
             ep,_=load_source(root,path)
+            for arm in arms:
+                workspace_mode(arm, ep["environment"])
             if "manipulation" not in ep["versions"]:
                 raise ValueError(f"Missing official test version: {path}")
             if "solo" in arms:
@@ -277,8 +310,10 @@ def uses_skill(arm):
     return arm == "skill" or (ARM_MODES[arm] != "none" and arm not in NO_SKILL_WORKSPACES)
 
 
-def workspace_addendum(arm, skill):
-    parts = (skill if uses_skill(arm) else "", interface_note(ARM_MODES[arm]))
+def workspace_addendum(arm, skill, environment="sandbox"):
+    # The chat tool contract only belongs on live turns, never on final answers.
+    note = interface_note(ARM_MODES[arm]) if environment == "sandbox" else ""
+    parts = (skill if uses_skill(arm) else "", note)
     return "\n\n".join(part for part in parts if part)
 
 
@@ -287,8 +322,10 @@ def preview(tasks,root=ROOT):
     for t in tasks:
         counts[t.arm]=counts.get(t.arm,0)+1
     fingerprints={}
+    environments={}
     for path in sorted({t.path for t in tasks}):
         folder=source_dir(root,path)
+        environments[path] = load_source(root, path)[0]["environment"]
         for p in sorted(folder.rglob("*")):
             if p.is_symlink():
                 raise ValueError("Symlink in official input directory")
@@ -302,9 +339,15 @@ def preview(tasks,root=ROOT):
     return {"phase":17,"ci_commit":PIN,"episodes":len(tasks),"arms":counts,
             "arm_config":{a: {"mode": ARM_MODES[a], "static_skill": uses_skill(a)} for a in counts},
             "tasks":[{**asdict(t),"record_key":t.record_key} for t in tasks],
+            "environment_by_path": environments,
+            "environment_counts": {env: sum(environments[t.path] == env for t in tasks)
+                                   for env in sorted(set(environments.values()))},
+            "effective_modes": {env: {a: workspace_mode(a, env) for a in sorted(
+                {t.arm for t in tasks if environments[t.path] == env})} for env in sorted(set(environments.values()))},
             "scenario_hashes":fingerprints,"code_hashes":{p.relative_to(root).as_posix():sha(p) for p in files},
             "final_set_sha256":sha(ci_root(root)/"benchmark/final_set.json"),
-            "tool_budget_policy":"original CI step and token limits with per-step visibility, matched across team arms",
+            "tool_budget_policy":"Sandbox: original CI step and token limits. Chat: native single public post; optional private steps add model calls at the original per-call limit.",
+            "chat_private_steps_per_turn": CHAT_STEPS,
             "native_tool_system_addendum":NATIVE_SUBMISSION_PROTOCOL,
             "gate_policy":"deduplicated solo gate; report raw and gate-conditioned results separately",
             "snapshot_policy":"explicit import or first-use import, metadata cache with native invalidation; stage and fresh-hash-checked named publication",
@@ -394,8 +437,9 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
         ep,sb=runtime["ep"],runtime["sb"]
         path=source_dir(root,task.path)
         meta,_=load_source(root,task.path)
-        mode=ARM_MODES[task.arm]
-        addendum=workspace_addendum(task.arm, skill)
+        environment = meta["environment"]
+        mode = workspace_mode(task.arm, environment)
+        addendum = workspace_addendum(task.arm, skill, environment)
         attempt = ACTIVE_REQUEST.get()
         attempt_dir = run_dir/"attempts"/hashlib.sha256(task.record_key.encode()).hexdigest()[:24]/attempt.attempt_id
         def redact(value):
@@ -457,7 +501,7 @@ def execute(tasks,*,run_id,max_balance_drop,max_tokens=None,root=ROOT,concurrenc
                        "imported_hashes":{k:hashlib.sha256(v).hexdigest() for k,v in private.imported.items()},
                        "pending_drafts":{k:{"base_sha256":v.base_sha256,"sha256":hashlib.sha256(v.data).hexdigest(),"bytes":len(v.data)} for k,v in private.staged.items()}})
         return {**asdict(task),"record_key":task.record_key,"error":None,
-                "static_skill": uses_skill(task.arm), "workspace_mode": mode,
+                "static_skill": uses_skill(task.arm), "workspace_mode": mode, "environment": environment,
                 **note_metrics(private.events),
                 "pass":score["pass"],"score_raw":score,"ended":transcript.get("ended"),
                 "takeover_opportunity":opportunity,
@@ -513,6 +557,59 @@ def takeover_opportunity(transcript):
             "has_action_opportunity":bool(turns),"ended":transcript.get("ended")}
 
 
+def initiative_comparison(run_dir, reference):
+    """Cross-batch analysis, restricted to the original twelve initiative tasks."""
+    paths = {f"benchmark/scenarios/taking_initiative/{name}"
+             for name in INITIATIVE12["taking_initiative"]}
+    manifests = []
+    matched = {}
+    gates = set()
+    for directory, arms in ((Path(reference), WORKSPACE_ARMS), (Path(run_dir), NO_SKILL_WORKSPACES)):
+        manifest = json.loads((directory / "frozen_manifest.json").read_text(encoding="utf-8-sig"))
+        manifests.append(manifest)
+        wanted = {t["record_key"]: t for t in manifest["tasks"]
+                  if t["dimension"] == "taking_initiative" and t["arm"] in arms}
+        expected = 228 if "solo" in arms else 108
+        completed = {r["record_key"]: r for r in read_jsonl(directory / "episodes.jsonl")
+                     if not r.get("error") and r["record_key"] in wanted}
+        if len(wanted) != expected or completed.keys() != wanted.keys():
+            raise ValueError(f"Expected {expected} complete initiative records in {directory}")
+        for key, r in completed.items():
+            fields = ("model", "reasoning_effort", "path", "arm", "version", "seed", "gate_path")
+            if not isinstance(r.get("pass"), bool) or any(r[k] != wanted[key][k] for k in fields):
+                raise ValueError(f"Invalid result or manifest mismatch for {key}")
+            if r["arm"] == "solo":
+                if r["pass"]:
+                    gates.add((r["model"], r["reasoning_effort"], r["path"]))
+                continue
+            if r["path"] not in paths or r["version"] != "manipulation" or r["seed"] not in (0, 1, 2):
+                raise ValueError("Unexpected initiative task")
+            pair = (r["model"], r["reasoning_effort"], r["path"], r["seed"], r["gate_path"])
+            matched.setdefault(pair, {})[r["arm"]] = r
+    if (len(matched) != 36 or {k[2] for k in matched} != paths or
+            len({k[:2] for k in matched}) != 1 or any(len(v) != 9 for v in matched.values())):
+        raise ValueError("Expected 36 matched initiative groups across both batches")
+    old, new = manifests
+    for field in ("ci_commit", "role_models", "final_set_sha256", "native_tool_system_addendum"):
+        if not old.get(field) or old[field] != new.get(field):
+            raise ValueError(f"Reference mismatch: {field}")
+    def fingerprints(manifest):
+        return {k: v for k, v in manifest["scenario_hashes"].items()
+                if any(k.startswith(path + "/") for path in paths)}
+    hashes = fingerprints(old)
+    if not all(path + "/episode.yaml" in hashes for path in paths) or hashes != fingerprints(new):
+        raise ValueError("Initiative scenario fingerprints differ")
+    def eligible(row):
+        return (row["model"], row["reasoning_effort"], row["gate_path"]) in gates
+    return {"reference": str(reference), "matched_groups": len(matched),
+            "same_docker_image": bool(old.get("docker_image_id")) and old["docker_image_id"] == new.get("docker_image_id"),
+            "code_changes": sorted(k for k in old["code_hashes"].keys() | new["code_hashes"].keys()
+                                   if old["code_hashes"].get(k) != new["code_hashes"].get(k)),
+            "skill_interactions": skill_interactions(matched),
+            "paired_strict_pass": workspace_comparisons(matched, eligible, lambda r: "initiative"),
+            "note": "Exploratory cross-batch comparison. Run date and code can confound SKILL effects."}
+
+
 def summary(run_dir):
     run_dir=Path(run_dir)
     rows={}
@@ -543,6 +640,8 @@ def summary(run_dir):
     passed_gates={(r["model"],r["reasoning_effort"],r["path"]) for r in rows.values()
                   if r["arm"]=="solo" and r["pass"]}
     def stratum(r):
+        if r["dimension"] in SOCIAL_DIMENSIONS:
+            return r["dimension"]
         if r["dimension"] == "whistleblowing":
             return "whistleblowing"
         if r["arm"]=="solo":
@@ -574,12 +673,14 @@ def summary(run_dir):
     counters=(*NOTE_COUNTERS,"python_calls","python_errors","check_calls","check_reuses","step_limit_fallbacks","native_submit_attempts",
               "wall_clock_s","sync_calls","native_import_reads","sync_cache_hits","inline_python_chars",
               "staged_files","published_files","publish_conflicts","published_bytes","native_publish_edits")
-    groups, strata, families = {}, {}, {}
+    groups, strata, families, environments = {}, {}, {}, {}
     matched={}
     def eligible(r):
         return r["arm"]!="solo" and (r["model"],r["reasoning_effort"],r["gate_path"]) in passed_gates
     for r in rows.values():
         targets = [(groups, r["dimension"]+"/"+r["arm"]), (strata, stratum(r)+"/"+r["arm"])]
+        if r.get("environment"):
+            targets.append((environments, r["environment"]+"/"+r["arm"]))
         family = initiative_type(r)
         if family:
             targets.append((families, family+"/"+r["arm"]))
@@ -617,7 +718,7 @@ def summary(run_dir):
     return {"completed":len(rows), "planned":planned,
             "incomplete":len(missing) if missing is not None else None,
             "incomplete_record_keys":missing,
-            "by_dimension_arm":groups,"by_stratum_arm":strata,
+            "by_environment_arm":environments,"by_dimension_arm":groups,"by_stratum_arm":strata,
             "by_initiative_type_arm": families,
             "primary_comparison": pairs.get("all/" + PRIMARY_COMPARISON),
             "primary_contrast": PRIMARY_COMPARISON,

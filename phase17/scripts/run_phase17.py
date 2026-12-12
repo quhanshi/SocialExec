@@ -65,7 +65,12 @@ def smoke():
     first = json.loads(observed.dispatch(native_call, None, "private_run_check", params))
     second = json.loads(observed.dispatch(native_call, None, "private_run_check", params))
     assert first["verdict"] == "pass" and not first["reused"] and second["reused"]
-    return {"native_docker":"pass","private_docker":"pass","module_import":"pass","publish":"pass",
+    chat = DualWorkspace("chat_exec", image=image)
+    written = json.loads(chat.dispatch(None, None, "private_run_python", {
+        "code": "from pathlib import Path; Path('private/note.md').write_text('ok')"}))
+    if not written["ok"] or chat.private.get("note.md") != b"ok" or chat.staged:
+        raise RuntimeError("Private chat Docker smoke failed")
+    return {"chat_docker":"pass","native_docker":"pass","private_docker":"pass","module_import":"pass","publish":"pass",
             "one_call_publish":"pass","observed_check":"pass","api_calls":0}
 
 
@@ -75,7 +80,7 @@ def main():
     for name in ("preview","run"):
         c=cmds.add_parser(name)
         c.add_argument("--dimensions",nargs="+",choices=runner.DIMENSIONS)
-        c.add_argument("--stage",choices=("all", *runner.SCREENS),default="all")
+        c.add_argument("--stage",choices=("all", *runner.SCREENS, *runner.FULL_SCREENS),default="all")
         c.add_argument("--scenarios",nargs="+",help="Explicit official scenario names, for targeted engineering rechecks")
         c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=None)
         c.add_argument("--seeds",nargs="+",type=int)
@@ -97,6 +102,7 @@ def main():
     cmds.add_parser("smoke")
     s=cmds.add_parser("summary")
     s.add_argument("run_dir",type=Path)
+    s.add_argument("--initiative-reference", type=Path, help="Completed initiative12 directory (228 episodes)")
     args=p.parse_args()
     try:
         if args.command=="build-image":
@@ -105,6 +111,9 @@ def main():
             result=smoke()
         elif args.command=="summary":
             result=runner.summary(args.run_dir)
+            if args.initiative_reference:
+                result["cross_batch_initiative"] = runner.initiative_comparison(
+                    args.run_dir, args.initiative_reference)
         else:
             tasks=runner.plan(dimensions=args.dimensions,arms=args.arms,seeds=args.seeds,
                  model=args.model,effort=args.effort,limit_per_dimension=args.limit_per_dimension,

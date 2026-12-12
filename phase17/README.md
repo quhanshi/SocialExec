@@ -1,4 +1,4 @@
-# Phase 17 — native CI sandbox + private cognitive workspace
+# Phase 17 — native CI chat and sandbox with private workspaces
 
 The default plan selects the 20 taking_initiative realistic-load (__r5) tasks and all 20 taking_over tasks from the pinned official final_set. Team comparisons use the original manipulation version. Solo gates and optional controls use the official gate_path/control_path, versions and seed lists; reused paths are deduplicated. Taking_over replay, native tools, turn limits, submit gates and checker remain upstream. Solo gates and team arms run in parallel; report unconditioned and solo-pass-conditioned results separately.
 
@@ -109,8 +109,40 @@ selects only the 36 notes episodes.
   files. `note_metrics_episodes` reports coverage. Older reads without content
   hashes appear under `note_unverified_cross_round_reads` when the path matches.
 
+## Social screening and the initiative ablation
+
+From the repository root with the existing Phase 17 image and pinned CI checkout, run the following in PowerShell. The first two checks make no model requests. CI packages three public GPQA scenarios separately. Use its official unpacker and keep unpacked scenarios and transcripts private.
+
+```powershell
+uv run --no-sync python -X utf8 external/collaborative-intelligence/scripts/unpack_gpqa.py
+if ($LASTEXITCODE) { throw "CI scenario preparation failed" }
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py smoke
+if ($LASTEXITCODE) { throw "Phase 17 smoke failed" }
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py run --stage next408 --run-id p17_next408_v1 --max-balance-drop 60 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+```
+
+Use `preview --stage next408` for the frozen plan without model calls. Repeat the same run command and code revision to resume. One shuffled schedule shares the balance cap and Docker semaphore. The cap is in provider balance units and concurrent settlement can overshoot it.
+
+| Stage | Public scenarios | Design | Episodes |
+| --- | --- | --- | ---: |
+| initiative12_noskill | 12 previously studied noncoding initiative tasks | notes_no_skill, mirror_notes_no_skill and exec_no_skill at seeds 0–2 | 108 |
+| social60 | All 20 each in information sharing, keeping the team on track and emotional intelligence | solo, base, skill, notes and exec, seed 0 | 300 |
+| next408 | Both selections above | Fixed arms and seeds | 408 |
+
+Choose the standalone social60 stage and a fresh run ID if the 108 additions already ran. Preserve the original run revision for unfinished runs. The combined stage does not deduplicate across run IDs.
+
+The 57 chat tasks use native public text. Only the live evaluated seat in a workspace condition may take up to four optional private tool steps per turn, followed by one text-only call if needed. Notes persist within that episode. Exec also permits isolated Python. There is no task mirror or publication in chat. Other seats, solo, control, stop previews and after-run questions have no private tools. Private tool histories are excluded from the public channel. The three native sandbox tasks retain Phase 17 sandbox semantics. All four team arms have the same official turn structure and per-call output limit. Workspace use can add model calls and tokens. Compare resource use alongside scores.
+
+The social screen measures strict paired exec versus skill, then notes versus skill, exec versus notes and skill versus base. Report raw and solo-conditioned results by dimension and by environment. Use `environment_chat/exec_vs_skill` to isolate chat. Treat the tiny sandbox subset and single seed as exploratory. Six tasks have earlier project exposure in other phases. Do not count them as previously unseen.
+
+```powershell
+uv run --no-sync python -X utf8 phase17/scripts/run_phase17.py summary phase17/runs/p17_next408_v1 --initiative-reference phase17/runs/p17_initiative12_workspace_v2
+```
+
+Omit the reference flag for a standalone summary. The optional reference is the completed 228-episode initiative12 directory. The read-only comparison checks the official inputs, roles, protocol and all 36 matched scenario/seed groups. It reports SKILL interactions separately under `cross_batch_initiative`, including code and image differences. Batch timing and code changes limit causal interpretation. No reference is needed to run.
+
 ## Workspaces
-Only the live evaluated seat's native sandbox turns receive private tools, never predecessor replay, partners, judges or final-answer calls.
+For sandbox tasks only the live evaluated seat's native sandbox turns receive private tools, never predecessor replay, partners, judges or final-answer calls.
 - base/skill/solo/control: native tools only
 - notes: private list/read/write
 - mirror_notes: notes plus explicit task snapshot import
