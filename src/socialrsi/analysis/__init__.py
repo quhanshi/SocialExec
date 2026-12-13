@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from socialrsi.analysis.loader import (
+    BatchValidationError,
     EpisodeConflictError,
     EpisodeLoadReport,
     load_episode_report,
     load_manifest,
     load_transcript_pair,
     load_valid_episodes,
+    resolve_episode_artifact,
     resolve_legacy_run,
     transcript_folder,
 )
@@ -32,6 +34,7 @@ from socialrsi.analysis.workspace_behavior import (
 )
 
 __all__ = [
+    "BatchValidationError",
     "EXTRA_PAIRS",
     "EpisodeConflictError",
     "EpisodeLoadReport",
@@ -48,6 +51,7 @@ __all__ = [
     "note_metrics",
     "paired_contingency",
     "pre_elicitation_behavior",
+    "resolve_episode_artifact",
     "resolve_legacy_run",
     "scenario_cluster_summary",
     "skill_interactions",

@@ -356,6 +356,38 @@ def preview(tasks: list[Task], root: Path = ROOT) -> dict:
     }
 
 
+def resolve_runs_root(
+    runs_root: Path | str | None,
+    *,
+    default_root: Path,
+    cwd: Path | None = None,
+) -> Path:
+    """Resolve and validate the base directory for experiment runs before any model call.
+
+    - ``None`` resolves to ``default_root.resolve()``.
+    - Relative paths resolve against ``cwd`` (defaulting to ``Path.cwd()``).
+    - Existing regular files or non-directory ancestors are rejected immediately.
+    """
+    if runs_root is None:
+        resolved = default_root.resolve()
+    else:
+        raw_str = str(runs_root).strip()
+        if not raw_str or "\x00" in raw_str:
+            raise ValueError("Invalid runs_root: expected a nonempty directory path")
+        candidate = Path(raw_str).expanduser()
+        if not candidate.is_absolute():
+            base = (cwd if cwd is not None else Path.cwd()).resolve()
+            resolved = (base / candidate).resolve()
+        else:
+            resolved = candidate.resolve()
+    for ancestor in (resolved, *resolved.parents):
+        if ancestor.exists():
+            if not ancestor.is_dir():
+                raise ValueError(f"Invalid runs_root: {ancestor} exists and is not a directory")
+            break
+    return resolved
+
+
 def execute(
     tasks: list[Task],
     *,
@@ -363,7 +395,7 @@ def execute(
     max_balance_drop,
     max_tokens: int | None = None,
     root: Path = ROOT,
-    runs_root: Path | None = None,
+    runs_root: Path | str | None = None,
     concurrency: int = 8,
     max_concurrency: int = 24,
     docker_concurrency: int = 4,
@@ -373,10 +405,16 @@ def execute(
         raise ValueError("Invalid run ID")
     if len({(t.model, t.reasoning_effort) for t in tasks}) != 1:
         raise ValueError("Use one evaluated model/effort per process")
+    root = Path(root).resolve()
+    resolved_runs_root = resolve_runs_root(runs_root, default_root=root / "phase17" / "runs")
+    run_dir = (resolved_runs_root / run_id).resolve()
+    if run_dir.exists() and not run_dir.is_dir():
+        raise ValueError(f"Invalid runs_root/run_id target: {run_dir} is not a directory")
     verify_checkout(root)
     image = image_id()
     frozen = preview(tasks, root)
     frozen["docker_image_id"] = image
+    frozen["path_anchor"] = "run_dir"
     default, profiles = load_gateway_credentials(root)
     model, effort = tasks[0].model, tasks[0].reasoning_effort
     evaluated = profiles.get(model, default)
@@ -390,7 +428,6 @@ def execute(
         "judge_effort": judge.get("reasoning_effort"),
     }
     skill = load_skill_text(root / "phase10/SKILL_UNIVERSAL.md")
-    run_dir = (Path(runs_root) if runs_root is not None else root / "phase17" / "runs") / run_id
     runtime: dict = {}
 
     eval_role = ModelRoleSpec(alias=model, actual_model=model, reasoning_effort=effort, api_key_env="SOCIALEXEC_EVAL_KEY")
@@ -563,8 +600,9 @@ def execute(
             "published_bytes": sum(e.get("bytes", 0) for e in private.events if e["kind"] == "publish"),
             "native_publish_edits": sum(e.get("native_edit_calls", 0) for e in private.events),
             "inline_python_chars": sum(e.get("inline_chars", 0) for e in private.events),
-            "transcript_path": str((out / "official.json").relative_to(root)),
-            "private_trace_path": str((out / "private.json").relative_to(root)),
+            "path_anchor": "run_dir",
+            "transcript_path": (out / "official.json").relative_to(run_dir).as_posix(),
+            "private_trace_path": (out / "private.json").relative_to(run_dir).as_posix(),
         }
 
     return execute_batch(

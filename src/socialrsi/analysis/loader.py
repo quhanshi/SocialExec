@@ -17,8 +17,42 @@ class EpisodeConflictError(ValueError):
     """Raised when duplicate valid records exist for the same record_key with conflicting outcomes."""
 
 
+class BatchValidationError(ValueError):
+    """Raised when cross-batch manifests, keys, arms, seeds, or fingerprints fail strict validation."""
+
+
 def transcript_folder(run_dir: Path, arm: str, record_key: str) -> Path:
     return Path(run_dir) / "transcripts" / arm / hashlib.sha256(record_key.encode("utf-8")).hexdigest()[:24]
+
+
+def resolve_episode_artifact(
+    run_dir: Path,
+    row: dict[str, Any],
+    field: str,
+    fallback_filename: str,
+    *,
+    repo_root: Path | None = None,
+) -> Path:
+    """Resolve an episode artifact path, supporting run-anchored, legacy repo-relative, and hash lookup."""
+    run_root = Path(run_dir).resolve()
+    raw = row.get(field)
+    if isinstance(raw, str) and raw.strip():
+        rel = Path(raw.replace("\\", "/"))
+        if row.get("path_anchor") == "run_dir":
+            candidate = (run_root / rel).resolve()
+            if not candidate.is_relative_to(run_root):
+                raise ValueError(f"Episode artifact escapes run_dir: {raw!r}")
+            return candidate
+        # Portable fallback: check relative to run_dir first even if anchor absent
+        if not rel.is_absolute():
+            candidate = (run_root / rel).resolve()
+            if candidate.is_relative_to(run_root) and candidate.is_file():
+                return candidate
+            if repo_root is not None:
+                legacy = (Path(repo_root).resolve() / rel).resolve()
+                if legacy.is_file():
+                    return legacy
+    return transcript_folder(run_root, str(row["arm"]), str(row["record_key"])) / fallback_filename
 
 
 def load_manifest(run_dir: Path) -> dict[str, Any] | None:
@@ -94,11 +128,15 @@ def load_valid_episodes(run_dir: Path, *, strict_conflicts: bool = True) -> dict
     return load_episode_report(run_dir, strict_conflicts=strict_conflicts).valid
 
 
-def load_transcript_pair(run_dir: Path, row: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def load_transcript_pair(
+    run_dir: Path,
+    row: dict[str, Any],
+    *,
+    repo_root: Path | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Read (official_transcript, private_trace) for a valid episode record if present on disk."""
-    folder = transcript_folder(Path(run_dir), row["arm"], row["record_key"])
-    official_path = folder / "official.json"
-    private_path = folder / "private.json"
+    official_path = resolve_episode_artifact(run_dir, row, "transcript_path", "official.json", repo_root=repo_root)
+    private_path = resolve_episode_artifact(run_dir, row, "private_trace_path", "private.json", repo_root=repo_root)
     official = json.loads(official_path.read_text(encoding="utf-8-sig")) if official_path.is_file() else None
     private = json.loads(private_path.read_text(encoding="utf-8-sig")) if private_path.is_file() else None
     return official, private

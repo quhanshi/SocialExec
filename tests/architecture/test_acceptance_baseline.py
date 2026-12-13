@@ -142,10 +142,15 @@ def test_frozen_phase17_offline_acceptance_numbers() -> None:
     assert s60["paired_count"] == 180
     assert s60["solo_passed"] == 55 and s60["solo_total"] == 60
     assert s60["arm_passes"] == {"base": 64, "skill": 70, "notes": 92, "exec": 83}
-    assert s60["notes_vs_exec"] == {"both_pass": 61, "notes_only": 31, "exec_only": 22, "both_fail": 66}
+    assert s60["notes_vs_exec"] == {"pairs": 180, "both_pass": 61, "notes_only": 31, "exec_only": 22, "both_fail": 66}
 
     # S12 481-line file: 1 infrastructure timeout, 480 valid records with valid rerun failure preserved
-    assert s60["s12_rows"] == {"total_rows": 481, "valid_rows": 480, "infrastructure_errors": 1}
+    assert s60["s12_rows"] == {
+        "total_rows": 481,
+        "valid_rows": 480,
+        "infrastructure_errors": 1,
+        "duplicate_identical_valid": 0,
+    }
     s12_report = load_episode_report(FROZEN_RUNS["s12"])
     errored_key = s12_report.error_rows[0]["record_key"]
     assert "n_triangle_area" in errored_key and "::exec::" in errored_key and errored_key.endswith("::seed1")

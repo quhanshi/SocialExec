@@ -49,7 +49,12 @@ def build_parser() -> argparse.ArgumentParser:
         c.add_argument("--shuffle-seed", type=int, default=1701)
         if name == "run":
             c.add_argument("--run-id", required=True)
-            c.add_argument("--runs-root", type=Path, default=None, help="Optional output root for new runs")
+            c.add_argument(
+                "--runs-root",
+                type=Path,
+                default=None,
+                help="Output root for new runs (relative paths resolve against current working directory; defaults to <repo>/phase17/runs)",
+            )
             c.add_argument("--max-balance-drop", required=True, help="Account drawdown cap in the balance API unit")
             c.add_argument("--max-tokens", type=int, default=None, help="Optional total input + output token cap")
             c.add_argument("--concurrency", type=int, default=8)
@@ -71,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=3,
         metavar=("INITIATIVE_DIR", "NEXT408_DIR", "WB_DIR"),
         help="Offline 36-pair initiative + 18-pair whistleblowing ablation audit",
+    )
+    s.add_argument(
+        "--non-strict",
+        action="store_true",
+        help="Diagnostic mode for cross-batch summaries: report missing items and actual denominators instead of failing",
     )
 
     build = commands.add_parser("build-image", help="Build pinned CI sandbox Docker image")
@@ -129,13 +139,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "smoke":
             result = si.smoke(ROOT)
         elif args.command == "summary":
+            strict = not args.non_strict
             if args.social60:
-                result = analyze_social60_batches(_resolve_dir(args.social60[0]), _resolve_dir(args.social60[1]))
+                result = analyze_social60_batches(
+                    _resolve_dir(args.social60[0]), _resolve_dir(args.social60[1]), strict=strict
+                )
             elif args.ablations:
                 result = analyze_ablation_batches(
                     _resolve_dir(args.ablations[0]),
                     _resolve_dir(args.ablations[1]),
                     _resolve_dir(args.ablations[2]),
+                    strict=strict,
                 )
             else:
                 if not args.run_dir:

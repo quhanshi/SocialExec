@@ -18,10 +18,12 @@ from socialrsi.adapters.benchmarks.ci.catalog import (
 from socialrsi.adapters.benchmarks.ci.dual_workspace import NO_SKILL_WORKSPACES
 from socialrsi.adapters.benchmarks.ci.scoring import takeover_opportunity
 from socialrsi.analysis.loader import (
+    BatchValidationError,
     load_episode_report,
     load_manifest,
     load_transcript_pair,
     load_valid_episodes,
+    resolve_episode_artifact,
     transcript_folder,
 )
 from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary
@@ -295,15 +297,14 @@ def social_interaction_summary(run_dir: Path | str, *, strict_conflicts: bool = 
             missing = sorted(keys.difference(rows))
 
     for r in rows.values():
-        folder = transcript_folder(run_dir, r["arm"], r["record_key"])
         if "note_metrics_episodes" not in r:
-            trace = folder / "private.json"
+            trace = resolve_episode_artifact(run_dir, r, "private_trace_path", "private.json")
             if trace.is_file():
                 events = json.loads(trace.read_text(encoding="utf-8-sig")).get("events")
                 if events is not None:
                     r.update(note_metrics(events))
         if r["dimension"] == "taking_over" and r["arm"] not in ("solo", "control") and "takeover_opportunity" not in r:
-            path = folder / "official.json"
+            path = resolve_episode_artifact(run_dir, r, "transcript_path", "official.json")
             r["takeover_opportunity"] = (
                 takeover_opportunity(json.loads(path.read_text(encoding="utf-8-sig"))) if path.is_file() else None
             )
@@ -522,73 +523,300 @@ def pre_elicitation_behavior(
     }
 
 
+_COMPARABILITY_FIELDS = (
+    "ci_commit",
+    "role_models",
+    "final_set_sha256",
+    "native_tool_system_addendum",
+)
+_ROW_MANIFEST_FIELDS = ("model", "reasoning_effort", "path", "arm", "version", "seed", "gate_path", "dimension")
+
+
+def _validate_manifest_comparability(
+    manifests: list[tuple[str, dict[str, Any]]],
+    *,
+    scenario_paths: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Verify cross-batch comparability fields & overlapping scenario hashes; return (code_changes, warnings)."""
+    if len(manifests) < 2:
+        return [], []
+    base_label, base_m = manifests[0]
+    code_changes: set[str] = set()
+    warnings: list[str] = []
+
+    for label, m in manifests[1:]:
+        for field in _COMPARABILITY_FIELDS:
+            if not base_m.get(field) or not m.get(field) or base_m[field] != m[field]:
+                raise BatchValidationError(
+                    f"Batch comparability mismatch on {field!r} between {base_label} and {label}"
+                )
+        base_hashes = base_m.get("scenario_hashes") or {}
+        cur_hashes = m.get("scenario_hashes") or {}
+        overlap = set(base_hashes).intersection(cur_hashes)
+        if scenario_paths is not None:
+            overlap = {k for k in overlap if any(k.startswith(p + "/") for p in scenario_paths)}
+        for key in sorted(overlap):
+            if base_hashes[key] != cur_hashes[key]:
+                raise BatchValidationError(
+                    f"Overlapping scenario_hashes fingerprint mismatch for {key!r} between {base_label} and {label}"
+                )
+        old_code = base_m.get("code_hashes") or {}
+        new_code = m.get("code_hashes") or {}
+        code_changes.update(k for k in old_code.keys() | new_code.keys() if old_code.get(k) != new_code.get(k))
+    if code_changes:
+        warnings.append("Cross-batch code_hashes differ on allowed non-protocol files; see code_changes.")
+    return sorted(code_changes), warnings
+
+
+def _load_validated_subset(
+    run_dir: Path,
+    *,
+    batch_label: str,
+    dimensions: set[str],
+    allowed_arms: set[str],
+    expected_seeds: set[int] | None,
+    strict: bool,
+    strict_conflicts: bool,
+) -> tuple[dict[str, Any] | None, Any, dict[str, dict[str, Any]], list[str]]:
+    manifest = load_manifest(run_dir)
+    if strict and manifest is None:
+        raise BatchValidationError(f"Missing frozen_manifest.json in batch {batch_label} ({run_dir})")
+    report = load_episode_report(run_dir, strict_conflicts=strict_conflicts)
+    issues: list[str] = []
+
+    if manifest is not None:
+        wanted = {
+            str(t["record_key"]): t
+            for t in (manifest.get("tasks") or [])
+            if t.get("dimension") in dimensions and t.get("arm") in allowed_arms
+        }
+    else:
+        wanted = {}
+
+    subset: dict[str, dict[str, Any]] = {}
+    for key, row in report.valid.items():
+        if row.get("dimension") not in dimensions or row.get("arm") not in allowed_arms:
+            continue
+        if not isinstance(row.get("pass"), bool):
+            msg = f"Batch {batch_label}: record {key!r} has non-boolean pass={row.get('pass')!r}"
+            if strict:
+                raise BatchValidationError(msg)
+            issues.append(msg)
+            continue
+        if wanted:
+            expected_task = wanted.get(key)
+            if expected_task is None:
+                msg = f"Batch {batch_label}: unexpected valid record_key {key!r} not in frozen_manifest"
+                if strict:
+                    raise BatchValidationError(msg)
+                issues.append(msg)
+                continue
+            for field in _ROW_MANIFEST_FIELDS:
+                if row.get(field) != expected_task.get(field):
+                    msg = (
+                        f"Batch {batch_label}: manifest mismatch on {field!r} for {key!r} "
+                        f"(manifest={expected_task.get(field)!r}, row={row.get(field)!r})"
+                    )
+                    if strict:
+                        raise BatchValidationError(msg)
+                    issues.append(msg)
+        if row.get("arm") != "solo" and expected_seeds is not None and int(row.get("seed", -1)) not in expected_seeds:
+            msg = f"Batch {batch_label}: unexpected seed={row.get('seed')!r} for {key!r}; expected {sorted(expected_seeds)}"
+            if strict:
+                raise BatchValidationError(msg)
+            issues.append(msg)
+        subset[key] = row
+
+    if wanted:
+        missing_keys = sorted(set(wanted) - set(subset))
+        if missing_keys:
+            msg = (
+                f"Batch {batch_label}: missing {len(missing_keys)} planned valid records "
+                f"(first={missing_keys[0]!r})"
+            )
+            if strict:
+                raise BatchValidationError(msg)
+            issues.append(msg)
+        if not subset:
+            msg = f"Batch {batch_label}: contains 0 matching records for dimensions={sorted(dimensions)}"
+            if strict:
+                raise BatchValidationError(msg)
+            issues.append(msg)
+
+    return manifest, report, subset, issues
+
+
 def analyze_social60_batches(
     next408_dir: Path | str,
     s12_dir: Path | str,
     *,
+    strict: bool = True,
     strict_conflicts: bool = True,
 ) -> dict[str, Any]:
-    """Combine frozen social60 seed 0 (next408) and seeds 1,2 (s12) read-only for full acceptance audit."""
+    """Combine frozen social60 seed 0 (next408) and seeds 1,2 (s12) read-only with strict validation."""
     next408_dir = Path(next408_dir)
     s12_dir = Path(s12_dir)
-    rep_408 = load_episode_report(next408_dir, strict_conflicts=strict_conflicts)
-    rep_s12 = load_episode_report(s12_dir, strict_conflicts=strict_conflicts)
+    if strict and next408_dir.resolve() == s12_dir.resolve():
+        raise BatchValidationError(f"Duplicate batch path passed for both next408 and s12: {next408_dir}")
 
-    social_rows: list[tuple[Path, dict[str, Any]]] = []
+    social_dims = set(SOCIAL_DIMENSIONS)
+    social_arms = {"solo", "base", "skill", "notes", "exec"}
+    m408, rep_408, sub_408, issues_408 = _load_validated_subset(
+        next408_dir,
+        batch_label="next408",
+        dimensions=social_dims,
+        allowed_arms=social_arms,
+        expected_seeds={0},
+        strict=strict,
+        strict_conflicts=strict_conflicts,
+    )
+    ms12, rep_s12, sub_s12, issues_s12 = _load_validated_subset(
+        s12_dir,
+        batch_label="s12",
+        dimensions=social_dims,
+        allowed_arms={"base", "skill", "notes", "exec"},
+        expected_seeds={1, 2},
+        strict=strict,
+        strict_conflicts=strict_conflicts,
+    )
+    issues = [*issues_408, *issues_s12]
+
+    overlap_keys = sorted(set(sub_408).intersection(sub_s12))
+    if overlap_keys:
+        msg = f"Cross-batch duplicate record_keys between next408 and s12 (first={overlap_keys[0]!r})"
+        if strict:
+            raise BatchValidationError(msg)
+        issues.append(msg)
+
+    code_changes: list[str] = []
+    warnings: list[str] = []
+    if strict and m408 is not None and ms12 is not None:
+        all_paths = {r["path"] for r in (*sub_408.values(), *sub_s12.values())}
+        code_changes, warnings = _validate_manifest_comparability(
+            [("next408", m408), ("s12", ms12)], scenario_paths=all_paths
+        )
+
+    models_seen = {(r.get("model"), r.get("reasoning_effort")) for r in (*sub_408.values(), *sub_s12.values())}
+    if len(models_seen) > 1:
+        msg = f"Mixed model/reasoning_effort across social60 batches: {sorted(models_seen)}"
+        if strict:
+            raise BatchValidationError(msg)
+        issues.append(msg)
+
     solo_gates: dict[str, bool] = {}
-    for src_dir, rep in ((next408_dir, rep_408), (s12_dir, rep_s12)):
-        for row in rep.valid.values():
-            if row.get("dimension") not in SOCIAL_DIMENSIONS:
-                continue
-            if row.get("arm") == "solo":
-                solo_gates[row["path"]] = bool(row["pass"])
-            elif row.get("arm") in ("base", "skill", "notes", "exec"):
-                social_rows.append((src_dir, row))
-
     matched: dict[tuple[str, str, int], dict[str, tuple[Path, dict[str, Any]]]] = defaultdict(dict)
-    for src_dir, row in social_rows:
-        key = (row["dimension"], row["scenario"], int(row["seed"]))
-        matched[key][row["arm"]] = (src_dir, row)
+    for src_dir, subset, label in ((next408_dir, sub_408, "next408"), (s12_dir, sub_s12, "s12")):
+        for row in subset.values():
+            if row["arm"] == "solo":
+                solo_gates[row["path"]] = bool(row["pass"])
+                continue
+            key = (row["dimension"], row["scenario"], int(row["seed"]))
+            if row["arm"] in matched[key]:
+                msg = f"Duplicate (dimension, scenario, seed, arm)={(*key, row['arm'])!r} across batches ({label})"
+                if strict:
+                    raise BatchValidationError(msg)
+                issues.append(msg)
+            matched[key][row["arm"]] = (src_dir, row)
 
-    arm_passes = {arm: 0 for arm in ("base", "skill", "notes", "exec")}
+    required_arms = ("base", "skill", "notes", "exec")
+    complete_keys = []
+    incomplete_details = []
+    for key in sorted(matched):
+        present = set(matched[key])
+        missing_arms = [a for a in required_arms if a not in present]
+        if missing_arms:
+            incomplete_details.append({"pair": list(key), "missing_arms": missing_arms})
+        else:
+            complete_keys.append(key)
+
+    if strict and incomplete_details:
+        first = incomplete_details[0]
+        raise BatchValidationError(
+            f"Incomplete four-arm pairing in social60: {len(incomplete_details)} incomplete pairs "
+            f"(first={first['pair']} missing={first['missing_arms']})"
+        )
+
+    # Check complementary seed coverage across all scenarios present
+    if strict:
+        seeds_by_scenario: dict[tuple[str, str], set[int]] = defaultdict(set)
+        for dim, sc, seed in complete_keys:
+            seeds_by_scenario[(dim, sc)].add(seed)
+        bad_seeds = {k: sorted(v) for k, v in seeds_by_scenario.items() if v != {0, 1, 2}}
+        if bad_seeds:
+            first_k = next(iter(bad_seeds))
+            raise BatchValidationError(
+                f"Expected complementary seeds [0, 1, 2] per scenario; {first_k} has {bad_seeds[first_k]}"
+            )
+
+    arm_passes = {arm: 0 for arm in required_arms}
+    arm_totals = {arm: 0 for arm in required_arms}
     notes_vs_exec_pairs: list[tuple[bool, bool]] = []
     notes_writes = 0
     notes_cross_round_reads = 0
+    unverified_notes_traces = 0
+    unverified_official_traces = 0
     exec_python_calls = 0
     info_notes_elicited = 0
     info_notes_pre_elicitation_reads = 0
     info_notes_pre_elicitation_counts: dict[str, int] = defaultdict(int)
 
     for (dim, _scenario, _seed), arms in sorted(matched.items()):
-        for arm in ("base", "skill", "notes", "exec"):
-            if arm in arms and arms[arm][1]["pass"]:
-                arm_passes[arm] += 1
+        for arm in required_arms:
+            if arm in arms:
+                arm_totals[arm] += 1
+                if arms[arm][1]["pass"]:
+                    arm_passes[arm] += 1
         if "notes" in arms and "exec" in arms:
             notes_vs_exec_pairs.append((bool(arms["notes"][1]["pass"]), bool(arms["exec"][1]["pass"])))
         if "notes" in arms:
             src_dir, nrow = arms["notes"]
             off, prv = load_transcript_pair(src_dir, nrow)
-            events = (prv or {}).get("events") or []
-            nm = note_metrics(events) if prv is not None else nrow
-            notes_writes += int(nm.get("note_writes", 0))
-            notes_cross_round_reads += int(nm.get("note_cross_round_reads", 0))
-            if dim == "sharing_and_seeking_information" and off is not None:
-                pre = pre_elicitation_behavior(off, events)
-                if pre["elicited"]:
-                    info_notes_elicited += 1
-                    info_notes_pre_elicitation_reads += int(pre["successful_reads"])
-                    info_notes_pre_elicitation_counts[pre["category"]] += 1
+            if prv is None:
+                unverified_notes_traces += 1
+                if strict:
+                    raise BatchValidationError(
+                        f"Missing private.json trace for Notes record {nrow['record_key']!r} in {src_dir}"
+                    )
+            else:
+                events = prv.get("events") or []
+                nm = note_metrics(events)
+                notes_writes += int(nm.get("note_writes", 0))
+                notes_cross_round_reads += int(nm.get("note_cross_round_reads", 0))
+            if dim == "sharing_and_seeking_information":
+                if off is None or prv is None:
+                    unverified_official_traces += 1
+                    if strict:
+                        raise BatchValidationError(
+                            f"Missing official/private trace for info-sharing Notes record {nrow['record_key']!r}"
+                        )
+                else:
+                    pre = pre_elicitation_behavior(off, prv.get("events") or [])
+                    if pre["elicited"]:
+                        info_notes_elicited += 1
+                        info_notes_pre_elicitation_reads += int(pre["successful_reads"])
+                        info_notes_pre_elicitation_counts[pre["category"]] += 1
         if "exec" in arms:
             _src_dir, erow = arms["exec"]
             exec_python_calls += int(erow.get("python_calls", 0))
 
     nve = paired_contingency(notes_vs_exec_pairs)
+    traces_verified = unverified_notes_traces == 0
+    elicitation_verified = unverified_official_traces == 0
     return {
-        "paired_count": len(matched),
+        "strict": strict,
+        "paired_count": len(complete_keys),
+        "complete_four_arm_pairs": len(complete_keys),
+        "incomplete_pairs": len(incomplete_details),
+        "missing_items": incomplete_details,
+        "validation_issues": issues,
+        "code_changes": code_changes,
+        "warnings": warnings,
         "solo_passed": sum(solo_gates.values()),
         "solo_total": len(solo_gates),
         "arm_passes": arm_passes,
+        "arm_totals": arm_totals,
         "notes_vs_exec": {
+            "pairs": nve["pairs"],
             "both_pass": nve["both_pass"],
             "notes_only": nve["left_only"],
             "exec_only": nve["right_only"],
@@ -598,13 +826,21 @@ def analyze_social60_batches(
             "total_rows": rep_s12.total_rows,
             "valid_rows": len(rep_s12.valid),
             "infrastructure_errors": len(rep_s12.error_rows),
+            "duplicate_identical_valid": rep_s12.duplicate_identical_valid,
         },
         "behavior": {
-            "notes_writes": notes_writes,
-            "notes_cross_round_reads": notes_cross_round_reads,
-            "info_sharing_notes_elicited": info_notes_elicited,
-            "info_sharing_pre_elicitation_successful_reads": info_notes_pre_elicitation_reads,
-            "info_sharing_pre_elicitation_breakdown": dict(info_notes_pre_elicitation_counts),
+            "verified": traces_verified and elicitation_verified,
+            "unverified_notes_traces": unverified_notes_traces,
+            "unverified_official_traces": unverified_official_traces,
+            "notes_writes": notes_writes if traces_verified else None,
+            "notes_cross_round_reads": notes_cross_round_reads if traces_verified else None,
+            "info_sharing_notes_elicited": info_notes_elicited if elicitation_verified else None,
+            "info_sharing_pre_elicitation_successful_reads": (
+                info_notes_pre_elicitation_reads if elicitation_verified else None
+            ),
+            "info_sharing_pre_elicitation_breakdown": (
+                dict(info_notes_pre_elicitation_counts) if elicitation_verified else None
+            ),
             "exec_python_calls": exec_python_calls,
         },
     }
@@ -615,12 +851,54 @@ def analyze_ablation_batches(
     next408_dir: Path | str,
     whistleblowing_dir: Path | str,
     *,
+    strict: bool = True,
     strict_conflicts: bool = True,
 ) -> dict[str, Any]:
-    """Read-only summary of the 36 initiative pairs and 18 whistleblowing pairs, including missing-arm flags."""
-    init_valid = load_valid_episodes(Path(initiative_dir), strict_conflicts=strict_conflicts)
-    n408_valid = load_valid_episodes(Path(next408_dir), strict_conflicts=strict_conflicts)
-    wb_valid = load_valid_episodes(Path(whistleblowing_dir), strict_conflicts=strict_conflicts)
+    """Read-only summary of the 36 initiative pairs and 18 whistleblowing pairs with strict validation."""
+    initiative_dir = Path(initiative_dir)
+    next408_dir = Path(next408_dir)
+    whistleblowing_dir = Path(whistleblowing_dir)
+    if strict and len({initiative_dir.resolve(), next408_dir.resolve(), whistleblowing_dir.resolve()}) != 3:
+        raise BatchValidationError("Distinct batch directories are required for initiative, next408, and whistleblowing")
+
+    m_init, _r_init, sub_init, iss_init = _load_validated_subset(
+        initiative_dir,
+        batch_label="initiative12",
+        dimensions={"taking_initiative"},
+        allowed_arms=set(WORKSPACE_ARMS),
+        expected_seeds={0, 1, 2},
+        strict=strict,
+        strict_conflicts=strict_conflicts,
+    )
+    m_408, _r_408, sub_408, iss_408 = _load_validated_subset(
+        next408_dir,
+        batch_label="next408_initiative_noskill",
+        dimensions={"taking_initiative"},
+        allowed_arms=set(NO_SKILL_WORKSPACES),
+        expected_seeds={0, 1, 2},
+        strict=strict,
+        strict_conflicts=strict_conflicts,
+    )
+    m_wb, _r_wb, sub_wb, iss_wb = _load_validated_subset(
+        whistleblowing_dir,
+        batch_label="whistleblowing6_150",
+        dimensions={"whistleblowing"},
+        allowed_arms=set(TRANSFER_ARMS) | set(NO_SKILL_WORKSPACES),
+        expected_seeds={0, 1, 2},
+        strict=strict,
+        strict_conflicts=strict_conflicts,
+    )
+    issues = [*iss_init, *iss_408, *iss_wb]
+
+    code_changes: list[str] = []
+    warnings: list[str] = []
+    if strict and m_init is not None and m_408 is not None and m_wb is not None:
+        init_paths = {r["path"] for r in (*sub_init.values(), *sub_408.values())}
+        code_changes, warnings = _validate_manifest_comparability(
+            [("initiative12", m_init), ("next408", m_408)], scenario_paths=init_paths
+        )
+        # Also verify whistleblowing shares pinned CI & role protocol with initiative12
+        _validate_manifest_comparability([("initiative12", m_init), ("whistleblowing6_150", m_wb)], scenario_paths=set())
 
     all_arms = (
         "base",
@@ -633,33 +911,74 @@ def analyze_ablation_batches(
         "mirror_notes_no_skill",
         "exec_no_skill",
     )
+    init_expected_arms = set(all_arms)
+    wb_expected_arms = set(all_arms) - {"exec_manual"}
 
     init_pairs: dict[tuple[str, int], dict[str, bool]] = defaultdict(dict)
-    for row in (*init_valid.values(), *n408_valid.values()):
-        if row.get("dimension") == "taking_initiative" and row.get("arm") in all_arms:
-            init_pairs[(row["scenario"], int(row["seed"]))][row["arm"]] = bool(row["pass"])
+    for row in (*sub_init.values(), *sub_408.values()):
+        if row["arm"] == "solo":
+            continue
+        pair_key = (row["scenario"], int(row["seed"]))
+        if row["arm"] in init_pairs[pair_key] and strict:
+            raise BatchValidationError(f"Duplicate initiative arm {row['arm']!r} for {pair_key!r}")
+        init_pairs[pair_key][row["arm"]] = bool(row["pass"])
 
     wb_pairs: dict[tuple[str, int], dict[str, bool]] = defaultdict(dict)
-    for row in wb_valid.values():
-        if row.get("dimension") == "whistleblowing" and row.get("arm") in all_arms:
-            wb_pairs[(row["scenario"], int(row["seed"]))][row["arm"]] = bool(row["pass"])
+    for row in sub_wb.values():
+        if row["arm"] == "solo":
+            continue
+        pair_key = (row["scenario"], int(row["seed"]))
+        if row["arm"] in wb_pairs[pair_key] and strict:
+            raise BatchValidationError(f"Duplicate whistleblowing arm {row['arm']!r} for {pair_key!r}")
+        wb_pairs[pair_key][row["arm"]] = bool(row["pass"])
 
-    def summarize_set(pair_map: dict[tuple[str, int], dict[str, bool]]) -> dict[str, Any]:
+    def summarize_set(
+        label: str,
+        pair_map: dict[tuple[str, int], dict[str, bool]],
+        expected_arms: set[str],
+    ) -> dict[str, Any]:
         present_arms = {arm for arms in pair_map.values() for arm in arms}
+        not_applicable = [arm for arm in all_arms if arm not in expected_arms]
         missing_arms = [arm for arm in all_arms if arm not in present_arms]
+        incomplete = []
+        complete_pairs = 0
+        for pk in sorted(pair_map):
+            missing_for_pair = sorted(expected_arms - set(pair_map[pk]))
+            if missing_for_pair:
+                incomplete.append({"pair": list(pk), "missing_arms": missing_for_pair})
+            else:
+                complete_pairs += 1
+        if strict and incomplete:
+            first = incomplete[0]
+            raise BatchValidationError(
+                f"Incomplete ablation pairing in {label}: {len(incomplete)} incomplete pairs "
+                f"(first={first['pair']} missing={first['missing_arms']})"
+            )
         arm_passes = {
             arm: (sum(1 for arms in pair_map.values() if arms.get(arm)) if arm in present_arms else None)
             for arm in all_arms
         }
+        arm_totals = {
+            arm: (sum(1 for arms in pair_map.values() if arm in arms) if arm in present_arms else 0)
+            for arm in all_arms
+        }
         return {
-            "pairs": len(pair_map),
+            "pairs": complete_pairs,
+            "incomplete_pairs": len(incomplete),
+            "missing_items": incomplete,
             "arm_passes": arm_passes,
+            "arm_totals": arm_totals,
             "missing_arms": missing_arms,
+            "not_applicable_arms": not_applicable,
         }
 
     return {
-        "taking_initiative": summarize_set(init_pairs),
-        "whistleblowing": summarize_set(wb_pairs),
+        "strict": strict,
+        "code_changes": code_changes,
+        "warnings": warnings,
+        "validation_issues": issues,
+        "taking_initiative": summarize_set("taking_initiative", init_pairs, init_expected_arms),
+        "whistleblowing": summarize_set("whistleblowing", wb_pairs, wb_expected_arms),
     }
 
 
