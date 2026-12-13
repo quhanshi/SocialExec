@@ -13,7 +13,7 @@ from typing import Any
 from socialrsi.phase13.workspace import (DockerPythonExecutor, DockerSandboxUnavailableError,
                                           Phase13Workspace, WorkspaceValidationError)
 from socialrsi.phase14.config import FROZEN_BUDGET
-from socialrsi.phase14.counterfactual_sim import CounterfactualSimulator
+from socialrsi.capabilities.counterfactual_sim import CounterfactualSimulator
 from socialrsi.phase16.library.session import CONTEXT, JOURNAL, MAX_EVENTS, MAX_JOURNAL_BYTES, export_context
 
 SRC = Path(__file__).resolve().parents[2]

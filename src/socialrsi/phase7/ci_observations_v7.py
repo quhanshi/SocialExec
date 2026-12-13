@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from socialrsi.phase6.evidence_tools import Observation
-from socialrsi.phase7.domain_adapter import strip_skill_addendum
+from socialrsi.capabilities.domain_rules import strip_skill_addendum
 
 _MAX_ROUNDS_RE = re.compile(
     r"(?:lasts\s+at\s+most\s+(\d+)\s+rounds|ends\s+after\s+your\s+message\s+in\s+round\s+(\d+)|Round\s+\d+\s+of\s+(\d+))",

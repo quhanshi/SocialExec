@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import itertools
 from typing import Any
 
-from socialrsi.phase7.domain_adapter import AllocationPayoffResult, PublicRuleContext, recompute_allocation_payoff
+from socialrsi.capabilities.domain_rules import AllocationPayoffResult, PublicRuleContext, recompute_allocation_payoff
 from socialrsi.phase12.state import NegotiationState
 
 

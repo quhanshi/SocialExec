@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from socialrsi.phase6.evidence_tools import Observation, SOLVER as _P6_SOLVER
-from socialrsi.phase7.domain_adapter import PublicRuleContext, recompute_allocation_payoff
+from socialrsi.capabilities.domain_rules import PublicRuleContext, recompute_allocation_payoff
 
 P7Arm = Literal["P7_text", "P7_solver"]
 P7_ARMS: tuple[P7Arm, ...] = ("P7_text", "P7_solver")

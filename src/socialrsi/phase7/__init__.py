@@ -4,7 +4,7 @@ from socialrsi.phase7.ci_observations_v7 import (
     extract_ci_visible_observations_v7,
     format_visible_observations_block_v7,
 )
-from socialrsi.phase7.domain_adapter import (
+from socialrsi.capabilities.domain_rules import (
     AllocationPayoffResult,
     PublicRuleContext,
     parse_public_rule_context,

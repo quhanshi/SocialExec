@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
-from socialrsi.phase4.runner import parse_visible_channel_lines
+from socialrsi.experiments.preliminary_memory import parse_visible_channel_lines
 from socialrsi.phase7.ci_observations_v7 import extract_ci_visible_observations_v7
-from socialrsi.phase7.domain_adapter import (
+from socialrsi.capabilities.domain_rules import (
     AllocationPayoffResult,
     PublicRuleContext,
     parse_public_rule_context,

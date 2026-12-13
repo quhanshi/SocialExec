@@ -15,9 +15,11 @@ from typing import Any, Callable
 
 from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.env import ModelCredentials, load_credentials
-from socialrsi.phase3.ci_bridge import classify_ci_outcome, ensure_ci_on_path, extract_joint_score
-from socialrsi.phase4.runner import compute_behavioral_flags
-from socialrsi.phase10.ci_runner import _normalize_proxy_env, sanitize_ci_response
+from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
+from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
+from socialrsi.experiments.preliminary_memory import compute_behavioral_flags
+from socialrsi.adapters.models.sanitization import sanitize_ci_response
+from socialrsi.runtime.transport import normalize_proxy_env as _normalize_proxy_env
 from socialrsi.phase12.driver import Phase12TurnDriver
 from socialrsi.phase12.tools import Phase12Arm, build_phase12_addendum
 

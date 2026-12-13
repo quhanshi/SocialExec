@@ -17,7 +17,8 @@ import traceback
 from tqdm import tqdm
 
 from socialrsi.env import load_gateway_credentials
-from socialrsi.phase13.workspace import DockerSandboxUnavailableError, check_docker_sandbox_ready
+from socialrsi.workspace.errors import DockerSandboxUnavailableError
+from socialrsi.workspace.sandbox import check_docker_sandbox_ready
 from socialrsi.phase14 import runner as ci
 from socialrsi.phase14.config import FROZEN_BUDGET
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler

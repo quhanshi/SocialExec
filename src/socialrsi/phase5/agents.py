@@ -9,8 +9,8 @@ from pydantic import Field
 from stirrup import Agent, Tool, ToolResult, ToolUseCountMetadata
 
 from socialrsi.env import ModelCredentials
-from socialrsi.phase3.docker_bash import IsolatedDockerSandbox
-from socialrsi.phase3.stirrup_agent import (
+from socialrsi.workspace.sandbox import IsolatedDockerSandbox
+from socialrsi.agents.stirrup_driver import (
     BashParams,
     GatewayStirrupClient,
     QuietStirrupLogger,
@@ -25,7 +25,7 @@ from socialrsi.phase6.evidence_tools import (
     Observation,
     addendum,
 )
-from socialrsi.phase7.domain_adapter import PublicRuleContext
+from socialrsi.capabilities.domain_rules import PublicRuleContext
 from socialrsi.phase7.evidence_tools_v7 import (
     P7_ARMS,
     P7_SOLVER_ARMS,

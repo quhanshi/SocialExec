@@ -33,11 +33,16 @@ def build_parser() -> argparse.ArgumentParser:
         c.add_argument(
             "--experiment",
             default="workspace/social_interaction",
-            help="Experiment ID (default: workspace/social_interaction; preview also supports preliminary/static)",
+            help=(
+                "Experiment ID (default: workspace/social_interaction; also supports "
+                "preliminary/static, preliminary/interactive, preliminary/tool_access, preliminary/memory)"
+            ),
         )
         c.add_argument("--benchmark", default="simpletom", help="Static benchmark for preliminary/static preview")
         c.add_argument("--prompt-mode", default="baseline", help="Prompt mode for preliminary/static preview")
         c.add_argument("--limit", type=int, default=10, help="Item limit for preliminary/static preview")
+        c.add_argument("--task", default="all", help="Task filter for preliminary/interactive (all|poker|negotiation)")
+        c.add_argument("--split", default="all", help="Split filter for preliminary/tool_access (all|dev_lite|val|sealed_test)")
         c.add_argument("--dimensions", nargs="+", choices=si.DIMENSIONS)
         c.add_argument("--stage", choices=("all", *si.SCREENS, *si.FULL_SCREENS), default="all")
         c.add_argument("--scenarios", nargs="+", help="Explicit official scenario names")
@@ -64,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = commands.add_parser("summary", help="Offline read-only summary (no API keys or Docker required)")
     s.add_argument("run_dir", nargs="?", type=str, help="Run directory path or legacy run ID")
+    s.add_argument(
+        "--experiment",
+        default="workspace/social_interaction",
+        help="Experiment ID for summary routing (default: workspace/social_interaction)",
+    )
     s.add_argument("--initiative-reference", type=str, help="Completed initiative12 directory or run ID (228 episodes)")
     s.add_argument(
         "--social60",
@@ -154,22 +164,48 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 if not args.run_dir:
                     parser.exit(2, "Provide run_dir, --social60, or --ablations\n")
-                target = _resolve_dir(args.run_dir)
-                result = si.summary(target)
-                if args.initiative_reference:
-                    result["cross_batch_initiative"] = si.initiative_comparison(
-                        target, _resolve_dir(args.initiative_reference)
-                    )
+                exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
+                target = Path(args.run_dir)
+                if not target.exists():
+                    target = _resolve_dir(args.run_dir)
+                if exp_id == "preliminary/static":
+                    result = preliminary.summarize_static_run(target)
+                elif exp_id == "preliminary/interactive":
+                    result = preliminary.summarize_interactive_run(target)
+                elif exp_id == "preliminary/tool_access":
+                    result = preliminary.summarize_tool_access_run(target)
+                elif exp_id == "preliminary/memory":
+                    result = preliminary.summarize_memory_run(target)
+                else:
+                    result = si.summary(target)
+                    if args.initiative_reference:
+                        result["cross_batch_initiative"] = si.initiative_comparison(
+                            target, _resolve_dir(args.initiative_reference)
+                        )
         elif args.command == "preview":
-            if args.experiment == "preliminary/static":
-                result = preliminary.preview_static_experiment(
+            exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
+            if exp_id == "preliminary/static":
+                result = preliminary.preview_static(
                     benchmark=args.benchmark,
                     prompt_mode=args.prompt_mode,
                     limit=args.limit,
                     seed=args.seeds[0] if args.seeds else 42,
                     root=ROOT,
                 )
-            elif args.experiment in ("workspace/social_interaction", "phase17", "17"):
+            elif exp_id == "preliminary/interactive":
+                result = preliminary.preview_interactive(
+                    task=args.task,
+                    seed=args.seeds[0] if args.seeds else 42,
+                    root=ROOT,
+                )
+            elif exp_id == "preliminary/tool_access":
+                result = preliminary.preview_tool_access(
+                    root=ROOT,
+                    split=args.split,
+                )
+            elif exp_id == "preliminary/memory":
+                result = preliminary.preview_memory(root=ROOT)
+            elif exp_id == "workspace/social_interaction":
                 tasks = si.plan(
                     dimensions=args.dimensions,
                     arms=args.arms,
@@ -183,7 +219,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 result = si.preview(tasks)
             else:
-                raise ValueError(f"Preview is not configured for experiment {args.experiment!r}")
+                raise ValueError(f"Preview is not configured for archived experiment {exp_id!r}")
         elif args.command == "run":
             if args.experiment not in ("workspace/social_interaction", "phase17", "17"):
                 raise ValueError(f"Run via unified CLI is currently enabled for workspace/social_interaction, got {args.experiment!r}")

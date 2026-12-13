@@ -11,10 +11,10 @@ from typing import Any
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.phase14.config import DEFAULT_PHASE14_MODEL, DEFAULT_REASONING_EFFORT
 from socialrsi.phase14.constraint_solver import ConstraintSolver
-from socialrsi.phase14.counterfactual_sim import CounterfactualSimulator
+from socialrsi.capabilities.counterfactual_sim import CounterfactualSimulator
 from socialrsi.phase14.draft_checker import DraftConsistencyChecker
 from socialrsi.phase14.scheduler import AdaptivePoolScheduler
-from socialrsi.phase14.state_ledger import StateLedger
+from socialrsi.capabilities.state_ledger import StateLedger
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 P13_EPISODES_PATH = ROOT_DIR / "phase13" / "runs" / "p13_r1" / "episodes.jsonl"
@@ -465,8 +465,8 @@ def run_replay_ablation(
     root_dir = root or ROOT_DIR
     snapshots = extract_all_replay_snapshots(root=root_dir)
     creds = load_credentials(root_dir)
-    from socialrsi.phase10.ci_runner import _normalize_proxy_env
-    from socialrsi.phase3.stirrup_agent import GatewayStirrupClient
+    from socialrsi.runtime.transport import normalize_proxy_env as _normalize_proxy_env
+    from socialrsi.agents.stirrup_driver import GatewayStirrupClient
 
     _normalize_proxy_env()
     out_dir = root_dir / "phase14" / "runs" / run_id
@@ -480,7 +480,7 @@ def run_replay_ablation(
 
     def _call_json(prompt: str) -> dict[str, Any]:
         import asyncio
-        from socialrsi.phase9.llm_client import sanitize_dsml_text
+        from socialrsi.adapters.models.sanitization import sanitize_dsml_text
 
         client = GatewayStirrupClient(
             creds=creds,

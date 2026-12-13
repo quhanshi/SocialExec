@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from socialrsi.phase15.sources import HistoricalSources, ROOT, RUN_DIRS, episode_rows, read_json
-from socialrsi.phase3.ci_bridge import ensure_ci_on_path
+from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 
 
 SOURCE_RUN = "p14_r3"

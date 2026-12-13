@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from socialrsi.phase3.ci_bridge import classify_ci_outcome
+from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome
 from socialrsi.phase10.ci_runner import (
     _ADDENDUM_VAR,
     ROOT_DIR,

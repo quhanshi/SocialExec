@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 from stirrup import Agent, Tool, ToolResult, ToolUseCountMetadata
 
 from socialrsi.env import ModelCredentials
-from socialrsi.phase3.stirrup_agent import GatewayStirrupClient, QuietStirrupLogger
-from socialrsi.phase9.llm_client import sanitize_dsml_text
+from socialrsi.agents.stirrup_driver import GatewayStirrupClient, QuietStirrupLogger
+from socialrsi.adapters.models.sanitization import sanitize_dsml_text
 from socialrsi.phase13.config import ARM_SPECS, FROZEN_BUDGET, Phase13Arm, Phase13BudgetConfig
 from socialrsi.phase13.provenance import MessageLedger
 from socialrsi.phase13.workspace import DockerSandboxUnavailableError, Phase13Workspace

@@ -20,7 +20,7 @@ from socialrsi.phase15.replay import DEFAULT_RESERVE_USD, MAX_ATTEMPTS, historic
 from socialrsi.phase15.replay_render import visible
 from socialrsi.phase15.replay_runtime import Gateway, Ledger, RequestRunner, SharedQuota, fingerprint, run_lock, save_json
 from socialrsi.phase15.sources import HistoricalSources, OFFICIAL_MANIFEST, ROOT, SourceMismatch, load_snapshots, read_json
-from socialrsi.phase3.ci_bridge import ensure_ci_on_path
+from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 
 
 PREFLIGHT = Path("phase15/verification/pilot_primary_preflight.json")

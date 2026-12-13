@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any, Literal
 
-from socialrsi.phase7.domain_adapter import recompute_allocation_payoff
+from socialrsi.capabilities.domain_rules import recompute_allocation_payoff
 from socialrsi.phase12.state import (
     _ACCEPT_CHAT_RE,
     _REJECT_CHAT_RE,

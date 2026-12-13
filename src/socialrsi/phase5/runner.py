@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from socialrsi.env import ModelCredentials
-from socialrsi.phase3.ci_bridge import classify_ci_outcome, extract_joint_score, setup_ci_compat_env
-from socialrsi.phase3.docker_bash import IsolatedDockerSandbox
-from socialrsi.phase3.stirrup_agent import STIRRUP_PACKAGE_VERSION
-from socialrsi.phase4.runner import compute_behavioral_flags
+from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
+from socialrsi.experiments.preliminary_tool_access import setup_ci_compat_env
+from socialrsi.workspace.sandbox import IsolatedDockerSandbox
+from socialrsi.agents.stirrup_driver import STIRRUP_PACKAGE_VERSION
+from socialrsi.experiments.preliminary_memory import compute_behavioral_flags
 from socialrsi.phase5.agents import Phase5TurnDriver, TrialArm, build_arm_system_addendum
 from socialrsi.phase6.ci_observations import extract_ci_visible_observations, format_visible_observations_block
 from socialrsi.phase6.evidence_tools import EVIDENCE_ARMS, SOLVER
@@ -19,7 +20,7 @@ from socialrsi.phase7.ci_observations_v7 import (
     extract_ci_visible_observations_v7,
     format_visible_observations_block_v7,
 )
-from socialrsi.phase7.domain_adapter import PublicRuleContext, parse_public_rule_context
+from socialrsi.capabilities.domain_rules import PublicRuleContext, parse_public_rule_context
 from socialrsi.phase7.evidence_tools_v7 import P7_ARMS, SOLVER_V7
 
 

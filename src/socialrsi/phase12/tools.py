@@ -16,7 +16,7 @@ from socialrsi.phase12.validator import (
     build_fallback_message,
     validate_draft_submission,
 )
-from socialrsi.phase7.domain_adapter import PublicRuleContext
+from socialrsi.capabilities.domain_rules import PublicRuleContext
 
 Phase12Arm = Literal["P12_skill", "P12_state", "P12_solver", "P12_guard"]
 PHASE12_ARMS: tuple[Phase12Arm, ...] = ("P12_skill", "P12_state", "P12_solver", "P12_guard")

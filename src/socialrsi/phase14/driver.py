@@ -12,8 +12,8 @@ from stirrup import Agent, Tool, ToolResult, ToolUseCountMetadata
 from stirrup.clients.utils import to_openai_tools
 
 from socialrsi.env import ModelCredentials
-from socialrsi.phase3.stirrup_agent import GatewayStirrupClient, QuietStirrupLogger
-from socialrsi.phase9.llm_client import sanitize_dsml_text
+from socialrsi.agents.stirrup_driver import GatewayStirrupClient, QuietStirrupLogger
+from socialrsi.adapters.models.sanitization import sanitize_dsml_text
 from socialrsi.phase13.config import Phase13BudgetConfig
 from socialrsi.phase13.workspace import (
     DockerPythonExecutor,
@@ -22,10 +22,10 @@ from socialrsi.phase13.workspace import (
 )
 from socialrsi.phase14.config import ARM_SPECS, FROZEN_BUDGET, Phase14Arm, Phase14ArmSpec, Phase14BudgetConfig
 from socialrsi.phase14.constraint_solver import ConstraintSolver
-from socialrsi.phase14.counterfactual_sim import CounterfactualSimulator
+from socialrsi.capabilities.counterfactual_sim import CounterfactualSimulator
 from socialrsi.phase14.draft_checker import DraftConsistencyChecker
 from socialrsi.phase14.scheduler import FatalQuotaOrAuthError, RateLimitSignal
-from socialrsi.phase14.state_ledger import StateLedger
+from socialrsi.capabilities.state_ledger import StateLedger
 
 
 class _SemaphoreDockerExecutor:

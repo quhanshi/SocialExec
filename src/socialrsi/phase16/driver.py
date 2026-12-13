@@ -2,7 +2,7 @@
 from dataclasses import replace
 import json
 
-from socialrsi.phase14.state_ledger import StateLedger
+from socialrsi.capabilities.state_ledger import StateLedger
 from socialrsi.phase14.driver import Phase14TurnDriver, _SemaphoreDockerExecutor
 from socialrsi.phase16.config import CONDITIONS
 from socialrsi.phase16.sandbox import LibraryExecutor, Phase16DockerExecutor, Phase16Workspace
