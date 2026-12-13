@@ -35,3 +35,5 @@ python -m socialrsi summary --social60 p17_next408_v1 p17_social60_s12_v1
 | 15 | [diagnostics/feedback_replay](diagnostics/feedback_replay/README.md) | `archived_readable` | `archived_readonly` | Consequence Feedback, Blind Rescore & Action-Change Audit (Dev Set) |
 | 16 | [workspace/tool_interfaces](workspace/tool_interfaces/README.md) | `archived_readable` | `compat_entrypoint` | Native Tools vs. CodeAct Library & Thinking Budget Controls |
 | 17 | [workspace/social_interaction](workspace/social_interaction/README.md) | `runnable` | `active_implementation` | CI Chat & Sandbox Private Workspace, Mirror/Publish & SKILL Ablations |
+| — | [workspace/fixed_opening_v1](workspace/fixed_opening_v1/README.md) | `runnable` | `active_implementation` | Study A: 33 Fixed Base Openings × 4 Controls (Skill, Reflection, Scratch, Notes) |
+| — | [workspace/perspective_simulation_v1](workspace/perspective_simulation_v1/README.md) | `runnable` | `active_implementation` | Study B: 2×2 Same-Model Perspective Simulation vs Self-Review across Tool Call & Isolated Python (240 Episodes) |

@@ -11,7 +11,7 @@ from typing import Sequence
 
 from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
-from socialrsi.experiments import fixed_opening, preliminary, social_interaction as si
+from socialrsi.experiments import fixed_opening, perspective_study, preliminary, social_interaction as si
 from socialrsi.experiments.registry import ROOT, list_experiments, lookup_experiment, resolve_experiment_run
 from socialrsi.runtime.accounting import load_prices, reprice_legacy, usage_report
 from socialrsi.runtime.controller import query_progress, query_task, request_pause
@@ -24,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     fixed_opening.add_parser(commands)
+    perspective_study.add_parser(commands)
 
     parser.epilog = "Preliminary run: run --experiment preliminary/NAME [--task TASK] -- RUNNER_OPTIONS"
     commands.add_parser("list", help="List functional experiments and their legacy phase mappings")
@@ -178,6 +179,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             ]
         elif args.command == "fixed-opening":
             result = fixed_opening.dispatch(args, ROOT)
+        elif args.command == "perspective":
+            result = perspective_study.dispatch(args, ROOT)
         elif args.command == "info":
             result = lookup_experiment(args.experiment, root=ROOT).to_dict()
         elif args.command == "build-image":

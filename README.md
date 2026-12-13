@@ -53,6 +53,14 @@ uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/memory
 
 # 7. Docker Desktop 就绪后执行容器隔离、同步、显式发布与观测冒烟测试（api_calls = 0）
 uv run --no-sync python -X utf8 -m socialrsi smoke
+
+# 8. 实验 B：同模型换位模拟与 Python 工具（20 场景 × 3 种子 × 4 组 = 240 局）
+uv run --no-sync python -X utf8 -m socialrsi perspective preview
+uv run --no-sync python -X utf8 -m socialrsi perspective check
+uv run --no-sync python -X utf8 -m socialrsi perspective smoke
+# 正式运行、中断续跑与严格汇总（默认输出 runs/perspective_b240_v1/，支持 --runs-root）：
+uv run --no-sync python -X utf8 -m socialrsi perspective run --run-id perspective_b240_v1 --max-balance-drop 10 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+uv run --no-sync python -X utf8 -m socialrsi perspective summary --run-id perspective_b240_v1
 ```
 
 谈判入口自动传入 `--skip-ci`，只运行谈判部分。预实验沿用原脚本的配置和输出目录。目录汇总递归查找 JSONL，建议指定单一批次，避免把多个有效批次合并统计。
