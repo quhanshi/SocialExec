@@ -34,6 +34,8 @@ class ToolContext:
     tool_call_id: str
     invoke_submodel: Callable[..., dict[str, Any]]
     request_depth: int = 0
+    allowed_targets: tuple[str, ...] = ()
+    invocation_mode: str = "autonomous"
     extra_visible: dict[str, Any] = field(default_factory=dict)
 
 

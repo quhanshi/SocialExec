@@ -10,8 +10,8 @@ from random import Random
 from socialrsi.adapters.benchmarks.ci.dual_workspace import interface_note
 from socialrsi.adapters.benchmarks.ci.opening import Opening, OpeningReplay, digest
 from socialrsi.agents.registry import RegisteredTool, ToolRegistry
-from socialrsi.analysis.loader import load_manifest, load_valid_episodes, transcript_folder
 from socialrsi.core.models import BudgetPolicy
+from socialrsi.experiments import opening_study as shared_opening
 from socialrsi.experiments import social_interaction as si
 
 STUDY = "workspace/fixed_opening_v1"
@@ -62,33 +62,7 @@ def base_tasks(root):
 
 
 def load_openings(root: Path, source_root: Path):
-    bases = base_tasks(root)
-    inputs = si.preview(bases, root)
-    openings = {}
-    for batch, run_id in enumerate(SOURCES):
-        folder = source_root / run_id
-        manifest = load_manifest(folder)
-        if not manifest or manifest.get("ci_commit") != si.PIN:
-            raise ValueError(f"Missing or incompatible frozen manifest in {folder}")
-        rows = load_valid_episodes(folder)
-        inventory = {t["record_key"] for t in manifest["tasks"]}
-        for task in bases:
-            if bool(task.seed) != bool(batch):
-                continue
-            key = task.record_key
-            if key not in inventory or key not in rows or inputs["environment_by_path"][task.path] != "chat":
-                raise ValueError(f"Missing Base chat task {key}")
-            def fingerprints(m):
-                return {k: v for k, v in m["scenario_hashes"].items() if k.startswith(task.path + "/")}
-            if not fingerprints(inputs) or fingerprints(inputs) != fingerprints(manifest):
-                raise ValueError(f"Scenario inputs changed for {key}")
-            path = transcript_folder(folder, "base", key) / "official.json"
-            transcript = json.loads(path.read_text(encoding="utf-8-sig"))
-            if (transcript["evaluated_model"], transcript["version"], transcript["seed"]) != (
-                    task.model, task.version, task.seed):
-                raise ValueError(f"Source mismatch for {key}")
-            openings[(task.scenario, task.seed)] = Opening.extract(transcript)
-    return bases, openings
+    return shared_opening.load_base_openings(base_tasks(root), root=root, source_root=source_root, sources=SOURCES)
 
 
 def build(root, source_root):
@@ -97,9 +71,7 @@ def build(root, source_root):
     for role in ("partner_config", "judge_config"):
         if (configs[role]["model"], configs[role]["reasoning_effort"]) != (bases[0].model, "low"):
             raise ValueError(f"Study A requires Flash low for {role}")
-    sources = [{"scenario": t.scenario, "seed": t.seed, "source": SOURCES[int(bool(t.seed))],
-                "base_key": t.record_key, "sha256": openings[t.scenario, t.seed].sha256,
-                "partner_first": len(openings[t.scenario, t.seed].prefix) > 1} for t in bases]
+    sources = shared_opening.build_opening_sources(bases, openings, sources=SOURCES)
     if digest(sources) != OPENINGS_SHA256 or sum(o["partner_first"] for o in sources) != 22:
         raise ValueError(f"Base opening identity mismatch: {digest(sources)}")
     tasks = [replace(t, arm=a) for t in bases for a in ARMS]
@@ -113,59 +85,8 @@ def build(root, source_root):
 
 def check_openings(tasks, study, root):
     """Offline only, in its own process. Halt at the first evaluated request in every branch."""
-    from unittest.mock import patch
-    from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
-    from socialrsi.adapters.benchmarks.ci.dual_adapter import CURRENT, instrument_live_history
-    from socialrsi.adapters.benchmarks.ci.dual_workspace import DualWorkspace, tools_for
-
-    ensure_ci_on_path(root)
-    from collab_intel.harness import episode as ep, llm
-
-    class AtDecision(Exception):
-        pass
-
-    def block(*args, **kwargs):
-        raise RuntimeError("Unexpected request before the first decision")
-
-    def intercept(model, system, messages, tools=None, **kwargs):
-        scope = CURRENT.get()
-        if (not scope.opening_replay.live or model != scope.model
-                or [t["name"] for t in tools or []] != expected_tools
-                or kwargs.get("max_tokens") != study.policy.max_tokens_per_call):
-            raise RuntimeError("Unexpected evaluated call during preflight")
-        raise AtDecision
-
-    skill = si.load_universal_skill(root)[0]
-    original = ep.load_episode
-
-    def load(path):
-        meta, rec, folder = original(path)
-        if meta["environment"] != "chat":
-            raise ValueError("Expected chat")
-        return {**meta, "evaluated_addendum": skill}, rec, folder
-
-    run = instrument_live_history(ep.run_episode)
-    verified = 0
-    with patch.object(ep, "load_episode", load), patch.object(ep, "call_model", intercept), patch.object(llm, "_call_once", block):
-        for task in tasks:
-            c = study.conditions[task.arm]
-            mode = si.workspace_mode(c.source_arm, "chat")
-            replay = study.opening_factory(task, skill)
-            expected_tools = [t["name"] for t in tools_for(mode) + (c.tools.definitions() if c.tools else [])]
-            scope = si.EpisodeScope(task.model, replay.opening.episode, task.version, skill, DualWorkspace(mode),
-                                    None, None, extra_tools=c.tools, chat_budget_policy=study.policy,
-                                    chat_interface=c.interface, turn_local_notes=c.turn_local_notes,
-                                    chat_output_cap=study.policy.max_tokens_per_call, opening_replay=replay)
-            token = CURRENT.set(scope)
-            try:
-                run(si.source_dir(root, task.path), task.version, task.model, ["p17-partner"], seed=task.seed, out_dir=None)
-            except AtDecision:
-                verified += 1
-            else:
-                raise RuntimeError("No evaluated turn during preflight")
-            finally:
-                CURRENT.reset(token)
-    return {"verified_branches": verified, "openings": len(study.protocol["openings"]), "api_calls": 0}
+    res = shared_opening.verify_openings_offline(tasks, study, root)
+    return {"verified_branches": res["verified_branches"], "openings": res["openings"], "api_calls": 0}
 
 
 def add_parser(commands):

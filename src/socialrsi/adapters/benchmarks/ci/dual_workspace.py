@@ -289,6 +289,9 @@ class DualWorkspace:
     turn: TurnStatus | None = None
     observations: Observations | None = field(init=False, default=None)
     checks: dict[str, CheckReceipt] = field(default_factory=dict)
+    consult_handler: Any = None
+    consult_timeout_s: float = 120.0
+    cancel_event: Any = None
 
     def __post_init__(self):
         base = self.limits or DEFAULT_DUAL_LIMITS
@@ -532,7 +535,17 @@ class DualWorkspace:
             with activity("docker_wait"):
                 with self.semaphore if self.semaphore is not None else nullcontext():
                     with activity("python"):
-                        result = self.executor.execute(files=payload, code=code, script_path=script_path)
+                        if self.consult_handler is not None:
+                            result = self.executor.execute(
+                                files=payload,
+                                code=code,
+                                script_path=script_path,
+                                consult_handler=self.consult_handler,
+                                consult_timeout_s=self.consult_timeout_s,
+                                cancel_event=self.cancel_event,
+                            )
+                        else:
+                            result = self.executor.execute(files=payload, code=code, script_path=script_path)
         except WorkspaceValidationError:
             raise
         except Exception as exc:

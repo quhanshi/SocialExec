@@ -128,6 +128,9 @@ class ChatCondition:
     tools: ToolRegistry | None = None
     turn_local_notes: bool = False
     interface: str | None = None
+    forced_first_turn: bool = False
+    consult_view: str | None = None
+    consult_interface: str | None = None
 
 
 @dataclass(frozen=True)
@@ -342,8 +345,8 @@ def preview(
 ) -> dict:
     policy = chat_budget_policy or BudgetPolicy(max_private_steps_per_turn=CHAT_STEPS)
     extensions = extra_tools.manifest() if extra_tools is not None else []
-    if extensions and policy.protocol_version != "strict_tool_v2":
-        raise ValueError("Extra tools require an explicit strict_tool_v2 policy")
+    if extensions and not policy.is_strict:
+        raise ValueError("Extra tools require an explicit strict budget policy")
     contract = {"policy": asdict(policy), "tools": extensions}
     # Includes schema field order, which can affect the actual prompt.
     wire = json.dumps(contract, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
@@ -405,7 +408,7 @@ def preview_chat_study(tasks: list[Task], study: ChatStudy, root: Path = ROOT) -
     if len(tasks) != len({t.record_key for t in tasks}):
         raise ValueError("Duplicate chat task")
     if not tasks or {t.arm for t in tasks} != set(conditions) or any(
-        c.source_arm not in ("skill", "notes") for c in conditions.values()
+        c.source_arm not in ("skill", "notes", "exec") for c in conditions.values()
     ):
         raise ValueError("Expected a complete set of chat-only conditions")
     source = [replace(t, arm=conditions[t.arm].source_arm) for t in tasks]
@@ -424,9 +427,22 @@ def preview_chat_study(tasks: list[Task], study: ChatStudy, root: Path = ROOT) -
     )
     contract = frozen["chat_protocol"]
     contract["conditions"] = {
-        a: {"source_arm": c.source_arm, "turn_local_notes": c.turn_local_notes,
+        a: {
+            "source_arm": c.source_arm,
+            "turn_local_notes": c.turn_local_notes,
             "interface": c.interface or (interface_note(modes[a]) if modes[a] != "none" else ""),
-            "workspace_tools": tools_for(modes[a]), "extensions": c.tools.manifest() if c.tools else []}
+            "workspace_tools": tools_for(modes[a]),
+            "extensions": c.tools.manifest() if c.tools else [],
+            **(
+                {
+                    "forced_first_turn": c.forced_first_turn,
+                    "consult_view": c.consult_view,
+                    "consult_interface": c.consult_interface,
+                }
+                if c.forced_first_turn or c.consult_view or c.consult_interface
+                else {}
+            ),
+        }
         for a, c in conditions.items()
     }
     wire = json.dumps(contract, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
@@ -552,11 +568,12 @@ def execute(
         raise ValueError(f"Invalid runs_root/run_id target: {run_dir} is not a directory")
     verify_checkout(root)
     if chat_study is not None:
-        if extra_tools or chat_budget_policy or chat_study.policy.protocol_version != "strict_tool_v2":
+        if extra_tools or chat_budget_policy or not chat_study.policy.is_strict:
             raise ValueError("A chat study supplies its own strict protocol")
         chat_budget_policy = chat_study.policy
         frozen = preview_chat_study(tasks, chat_study, root)
-        image = "disabled-chat-only"
+        needs_docker = any(c.source_arm == "exec" for c in chat_study.conditions.values())
+        image = image_id() if needs_docker else "disabled-chat-only"
     else:
         image = image_id()
         extra_tools = extra_tools.clone() if extra_tools is not None else None
@@ -665,6 +682,9 @@ def execute(
             turn_local_notes=condition.turn_local_notes,
             chat_interface=condition.interface,
             chat_output_cap=chat_budget_policy.max_tokens_per_call if chat_study else None,
+            forced_first_turn=condition.forced_first_turn,
+            consult_view=condition.consult_view,
+            forced_consult_interface=condition.consult_interface,
         )
         started = time.monotonic()
         out = run_dir / "transcripts" / task.arm / hashlib.sha256(task.record_key.encode()).hexdigest()[:24]

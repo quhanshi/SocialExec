@@ -658,6 +658,34 @@ class DockerPythonExecutor:
 class PrivatePythonExecutor(DockerPythonExecutor):
     """Extract bounded regular files with separate task/ and private/ directories."""
 
+    def execute(
+        self,
+        *,
+        files: dict[str, bytes],
+        code: str | None = None,
+        script_path: str | None = None,
+        timeout_s: float | None = None,
+        consult_handler: Any = None,
+        consult_timeout_s: float = 120.0,
+        cancel_event: Any = None,
+        extra_readonly_files: dict[str, bytes] | None = None,
+    ) -> dict[str, Any]:
+        if consult_handler is not None:
+            from socialrsi.workspace.python_consult_bridge import execute_bridged_python
+
+            return execute_bridged_python(
+                files=files,
+                consult_handler=consult_handler,
+                budget=self.budget,
+                code=code,
+                script_path=script_path,
+                timeout_s=timeout_s,
+                consult_timeout_s=consult_timeout_s,
+                cancel_event=cancel_event,
+                extra_readonly_files=extra_readonly_files,
+            )
+        return super().execute(files=files, code=code, script_path=script_path, timeout_s=timeout_s)
+
     def _workspace_directories(self) -> tuple[str, ...]:
         return ("task", "private")
 

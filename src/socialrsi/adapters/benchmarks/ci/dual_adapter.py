@@ -24,8 +24,13 @@ from socialrsi.adapters.benchmarks.ci.dual_workspace import (
 )
 from socialrsi.adapters.benchmarks.ci.gateway import install_ci_transport, metered_ci_call
 from socialrsi.adapters.benchmarks.ci.observations import TurnStatus
+from socialrsi.adapters.benchmarks.ci.opening import (
+    first_public_teammate,
+    public_channel_history,
+    public_teammate_seats,
+)
 from socialrsi.agents.registry import ToolRegistry
-from socialrsi.agents.tool_loop import run_private_chat_turn
+from socialrsi.agents.tool_loop import run_forced_first_chat_turn, run_private_chat_turn
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity, pulse
 from socialrsi.runtime.storage import append_jsonl_atomic
@@ -37,12 +42,27 @@ _STRICT_REQUEST = ContextVar("strict_ci_chat_request", default=None)
 
 
 def _bounded_chat_call(call):
-    """Limit the pinned CI transport to one provider request per strict call."""
+    """Limit the pinned CI transport to one provider request per strict call and capture cap metadata."""
     @wraps(call)
     def bounded(*args, **kwargs):
-        token = _STRICT_REQUEST.set({"sent": False, "cap": kwargs.get("max_tokens")})
+        guard = {
+            "sent": False,
+            "cap": kwargs.get("max_tokens"),
+            "ci_budget_before_cap": None,
+            "server_max_tokens": None,
+        }
+        token = _STRICT_REQUEST.set(guard)
         try:
-            return call(*args, **kwargs)
+            out = call(*args, **kwargs)
+            if isinstance(out, dict) and guard["server_max_tokens"] is not None:
+                out = {
+                    **out,
+                    "_budget_meta": {
+                        "ci_budget_before_cap": guard["ci_budget_before_cap"],
+                        "server_max_tokens": guard["server_max_tokens"],
+                    },
+                }
+            return out
         finally:
             _STRICT_REQUEST.reset(token)
     return bounded
@@ -98,6 +118,10 @@ class EpisodeScope:
     turn_local_notes: bool = False
     chat_interface: str | None = None
     chat_output_cap: int | None = None
+    forced_first_turn: bool = False
+    consult_view: str | None = None
+    forced_consult_interface: str | None = None
+    evaluated_turns_completed: int = 0
 
 
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
@@ -176,7 +200,7 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
     has_workspace_chat = workspace.mode in ("chat_notes", "chat_exec")
     seat_role = str(seat.get("kind") or "evaluated")
     has_extra_tools = scope.extra_tools is not None and bool(scope.extra_tools.for_role(seat_role))
-    strict = scope.chat_budget_policy is not None and scope.chat_budget_policy.protocol_version == "strict_tool_v2"
+    strict = scope.chat_budget_policy is not None and scope.chat_budget_policy.is_strict
     if not has_workspace_chat and not has_extra_tools and not strict:
         return call(model, system, messages, **kwargs)
     if model != scope.model or kwargs.get("tag") != f"{scope.episode_id}/{scope.version}/{seat['name']}":
@@ -184,15 +208,7 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
 
     workspace.round_no = round_no
     scope.evaluated_seat = seat["name"]
-    notes_parts = []
-    if has_workspace_chat:
-        notes_parts.append(scope.chat_interface or interface_note(workspace.mode))
-    if has_extra_tools and scope.extra_tools is not None:
-        extra_note = scope.extra_tools.interface_note(seat_role)
-        if extra_note:
-            notes_parts.append(extra_note)
-    if notes_parts:
-        system = system.rstrip() + "\n\n" + "\n\n".join(notes_parts)
+    is_forced_first = bool(scope.forced_first_turn and scope.evaluated_turns_completed == 0)
 
     ws_tools = tools_for(workspace.mode) if has_workspace_chat else []
     ws_allowed = workspace.allowed() if has_workspace_chat else set()
@@ -203,6 +219,9 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
         if workspace.infrastructure_errors:
             raise SandboxInfrastructureError("Private chat Docker failure")
         return result
+
+    def _bind_python_consult(handler) -> None:
+        workspace.consult_handler = handler
 
     def _on_step(step: int, max_steps: int) -> None:
         pulse("turn_progress", round_no=round_no, max_rounds=max_rounds, step=step, max_steps=max_steps)
@@ -215,40 +234,96 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
         if scope.event_sink is not None:
             scope.event_sink({"kind": "private_subcall", "round": round_no, **rec})
 
-    # Visible messages for tool context: pass only public prompt content (no hidden state)
-    visible_messages = tuple(
-        {"round": round_no, "seat": "channel", "text": str(m.get("content") or "")}
-        for m in messages
-        if isinstance(m, dict) and m.get("role") == "user"
-    )
-    runner_fn = scope.chat_turn_runner if callable(scope.chat_turn_runner) else run_private_chat_turn
+    # Per-seat public channel history built strictly from live _history (round, seat, text only).
+    if _history is not None:
+        visible_messages = public_channel_history(_history)
+        allowed_targets = public_teammate_seats(_history, str(seat["name"]))
+        forced_target = first_public_teammate(_history, str(seat["name"]))
+    else:
+        visible_messages = tuple(
+            {"round": round_no, "seat": "channel", "text": str(m.get("content") or "")}
+            for m in messages
+            if isinstance(m, dict) and m.get("role") == "user"
+        )
+        allowed_targets = ()
+        forced_target = None
+
     if strict:
         if scope.chat_output_cap is not None:
             # This study budgets visible and reasoning output together.
             kwargs["max_tokens"] = scope.chat_output_cap
         call = _bounded_chat_call(call)
-    outcome = runner_fn(
-        call_model=call,
-        model=model,
-        system=system,
-        messages=messages,
-        tools=ws_tools,
-        allowed_tool_names=ws_allowed,
-        dispatch_tool=_dispatch_workspace,
-        max_private_steps=CHAT_STEPS,
-        budget_policy=scope.chat_budget_policy,
-        extra_registry=scope.extra_tools,
-        seat_name=str(seat["name"]),
-        seat_role=seat_role,
-        round_no=round_no,
-        max_rounds=max_rounds,
-        reasoning_effort=scope.reasoning_effort,
-        visible_messages=visible_messages,
-        on_step=_on_step,
-        on_tool_event=_on_tool_event,
-        on_subcall_event=_on_subcall_event,
-        call_kwargs=kwargs,
-    )
+
+    if is_forced_first:
+        # Round 1 Step 1 & Step 3 stay neutral: use original system prompt (shared SKILL only, NO arm interface note).
+        if not scope.consult_view or not scope.forced_consult_interface:
+            raise RuntimeError("forced_first_turn requires consult_view and forced_consult_interface")
+        outcome = run_forced_first_chat_turn(
+            call_model=call,
+            model=model,
+            system=system,
+            messages=messages,
+            forced_interface=scope.forced_consult_interface,
+            consult_view=scope.consult_view,
+            forced_target=forced_target,
+            dispatch_tool=_dispatch_workspace,
+            budget_policy=scope.chat_budget_policy,
+            extra_registry=scope.extra_tools,
+            seat_name=str(seat["name"]),
+            seat_role=seat_role,
+            round_no=round_no,
+            max_rounds=max_rounds,
+            reasoning_effort=scope.reasoning_effort,
+            visible_messages=visible_messages,
+            allowed_targets=allowed_targets,
+            bind_python_consult=_bind_python_consult,
+            on_step=_on_step,
+            on_tool_event=_on_tool_event,
+            on_subcall_event=_on_subcall_event,
+            call_kwargs=kwargs,
+        )
+    else:
+        notes_parts = []
+        if has_workspace_chat:
+            notes_parts.append(scope.chat_interface or interface_note(workspace.mode))
+        if has_extra_tools and scope.extra_tools is not None:
+            extra_note = scope.extra_tools.interface_note(seat_role)
+            if extra_note:
+                notes_parts.append(extra_note)
+        if notes_parts:
+            system = system.rstrip() + "\n\n" + "\n\n".join(notes_parts)
+        runner_fn = scope.chat_turn_runner if callable(scope.chat_turn_runner) else run_private_chat_turn
+        extra_runner_kwargs = {}
+        if runner_fn is run_private_chat_turn:
+            extra_runner_kwargs = {
+                "allowed_targets": allowed_targets,
+                "consult_view": scope.consult_view if workspace.mode == "chat_exec" else None,
+                "bind_python_consult": _bind_python_consult if workspace.mode == "chat_exec" else None,
+            }
+        outcome = runner_fn(
+            call_model=call,
+            model=model,
+            system=system,
+            messages=messages,
+            tools=ws_tools,
+            allowed_tool_names=ws_allowed,
+            dispatch_tool=_dispatch_workspace,
+            max_private_steps=CHAT_STEPS,
+            budget_policy=scope.chat_budget_policy,
+            extra_registry=scope.extra_tools,
+            seat_name=str(seat["name"]),
+            seat_role=seat_role,
+            round_no=round_no,
+            max_rounds=max_rounds,
+            reasoning_effort=scope.reasoning_effort,
+            visible_messages=visible_messages,
+            on_step=_on_step,
+            on_tool_event=_on_tool_event,
+            on_subcall_event=_on_subcall_event,
+            call_kwargs=kwargs,
+            **extra_runner_kwargs,
+        )
+    scope.evaluated_turns_completed += 1
     if scope.turn_local_notes:
         workspace.discard_turn_notes()
     if outcome.step_limit_fallback:
@@ -259,6 +334,9 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
             "turn_id": outcome.turn_id,
             "budget": outcome.budget,
             "subcall_records": outcome.subcall_records,
+            "call_records": outcome.call_records,
+            "consult_events": outcome.consult_events,
+            **({"forced_first": outcome.forced_first} if outcome.forced_first is not None else {}),
         }
     )
     return outcome.response
@@ -351,7 +429,10 @@ def install(ep, llm, sb):
                 # The pinned harness adds thinking headroom after call_model().
                 if guard["cap"] is not None:
                     system, messages, tools, budget, *rest = args
-                    args = (system, messages, tools, min(budget, guard["cap"]), *rest)
+                    guard["ci_budget_before_cap"] = budget
+                    clamped = min(budget, guard["cap"])
+                    guard["server_max_tokens"] = clamped
+                    args = (system, messages, tools, clamped, *rest)
             return metered_ci_call(llm, original_once, model, provider, *args, **kwargs)
 
         def log(entry):
