@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
+from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
@@ -399,10 +400,7 @@ def summarize_tool_access_records(records: list[dict[str, Any]]) -> dict[str, An
 
 
 def summarize_tool_access_run(path: Path | str) -> dict[str, Any]:
-    """Read-only offline summary of Phase 3 JSONL/JSON results."""
-    from socialrsi.runtime.storage import read_jsonl
-
+    """Read-only offline summary of Phase 3 JSONL results."""
     p = Path(path)
-    files = sorted(p.rglob("*.jsonl")) if p.is_dir() else [p]
-    rows = [r for f in files if f.is_file() for r in read_jsonl(f)]
-    return {"path": str(p), **summarize_tool_access_records(rows)}
+    rows, stats = result_rows(p, "tool_access")
+    return {"path": str(p), **stats, **summarize_tool_access_records(rows)}

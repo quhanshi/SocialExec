@@ -15,6 +15,10 @@ DEFAULT_CLOSING_PROMPT = (
 )
 
 
+class UnknownUsageError(RuntimeError):
+    """A provider response cannot be admitted into a strictly capped turn."""
+
+
 def _extract_tokens(response: dict[str, Any]) -> tuple[int, int, int]:
     usage = response.get("usage") or {}
     in_tok = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
@@ -38,16 +42,23 @@ class TurnBudgetTracker:
     cost_usd: float = 0.0
     step_limit_fallback: bool = False
     budget_rejections: int = 0
+    unverified_tokens_reserved: int = 0
 
     @property
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
 
-    def record_model_response(self, response: dict[str, Any], *, is_subcall: bool = False) -> None:
+    def start_request(self, *, is_subcall: bool) -> None:
+        # Charge attempts before dispatch, including timeouts and malformed replies.
+        maximum = self.policy.max_model_calls_per_turn
+        if self.policy.protocol_version == "strict_tool_v2" and maximum is not None and self.model_calls >= maximum:
+            raise ToolBudgetExceededError("model_call_budget_exceeded")
         self.model_calls += 1
         if is_subcall:
             self.subcalls += 1
             self.private_steps += 1
+
+    def record_model_response(self, response: dict[str, Any]) -> None:
         in_tok, out_tok, reas_tok = _extract_tokens(response)
         self.input_tokens += in_tok
         self.output_tokens += out_tok
@@ -61,7 +72,7 @@ class TurnBudgetTracker:
         if self.policy.protocol_version == "legacy_chat_v1":
             return True
         if self.policy.max_model_calls_per_turn is not None:
-            reserve = 1 if self.policy.reserve_public_closing else 0
+            reserve = 1
             # Need at least 1 call for this turn + 1 reserved closing call if tools are used
             if self.model_calls + reserve >= self.policy.max_model_calls_per_turn:
                 return False
@@ -111,6 +122,7 @@ class TurnBudgetTracker:
             "cost_usd": self.cost_usd,
             "step_limit_fallback": self.step_limit_fallback,
             "budget_rejections": self.budget_rejections,
+            "unverified_tokens_reserved": self.unverified_tokens_reserved,
         }
 
 
@@ -191,24 +203,86 @@ def run_private_chat_turn(
         if isinstance(m, dict)
     )
 
+    strict = policy.protocol_version == "strict_tool_v2"
+    token_limit = policy.max_total_tokens_per_turn if strict else None
+
+    def prompt_allowance(prompt, history, definitions):
+        # Portable conservative estimate, including serialized schemas and framing.
+        # Provider usage remains authoritative and is checked after each reply.
+        payload = json.dumps([prompt, history, definitions], ensure_ascii=False)
+        return len(payload.encode("utf-8")) + 32 + 12 * len(history)
+
+    fallback_history = [*messages, {"role": "user", "content": closing_prompt}]
+    closing_reserve = 0
+    if token_limit is not None and policy.reserve_public_closing:
+        closing_reserve = prompt_allowance(system, fallback_history, None) + 1
+
+    def request_options(prompt, history, definitions, *, reserve=0, requested=None):
+        opts = dict(extra)
+        if not strict:
+            if requested is not None:
+                opts["max_tokens"] = requested
+            elif policy.max_tokens_per_call is not None:
+                cap = policy.max_tokens_per_call
+                opts["max_tokens"] = min(int(opts.get("max_tokens", cap)), cap)
+            return opts, 0
+        caps = [int(n) for n in (requested, policy.max_tokens_per_call, opts.get("max_tokens")) if n is not None]
+        allowance = 0
+        if token_limit is not None:
+            allowance = prompt_allowance(prompt, history, definitions)
+            caps.append(token_limit - tracker.total_tokens - tracker.unverified_tokens_reserved - reserve - allowance)
+        if caps:
+            if min(caps) <= 0:
+                raise ToolBudgetExceededError("token_budget_exceeded")
+            opts["max_tokens"] = min(caps)
+        return opts, allowance + opts.get("max_tokens", 0)
+
+    def invoke(prompt, history, definitions, opts, reserved, *, child=False):
+        tracker.start_request(is_subcall=child)
+        try:
+            response = call_model(model, prompt, history, tools=definitions, **opts)
+        except Exception:
+            if token_limit is not None:
+                tracker.unverified_tokens_reserved += reserved
+            raise
+        if token_limit is not None:
+            usage = response.get("usage") if isinstance(response, dict) else None
+            if not isinstance(usage, dict):
+                raise UnknownUsageError("Strict turn requires measured input/output usage")
+            counts = (usage.get("input_tokens", usage.get("prompt_tokens")),
+                      usage.get("output_tokens", usage.get("completion_tokens")))
+            if any(type(n) is not int or n < 0 for n in counts) or not sum(counts):
+                raise UnknownUsageError("Strict turn requires measured input/output usage")
+        tracker.record_model_response(response)
+        if token_limit is not None and tracker.total_tokens + tracker.unverified_tokens_reserved > token_limit:
+            raise UnknownUsageError("Provider usage exceeds strict turn limit")
+        if strict and "max_tokens" in opts and _extract_tokens(response)[1] > opts["max_tokens"]:
+            raise UnknownUsageError("Provider usage exceeds strict output limit")
+        return response
+
     loop_step = 0
     while True:
         if on_step is not None:
             on_step(loop_step, max_steps_display)
         closing = (not all_tools) or (not tracker.can_continue_private_turn())
-        if closing and loop_step > 0:
-            tracker.step_limit_fallback = True
-            convo.append({"role": "user", "content": closing_prompt})
-        elif closing and loop_step == 0 and all_tools:
-            # Budget already disallows private steps before step 0: go straight to public post
-            tracker.step_limit_fallback = True
-
-        req_kwargs = dict(extra)
-        if policy.max_tokens_per_call is not None:
-            req_kwargs["max_tokens"] = min(int(req_kwargs.get("max_tokens", policy.max_tokens_per_call)), policy.max_tokens_per_call)
-
-        out = call_model(model, system, convo, tools=None if closing else all_tools, **req_kwargs)
-        tracker.record_model_response(out, is_subcall=False)
+        if not closing:
+            try:
+                opts, reserved = request_options(system, convo, all_tools, reserve=closing_reserve)
+            except ToolBudgetExceededError:
+                closing = True
+        if closing:
+            tracker.step_limit_fallback = bool(all_tools)
+            if loop_step > 0:
+                convo.append({"role": "user", "content": closing_prompt})
+            try:
+                opts, reserved = request_options(system, convo, None)
+            except ToolBudgetExceededError:
+                if not loop_step:
+                    raise
+                # Never send partial tool results or a dangling tool call.
+                convo = fallback_history
+                opts, reserved = request_options(system, convo, None)
+        out = invoke(system, convo, None if closing else all_tools, opts, reserved)
         calls = out.get("tool_calls")
         if not calls:
             return ChatTurnOutcome(
@@ -235,7 +309,7 @@ def run_private_chat_turn(
             reg_tool = extra_registry.get(name) if extra_registry is not None else None
             consumes_subcall = bool(reg_tool.consumes_subcall) if reg_tool is not None else False
 
-            if name not in all_allowed:
+            if name not in all_allowed or (reg_tool is not None and name not in extra_allowed):
                 result = "ERROR: unavailable private tool"
             else:
                 reason = tracker.check_tool_execution(consumes_subcall=consumes_subcall)
@@ -268,40 +342,42 @@ def run_private_chat_turn(
                             check_reason = tracker.check_subcall_budget()
                             if check_reason is not None:
                                 raise ToolBudgetExceededError(check_reason)
-                            sub_invoked["count"] += 1
-                            sub_kwargs = dict(extra)
+                            sub_messages = list(sub_messages)
+                            sub_kwargs, reserved = request_options(
+                                sub_system, sub_messages, None, reserve=closing_reserve, requested=max_tokens,
+                            )
                             base_tag = str(sub_kwargs.get("tag") or f"{seat_name}/r{round_no}")
                             sub_kwargs["tag"] = f"{base_tag}/subcall/{tool_name}/{parent_tc_id}"
-                            if max_tokens is not None:
-                                sub_kwargs["max_tokens"] = max_tokens
-                            elif policy.max_tokens_per_call is not None:
-                                sub_kwargs["max_tokens"] = min(
-                                    int(sub_kwargs.get("max_tokens", policy.max_tokens_per_call)),
-                                    policy.max_tokens_per_call,
-                                )
-                            # Fresh isolated context, tools=None (no recursion, no env write)
-                            sub_out = call_model(model, sub_system, list(sub_messages), tools=None, **sub_kwargs)
-                            if sub_out.get("tool_calls"):
-                                raise RuntimeError("Recursive tool call attempted inside isolated subcall")
-                            tracker.record_model_response(sub_out, is_subcall=True)
-                            in_t, out_t, reas_t = _extract_tokens(sub_out)
-                            rec = {
-                                "parent_turn_id": turn_id,
-                                "parent_tool_call_id": parent_tc_id,
-                                "tool_name": tool_name,
-                                "purpose": purpose,
-                                "model": model,
-                                "reasoning_effort": reasoning_effort,
-                                "tag": sub_kwargs["tag"],
-                                "input_tokens": in_t,
-                                "output_tokens": out_t,
-                                "reasoning_tokens": reas_t,
-                                "cost_usd": float(sub_out.get("cost_usd") or 0.0),
-                                "request_depth": 1,
-                            }
-                            subcall_records.append(rec)
-                            if on_subcall_event is not None:
-                                on_subcall_event(rec)
+                            sub_invoked["count"] += 1
+                            sub_out = {}
+                            try:
+                                sub_out = invoke(sub_system, sub_messages, None, sub_kwargs, reserved, child=True)
+                                if sub_out.get("tool_calls"):
+                                    raise RuntimeError("Recursive tool call attempted inside isolated subcall")
+                                status = "ok"
+                            except Exception as exc:
+                                status = type(exc).__name__
+                                raise
+                            finally:
+                                in_t, out_t, reas_t = _extract_tokens(sub_out)
+                                rec = {
+                                    "parent_turn_id": turn_id,
+                                    "parent_tool_call_id": parent_tc_id,
+                                    "tool_name": tool_name,
+                                    "purpose": purpose,
+                                    "model": model,
+                                    "reasoning_effort": reasoning_effort,
+                                    "tag": sub_kwargs["tag"],
+                                    "input_tokens": in_t,
+                                    "output_tokens": out_t,
+                                    "reasoning_tokens": reas_t,
+                                    "cost_usd": float(sub_out.get("cost_usd") or 0.0),
+                                    "request_depth": 1,
+                                    "status": status,
+                                }
+                                subcall_records.append(rec)
+                                if on_subcall_event is not None:
+                                    on_subcall_event(rec)
                             return sub_out
 
                         return _invoke_submodel
@@ -322,10 +398,12 @@ def run_private_chat_turn(
                     try:
                         raw_out = reg_tool.handler(args, ctx)
                         result = _serialize_tool_output(raw_out)
+                    except UnknownUsageError:
+                        raise
                     except ToolBudgetExceededError as exc:
                         tracker.budget_rejections += 1
                         result = json.dumps(
-                            {"ok": False, "tool_call_id": tc_id, "error": str(exc), "reason": "subcall_budget_exceeded"},
+                            {"ok": False, "tool_call_id": tc_id, "error": str(exc), "reason": str(exc)},
                             ensure_ascii=False,
                         )
                     except Exception as exc:  # noqa: BLE001

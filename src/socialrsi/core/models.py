@@ -106,6 +106,19 @@ class BudgetPolicy:
     max_total_tokens_per_turn: int | None = None
     max_balance_drop: str | float | None = None
     reserve_public_closing: bool = True
+
+    def __post_init__(self) -> None:
+        if self.protocol_version not in ("legacy_chat_v1", "strict_tool_v2"):
+            raise ValueError(f"Unknown budget protocol {self.protocol_version!r}")
+        if self.protocol_version == "strict_tool_v2":
+            for key in ("max_private_steps_per_turn", "max_model_calls_per_turn", "max_tool_calls_per_turn",
+                        "max_subcalls_per_turn", "max_tokens_per_call", "max_total_tokens_per_turn"):
+                value = getattr(self, key)
+                minimum = int(key in ("max_model_calls_per_turn", "max_tokens_per_call", "max_total_tokens_per_turn"))
+                if value is None and key != "max_private_steps_per_turn":
+                    continue
+                if type(value) is not int or value < minimum:
+                    raise ValueError(f"Invalid strict budget {key}={value!r}")
     notes: str = ""
 
 

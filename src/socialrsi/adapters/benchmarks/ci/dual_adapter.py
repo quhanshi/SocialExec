@@ -33,6 +33,20 @@ from socialrsi.workspace.errors import SandboxInfrastructureError
 
 CURRENT = ContextVar("ci_dual_episode", default=None)
 LOCK = threading.Lock()
+_STRICT_REQUEST = ContextVar("strict_ci_chat_request", default=None)
+
+
+def _bounded_chat_call(call):
+    """Limit the pinned CI transport to one provider request per strict call."""
+    @wraps(call)
+    def bounded(*args, **kwargs):
+        token = _STRICT_REQUEST.set({"sent": False, "cap": kwargs.get("max_tokens")})
+        try:
+            return call(*args, **kwargs)
+        finally:
+            _STRICT_REQUEST.reset(token)
+    return bounded
+
 
 NATIVE_SUBMISSION_PROTOCOL = (
     "Native actions. send_message posts to the channel (or records a solo status note) "
@@ -154,7 +168,8 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwarg
     has_workspace_chat = workspace.mode in ("chat_notes", "chat_exec")
     seat_role = str(seat.get("kind") or "evaluated")
     has_extra_tools = scope.extra_tools is not None and bool(scope.extra_tools.for_role(seat_role))
-    if not has_workspace_chat and not has_extra_tools:
+    strict = scope.chat_budget_policy is not None and scope.chat_budget_policy.protocol_version == "strict_tool_v2"
+    if not has_workspace_chat and not has_extra_tools and not strict:
         return call(model, system, messages, **kwargs)
     if model != scope.model or kwargs.get("tag") != f"{scope.episode_id}/{scope.version}/{seat['name']}":
         raise RuntimeError("Unexpected live chat seat or model")
@@ -199,6 +214,8 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwarg
         if isinstance(m, dict) and m.get("role") == "user"
     )
     runner_fn = scope.chat_turn_runner if callable(scope.chat_turn_runner) else run_private_chat_turn
+    if strict:
+        call = _bounded_chat_call(call)
     outcome = runner_fn(
         call_model=call,
         model=model,
@@ -313,6 +330,15 @@ def install(ep, llm, sb):
         install_ci_transport(llm)
 
         def call_once(model, provider, *args, **kwargs):
+            guard = _STRICT_REQUEST.get()
+            if guard is not None:
+                if guard["sent"]:
+                    raise RuntimeError("Strict chat disallows CI automatic empty-response retry")
+                guard["sent"] = True
+                # The pinned harness adds thinking headroom after call_model().
+                if guard["cap"] is not None:
+                    system, messages, tools, budget, *rest = args
+                    args = (system, messages, tools, min(budget, guard["cap"]), *rest)
             return metered_ci_call(llm, original_once, model, provider, *args, **kwargs)
 
         def log(entry):

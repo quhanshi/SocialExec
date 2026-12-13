@@ -5,6 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 import time
 from typing import Sequence
 
@@ -23,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
+    parser.epilog = "Preliminary run: run --experiment preliminary/NAME [--task TASK] -- RUNNER_OPTIONS"
     commands.add_parser("list", help="List functional experiments and their legacy phase mappings")
 
     info = commands.add_parser("info", help="Show manifest, legacy paths, run IDs, and reports for an experiment")
@@ -68,7 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
             c.add_argument("--no-progress", action="store_true")
 
     s = commands.add_parser("summary", help="Offline read-only summary (no API keys or Docker required)")
-    s.add_argument("run_dir", nargs="?", type=str, help="Run directory path or legacy run ID")
+    s.add_argument("run_dir", nargs="?", type=str, help="Run directory, results file or legacy run ID")
+    s.add_argument("--input", help="Results file or directory (alternative to the positional input)")
     s.add_argument(
         "--experiment",
         default="workspace/social_interaction",
@@ -127,8 +130,38 @@ def _resolve_dir(value: str) -> Path:
     return resolve_experiment_run(value, root=ROOT)
 
 
+def _preliminary_run(argv: list[str]) -> int:
+    """Dispatch only to fixed entrypoints. Preserve each historical runner's argument contract."""
+    parser = argparse.ArgumentParser(prog="python -m socialrsi run", allow_abbrev=False)
+    parser.add_argument("--experiment", required=True)
+    parser.add_argument("--task", choices=("poker", "negotiation"))
+    split = argv.index("--")
+    args = parser.parse_args(argv[:split])
+    forwarded = argv[split + 1:]
+    if not forwarded:
+        parser.error("Provide runner options after -- (use -- --help to inspect)")
+    if args.experiment == "preliminary/interactive" and not args.task:
+        parser.error("Interactive run requires --task poker or --task negotiation")
+    entries = {
+        ("preliminary/static", None): "scripts/run_experiment.py",
+        ("preliminary/interactive", "poker"): "phase2/scripts/run_t2_continual.py",
+        ("preliminary/interactive", "negotiation"): "phase2/scripts/run_t3_social_pressure.py",
+        ("preliminary/tool_access", None): "phase3/scripts/run_p3_eval.py",
+        ("preliminary/memory", None): "phase4/scripts/run_phase4_eval.py",
+    }
+    target = entries.get((args.experiment, args.task))
+    if target is None:
+        parser.error("Unsupported preliminary experiment/task combination")
+    if args.task == "negotiation":
+        forwarded.append("--skip-ci")
+    return subprocess.run([sys.executable, "-X", "utf8", str(ROOT / target), *forwarded], cwd=ROOT).returncode
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["run"] and "--" in argv:
+        return _preliminary_run(argv[1:])
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
@@ -149,6 +182,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "smoke":
             result = si.smoke(ROOT)
         elif args.command == "summary":
+            if sum(x is not None for x in (args.input, args.run_dir, args.social60, args.ablations)) != 1:
+                parser.error("Provide exactly one results path, --input, --social60 or --ablations")
+            args.run_dir = args.input or args.run_dir
             strict = not args.non_strict
             if args.social60:
                 result = analyze_social60_batches(
@@ -222,7 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError(f"Preview is not configured for archived experiment {exp_id!r}")
         elif args.command == "run":
             if args.experiment not in ("workspace/social_interaction", "phase17", "17"):
-                raise ValueError(f"Run via unified CLI is currently enabled for workspace/social_interaction, got {args.experiment!r}")
+                raise ValueError(f"For {args.experiment!r} use run --experiment ID [--task TASK] -- RUNNER_OPTIONS")
             tasks = si.plan(
                 dimensions=args.dimensions,
                 arms=args.arms,

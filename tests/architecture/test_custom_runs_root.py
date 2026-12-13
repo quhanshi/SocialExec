@@ -225,3 +225,32 @@ def test_cross_drive_and_invalid_runs_root_handling(monkeypatch, tmp_path: Path)
     assert res["completed_now"] == 1
     assert calls["episodes"] == 1
     _ = cross_drive_root
+
+
+def test_resume_requires_identical_tools_permissions_and_budget(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from socialrsi.agents.registry import ToolRegistry
+    from socialrsi.agents.simulation_tools import make_self_review_tool, make_perspective_simulate_tool
+    from socialrsi.core.models import BudgetPolicy
+
+    tasks = _setup_minimal_repo(tmp_path)
+    calls = {"episodes": 0}
+    _patch_fake_ci_execution(monkeypatch, calls)
+    policy = BudgetPolicy(protocol_version="strict_tool_v2", max_subcalls_per_turn=1)
+    tool = make_self_review_tool()
+
+    def run(item, budget=policy):
+        return si.execute(tasks, root=tmp_path, run_id="protocol", show_progress=False, max_balance_drop=1,
+                          extra_tools=ToolRegistry((item,)), chat_budget_policy=budget)
+
+    run(tool)
+    before = calls.copy()
+    assert run(tool)["completed_now"] == 0
+    for changed in (make_perspective_simulate_tool(), replace(tool, revision="2"),
+                    replace(tool, allowed_roles=("partner",)), replace(tool, interface_note="updated"),
+                    replace(tool, definition={**tool.definition, "description": "changed"})):
+        with pytest.raises(ValueError, match="different frozen experiment"):
+            run(changed)
+    with pytest.raises(ValueError, match="different frozen experiment"):
+        run(tool, replace(policy, max_subcalls_per_turn=2))
+    assert before == calls

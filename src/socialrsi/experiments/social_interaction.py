@@ -317,7 +317,19 @@ def _fingerprint_source_files(root: Path) -> list[Path]:
     return [p for p in candidates if p.is_file()]
 
 
-def preview(tasks: list[Task], root: Path = ROOT) -> dict:
+def preview(
+    tasks: list[Task], root: Path = ROOT, *,
+    extra_tools: ToolRegistry | None = None,
+    chat_budget_policy: BudgetPolicy | None = None,
+) -> dict:
+    policy = chat_budget_policy or BudgetPolicy(max_private_steps_per_turn=CHAT_STEPS)
+    extensions = extra_tools.manifest() if extra_tools is not None else []
+    if extensions and policy.protocol_version != "strict_tool_v2":
+        raise ValueError("Extra tools require an explicit strict_tool_v2 policy")
+    contract = {"policy": asdict(policy), "tools": extensions}
+    # Includes schema field order, which can affect the actual prompt.
+    wire = json.dumps(contract, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
     counts: dict[str, int] = {}
     for t in tasks:
         counts[t.arm] = counts.get(t.arm, 0) + 1
@@ -356,7 +368,10 @@ def preview(tasks: list[Task], root: Path = ROOT) -> dict:
         "code_hashes": {p.relative_to(root).as_posix(): sha(p) for p in files},
         "final_set_sha256": sha(ci_root(root) / "benchmark/final_set.json"),
         "tool_budget_policy": "Sandbox: original CI step and token limits. Chat: native single public post; optional private steps add model calls at the original per-call limit.",
-        "chat_private_steps_per_turn": CHAT_STEPS,
+        "chat_private_steps_per_turn": policy.max_private_steps_per_turn,
+        "protocol_schema": 2,
+        "chat_protocol": contract,
+        "chat_protocol_sha256": hashlib.sha256(wire).hexdigest(),
         "native_tool_system_addendum": NATIVE_SUBMISSION_PROTOCOL,
         "gate_policy": "deduplicated solo gate; report raw and gate-conditioned results separately",
         "snapshot_policy": "explicit import or first-use import, metadata cache with native invalidation; stage and fresh-hash-checked named publication",
@@ -480,7 +495,8 @@ def execute(
         raise ValueError(f"Invalid runs_root/run_id target: {run_dir} is not a directory")
     verify_checkout(root)
     image = image_id()
-    frozen = preview(tasks, root)
+    extra_tools = extra_tools.clone() if extra_tools is not None else None
+    frozen = preview(tasks, root, extra_tools=extra_tools, chat_budget_policy=chat_budget_policy)
     frozen["docker_image_id"] = image
     frozen["path_anchor"] = "run_dir"
     default, profiles = load_gateway_credentials(root)

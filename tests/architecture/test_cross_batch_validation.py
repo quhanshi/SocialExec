@@ -33,11 +33,21 @@ def _make_mini_social_batches(base: Path) -> tuple[Path, Path]:
     b12.mkdir(parents=True)
 
     dims = ("sharing_and_seeking_information", "keeping_the_team_on_track", "emotional_intelligence")
+    modes = {"base": "none", "skill": "none", "notes": "chat_notes", "exec": "chat_exec", "solo": "none"}
     common_manifest = {
+        "arm_config": {arm: {"mode": mode, "static_skill": arm not in ("base", "solo")} for arm, mode in modes.items()},
+        "effective_modes": {"chat": modes},
+        "environment_by_path": {f"benchmark/scenarios/{dim}/sc_{dim[:4]}": "chat" for dim in dims},
         "ci_commit": "6b2689952d8b6412eac41fd09caf8342c43d923c",
         "role_models": {"partner": "deepseek-v4.1-flash-1017", "judge": "deepseek-v4.1-flash-1017", "partner_effort": "low", "judge_effort": "low"},
         "final_set_sha256": "abc123",
         "native_tool_system_addendum": "Native actions.",
+        "gate_policy": "shared",
+        "snapshot_policy": "explicit",
+        "observation_policy": "native",
+        "docker_image_id": "test-image",
+        "chat_private_steps_per_turn": 4,
+        "tool_budget_policy": "test",
         "code_hashes": {"a.py": "111"},
     }
     scenario_hashes = {}
@@ -81,12 +91,12 @@ def _make_mini_social_batches(base: Path) -> tuple[Path, Path]:
                 add_row(b12, tasks12, rows12, dim, sc, arm, seed, "manipulation", arm == "notes")
 
     (b0 / "frozen_manifest.json").write_text(
-        json.dumps({**common_manifest, "tasks": tasks0, "scenario_hashes": scenario_hashes}), encoding="utf-8"
+        json.dumps({**common_manifest, "tasks": tasks0, "episodes": len(tasks0), "arms": {"solo": 3, "base": 3, "skill": 3, "notes": 3, "exec": 3}, "scenario_hashes": scenario_hashes}), encoding="utf-8"
     )
     (b0 / "episodes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows0), encoding="utf-8")
 
     (b12 / "frozen_manifest.json").write_text(
-        json.dumps({**common_manifest, "code_hashes": {"a.py": "222"}, "tasks": tasks12, "scenario_hashes": scenario_hashes}),
+        json.dumps({**common_manifest, "code_hashes": {"a.py": "222"}, "tasks": tasks12, "episodes": len(tasks12), "arms": {"base": 6, "skill": 6, "notes": 6, "exec": 6}, "scenario_hashes": scenario_hashes}),
         encoding="utf-8",
     )
     (b12 / "episodes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows12), encoding="utf-8")
@@ -229,3 +239,19 @@ def test_real_frozen_batches_hash_unchanged_and_injected_fault_fails_on_copy(tmp
     (s12_copy / "episodes.jsonl").write_text("\n".join(new_lines) + "\n", encoding="utf-8")
     with pytest.raises(BatchValidationError):
         analyze_social60_batches(FROZEN_RUNS["next408"], s12_copy)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("tasks", []), ("scenario_hashes", {}), ("code_hashes", {}), ("chat_private_steps_per_turn", 99),
+    ("episodes", 1), ("gate_policy", "different"), ("tool_budget_policy", "different"),
+    ("protocol_schema", 2), ("chat_protocol_sha256", "invalid"), ("environment_by_path", {}),
+    ("arm_config", {}), ("effective_modes", {}), ("code_hashes", {"resources/skills/universal_v1.md": "different"}),
+])
+def test_strict_social60_rejects_incomplete_or_changed_manifest(tmp_path, field, value):
+    b0, b12 = _make_mini_social_batches(tmp_path)
+    path = b12 / "frozen_manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest[field] = value
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(BatchValidationError):
+        analyze_social60_batches(b0, b12)

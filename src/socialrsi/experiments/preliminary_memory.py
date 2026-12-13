@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
+from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.env import ModelCredentials
 from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
 from socialrsi.experiments.preliminary_tool_access import setup_ci_compat_env
@@ -497,9 +498,6 @@ def compare_fixed_vs_auto_memory(records: list[dict[str, Any]]) -> dict[str, Any
 
 def summarize_memory_run(path: Path | str) -> dict[str, Any]:
     """Read-only offline summary of Phase 4 JSONL results."""
-    from socialrsi.runtime.storage import read_jsonl
-
     p = Path(path)
-    files = sorted(p.rglob("*.jsonl")) if p.is_dir() else [p]
-    rows = [r for f in files if f.is_file() for r in read_jsonl(f)]
-    return {"path": str(p), **compare_fixed_vs_auto_memory(rows)}
+    rows, stats = result_rows(p, "memory")
+    return {"path": str(p), **stats, **compare_fixed_vs_auto_memory(rows)}

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.adapters.benchmarks.interactive.adapter import (
     NegotiationBenchmarkAdapter,
     PokerBenchmarkAdapter,
@@ -12,7 +13,6 @@ from socialrsi.adapters.benchmarks.interactive.adapter import (
 from socialrsi.adapters.benchmarks.interactive.negotiation_env import build_default_neg_scenarios
 from socialrsi.adapters.benchmarks.interactive.poker_env import sample_paired_deals
 from socialrsi.core.models import Action
-from socialrsi.runtime.storage import read_jsonl
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -104,22 +104,16 @@ def run_controlled_interactive_episode(task: str = "negotiation", *, seed: int =
 def summarize_interactive_run(path: Path | str) -> dict[str, Any]:
     """Read-only offline summary of a Phase 2 JSONL/JSON results file or directory."""
     p = Path(path)
-    if p.is_dir():
-        jsonl_files = sorted(p.rglob("*.jsonl"))
-        rows = [r for jf in jsonl_files for r in read_jsonl(jf)]
+    if p.is_dir() or p.suffix.lower() == ".jsonl":
+        rows, stats = result_rows(p, "interactive")
+        scores = [r.get("score") or r for r in rows]
         return {
             "experiment_id": "preliminary/interactive",
             "path": str(p),
-            "jsonl_files": len(jsonl_files),
+            **stats,
+            "jsonl_files": stats["result_files"],
             "records": len(rows),
-        }
-    if p.suffix == ".jsonl":
-        rows = list(read_jsonl(p))
-        return {
-            "experiment_id": "preliminary/interactive",
-            "path": str(p),
-            "records": len(rows),
-            "passed": sum(1 for r in rows if r.get("pass") is True or r.get("agreed") is True),
+            "passed": sum(r.get("pass") is True or r.get("agreed") is True for r in scores),
         }
     if p.suffix == ".json":
         data = json.loads(p.read_text(encoding="utf-8-sig"))

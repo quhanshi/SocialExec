@@ -36,15 +36,32 @@ foreach ($id in @('static', 'interactive', 'tool_access', 'memory')) {
     uv run --no-sync python -X utf8 -m socialrsi preview --experiment "preliminary/$id"
 }
 
-# 5. 查看四项预实验离线结果汇总（示例传入对应 JSONL 路径）
+# 5. 离线汇总接受结果文件或目录，按各实验的结果字段筛选，并报告 ignored_records
 uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/static --input <results.jsonl>
 uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/interactive --input <results.jsonl>
 uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/tool_access --input <results.jsonl>
-uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/memory --input <results.jsonl>
+uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/memory --input phase4/results/raw
 
-# 6. Docker Desktop 就绪后执行容器隔离、同步、显式发布与观测冒烟测试（api_calls = 0）
+# 6. 查看预实验的实际运行参数。运行时将独立分隔符 -- 后的 --help 换成对应脚本的参数
+uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/static -- --help
+uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/interactive --task poker -- --help
+uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/interactive --task negotiation -- --help
+uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/tool_access -- --help
+uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/memory -- --help
+
+# 7. Docker Desktop 就绪后执行容器隔离、同步、显式发布与观测冒烟测试（api_calls = 0）
 uv run --no-sync python -X utf8 -m socialrsi smoke
 ```
+
+谈判入口自动传入 `--skip-ci`，只运行谈判部分。预实验沿用原脚本的配置和输出目录。目录汇总递归查找 JSONL，建议指定单一批次，避免把多个有效批次合并统计。
+
+## 续跑与严格预算
+
+`workspace/social_interaction` 的新清单会冻结工具定义、展示顺序、角色权限、处理函数标识、版本号和聊天预算。调用 `preview` 和 `execute` 时传入相同的 `extra_tools` 与 `chat_budget_policy`。修改外部插件实现、绑定参数或依赖时同步更新 `RegisteredTool.revision`。配置改变或从旧清单升级时使用新的 `--run-id`。原结果仍可离线汇总。
+
+历史组沿用 `legacy_chat_v1`。扩展工具需要显式指定 `strict_tool_v2`。严格模式下，每次子调用在发送前占用一次模型调用和一步私有交互，失败和非法递归回复也计数。CI 聊天路径禁用额外的空回复重试，并限制实际发送的输出额度。
+
+设置 `max_total_tokens_per_turn` 后，程序按序列化输入的 UTF-8 字节数和消息开销保守估算输入，预留收尾空间，再收紧输出上限。估算可能提前结束工具交互。超时且用量未知的请求按预留额占用预算。服务端返回的用量缺失或超限时拒绝本次结果。实际计费以服务端记录为准。
 
 ## 开发者扩展指南
 

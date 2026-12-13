@@ -156,3 +156,29 @@ def test_unified_cli_previews_all_four_preliminary_experiments() -> None:
         data = json.loads(proc.stdout)
         assert data["experiment_id"] == f"preliminary/{sub}"
         assert data["api_calls"] == 0
+
+
+def test_memory_summary_ignores_telemetry_replays_and_errors(tmp_path, capsys):
+    from socialrsi.experiments import cli
+
+    row = {"group": "G1_fixed_bash", "scenario_name": "s", "pass": True, "enable_memory": False}
+    records = [row, {**row, "error": "timeout"}, {"group": row["group"], "pass": True}]
+    (tmp_path / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    (tmp_path / "usage.jsonl").write_text('{"model":"m"}\n', encoding="utf-8")
+    assert cli.main(["summary", "--experiment", "preliminary/memory", "--input", str(tmp_path)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["by_arm"]["G1_fixed_bash"]["episodes"] == 1
+    assert out["ignored_records"] == 3 and out["result_files"] == 1
+
+
+def test_preliminary_runner_dispatch_is_explicit_and_forwards_exit_code(monkeypatch):
+    from socialrsi.experiments import cli
+
+    def dispatch(cmd, cwd):
+        assert cwd == ROOT
+        assert Path(cmd[3]) == ROOT / "phase2/scripts/run_t3_social_pressure.py"
+        assert cmd[4:] == ["--help", "--skip-ci"]
+        return subprocess.CompletedProcess(cmd, 7)
+
+    monkeypatch.setattr(cli.subprocess, "run", dispatch)
+    assert cli.main(["run", "--experiment", "preliminary/interactive", "--task", "negotiation", "--", "--help"]) == 7

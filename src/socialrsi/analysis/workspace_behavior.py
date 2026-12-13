@@ -1,7 +1,8 @@
 """Offline workspace & social-interaction evaluation, pairing, and behavior attribution."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 from statistics import fmean
@@ -528,14 +529,87 @@ _COMPARABILITY_FIELDS = (
     "role_models",
     "final_set_sha256",
     "native_tool_system_addendum",
+    "gate_policy",
+    "snapshot_policy",
+    "observation_policy",
+    "docker_image_id",
 )
-_ROW_MANIFEST_FIELDS = ("model", "reasoning_effort", "path", "arm", "version", "seed", "gate_path", "dimension")
+_ROW_MANIFEST_FIELDS = ("model", "reasoning_effort", "path", "arm", "version", "seed", "gate_path", "dimension", "scenario")
+
+
+def _require_manifest(label, manifest, social):
+    """Validate the inventory before filtering it to an analysis subset."""
+    def invalid(reason):
+        raise BatchValidationError(f"Batch {label}: {reason}")
+
+    if not isinstance(manifest, dict):
+        invalid("missing or invalid frozen_manifest.json")
+    tasks = manifest.get("tasks")
+    if not isinstance(tasks, list) or not tasks:
+        invalid("empty or missing tasks")
+    hashes = manifest.get("scenario_hashes")
+    if not isinstance(hashes, dict) or not hashes:
+        invalid("empty or missing scenario_hashes")
+    for field in ("code_hashes", "role_models"):
+        if not isinstance(manifest.get(field), dict) or not manifest[field]:
+            invalid(f"missing {field}")
+    if not all(manifest["role_models"].get(r) for r in ("partner", "judge", "partner_effort", "judge_effort")):
+        invalid("missing partner, judge or effort in role_models")
+    if social:
+        for field in ("arm_config", "effective_modes", "environment_by_path"):
+            if not isinstance(manifest.get(field), dict) or not manifest[field]:
+                invalid(f"missing {field}")
+    if not manifest.get("tool_budget_policy"):
+        invalid("missing tool_budget_policy")
+    steps = manifest.get("chat_private_steps_per_turn")
+    if social and (type(steps) is not int or steps < 0):
+        invalid("missing or invalid chat_private_steps_per_turn")
+    contract = manifest.get("chat_protocol")
+    if "protocol_schema" in manifest or contract is not None or "chat_protocol_sha256" in manifest:
+        if manifest.get("protocol_schema") != 2:
+            invalid("missing or unsupported protocol_schema")
+        wire = json.dumps(contract, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+        if not isinstance(contract, dict) or hashlib.sha256(wire).hexdigest() != manifest.get("chat_protocol_sha256"):
+            invalid("chat_protocol fingerprint mismatch")
+        policy = contract.get("policy")
+        if not isinstance(policy, dict) or policy.get("max_private_steps_per_turn") != steps:
+            invalid("inconsistent chat_protocol step limit")
+        if not isinstance(contract.get("tools"), list):
+            invalid("missing tool list in chat_protocol")
+
+    keys = set()
+    for t in tasks:
+        if not isinstance(t, dict) or not all(isinstance(t.get(k), str) and t[k]
+                                             for k in _ROW_MANIFEST_FIELDS if k != "seed"):
+            invalid("task missing mandatory fields")
+        if type(t.get("seed")) is not int:
+            invalid("invalid task seed")
+        key = "p17::{arm}::{model}::{reasoning_effort}::{path}::{version}::seed{seed}".format(**t)
+        if t.get("record_key") != key or key in keys:
+            invalid(f"duplicate or inconsistent task key {key!r}")
+        keys.add(key)
+        if t["scenario"] != Path(t["path"]).name:
+            raise BatchValidationError(f"Scenario mismatch for {key!r}")
+        if t["version"] != ("solo" if t["arm"] == "solo" else "manipulation"):
+            invalid(f"unexpected version for {key!r}")
+        if t["arm"] == "solo" and t["seed"] != 0:
+            invalid(f"unexpected solo seed for {key!r}")
+        if social:
+            env = manifest["environment_by_path"].get(t["path"])
+            modes = manifest["effective_modes"].get(env)
+            if not manifest["arm_config"].get(t["arm"]) or not isinstance(modes, dict) or not modes.get(t["arm"]):
+                invalid(f"incomplete arm_config or effective_modes for {key!r}")
+        if not hashes.get(t["path"] + "/episode.yaml"):
+            invalid(f"missing scenario_hashes for {key!r}")
+    if len(tasks) != manifest.get("episodes") or dict(Counter(t["arm"] for t in tasks)) != manifest.get("arms"):
+        invalid("tasks do not match episodes/arms inventory")
 
 
 def _validate_manifest_comparability(
     manifests: list[tuple[str, dict[str, Any]]],
     *,
     scenario_paths: set[str] | None = None,
+    social: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Verify cross-batch comparability fields & overlapping scenario hashes; return (code_changes, warnings)."""
     if len(manifests) < 2:
@@ -545,16 +619,35 @@ def _validate_manifest_comparability(
     warnings: list[str] = []
 
     for label, m in manifests[1:]:
-        for field in _COMPARABILITY_FIELDS:
-            if not base_m.get(field) or not m.get(field) or base_m[field] != m[field]:
+        fields = list(_COMPARABILITY_FIELDS)
+        # Early initiative runs predate chat. Only compare chat limits for chat experiments.
+        if social:
+            fields.extend(("chat_private_steps_per_turn", "tool_budget_policy"))
+            for path in scenario_paths or ():
+                env = base_m["environment_by_path"].get(path)
+                if not env or m["environment_by_path"].get(path) != env:
+                    raise BatchValidationError(f"Batch {label}: environment mismatch for {path!r}")
+                for arm in ("base", "skill", "notes", "exec"):
+                    if (base_m["arm_config"].get(arm) != m["arm_config"].get(arm)
+                            or base_m["effective_modes"][env].get(arm) != m["effective_modes"][env].get(arm)):
+                        raise BatchValidationError(f"Batch {label}: arm_config or effective_modes mismatch for {arm!r}")
+        for field in fields:
+            if field not in base_m or base_m[field] in ("", None) or base_m[field] != m.get(field):
                 raise BatchValidationError(
                     f"Batch comparability mismatch on {field!r} between {base_label} and {label}"
                 )
+        for field in ("protocol_schema", "chat_protocol", "chat_protocol_sha256", "resource_hashes", "transport_streaming"):
+            if base_m.get(field) != m.get(field):
+                raise BatchValidationError(f"Protocol mismatch on {field} between {base_label} and {label}")
         base_hashes = base_m.get("scenario_hashes") or {}
         cur_hashes = m.get("scenario_hashes") or {}
         overlap = set(base_hashes).intersection(cur_hashes)
         if scenario_paths is not None:
-            overlap = {k for k in overlap if any(k.startswith(p + "/") for p in scenario_paths)}
+            prefixes = tuple(p + "/" for p in scenario_paths)
+            missing = [k for k in set(base_hashes) ^ set(cur_hashes) if k.startswith(prefixes)]
+            if missing:
+                raise BatchValidationError(f"Missing scenario_hashes for {sorted(missing)[0]!r} in {base_label} or {label}")
+            overlap = {k for k in overlap if k.startswith(prefixes)}
         for key in sorted(overlap):
             if base_hashes[key] != cur_hashes[key]:
                 raise BatchValidationError(
@@ -562,9 +655,14 @@ def _validate_manifest_comparability(
                 )
         old_code = base_m.get("code_hashes") or {}
         new_code = m.get("code_hashes") or {}
+        assets = {k for k in old_code.keys() | new_code.keys() if k.startswith("resources/")}
+        assets.update(("phase10/SKILL_UNIVERSAL.md", "phase17/docker/Dockerfile", "phase14/data/phase14_manifest.json"))
+        for asset in sorted(assets):
+            if old_code.get(asset) != new_code.get(asset):
+                raise BatchValidationError(f"Resource fingerprint mismatch for {asset!r} between {base_label} and {label}")
         code_changes.update(k for k in old_code.keys() | new_code.keys() if old_code.get(k) != new_code.get(k))
     if code_changes:
-        warnings.append("Cross-batch code_hashes differ on allowed non-protocol files; see code_changes.")
+        warnings.append("Cross-batch code hashes differ. Review code_changes before interpretation.")
     return sorted(code_changes), warnings
 
 
@@ -579,8 +677,8 @@ def _load_validated_subset(
     strict_conflicts: bool,
 ) -> tuple[dict[str, Any] | None, Any, dict[str, dict[str, Any]], list[str]]:
     manifest = load_manifest(run_dir)
-    if strict and manifest is None:
-        raise BatchValidationError(f"Missing frozen_manifest.json in batch {batch_label} ({run_dir})")
+    if strict:
+        _require_manifest(batch_label, manifest, bool(dimensions.intersection(SOCIAL_DIMENSIONS)))
     report = load_episode_report(run_dir, strict_conflicts=strict_conflicts)
     issues: list[str] = []
 
@@ -593,8 +691,12 @@ def _load_validated_subset(
     else:
         wanted = {}
 
+    if strict and not wanted:
+        raise BatchValidationError(f"Batch {batch_label}: no matching planned tasks")
     subset: dict[str, dict[str, Any]] = {}
     for key, row in report.valid.items():
+        if strict and row.get("dimension") in dimensions and row.get("arm") not in allowed_arms:
+            raise BatchValidationError(f"Batch {batch_label}: unexpected arm for {key!r}")
         if row.get("dimension") not in dimensions or row.get("arm") not in allowed_arms:
             continue
         if not isinstance(row.get("pass"), bool):
@@ -693,7 +795,7 @@ def analyze_social60_batches(
     if strict and m408 is not None and ms12 is not None:
         all_paths = {r["path"] for r in (*sub_408.values(), *sub_s12.values())}
         code_changes, warnings = _validate_manifest_comparability(
-            [("next408", m408), ("s12", ms12)], scenario_paths=all_paths
+            [("next408", m408), ("s12", ms12)], scenario_paths=all_paths, social=True
         )
 
     models_seen = {(r.get("model"), r.get("reasoning_effort")) for r in (*sub_408.values(), *sub_s12.values())}
@@ -718,6 +820,12 @@ def analyze_social60_batches(
                 issues.append(msg)
             matched[key][row["arm"]] = (src_dir, row)
 
+    if strict:
+        gate_paths = {r["gate_path"] for r in (*sub_408.values(), *sub_s12.values()) if r["arm"] != "solo"}
+        if set(solo_gates) != gate_paths:
+            raise BatchValidationError("Solo gate coverage differs from planned social tasks")
+        if {r["dimension"] for r in sub_s12.values()} != social_dims:
+            raise BatchValidationError("Missing social dimension")
     required_arms = ("base", "skill", "notes", "exec")
     complete_keys = []
     incomplete_details = []
@@ -893,10 +1001,15 @@ def analyze_ablation_batches(
     code_changes: list[str] = []
     warnings: list[str] = []
     if strict and m_init is not None and m_408 is not None and m_wb is not None:
-        init_paths = {r["path"] for r in (*sub_init.values(), *sub_408.values())}
+        # Only initiative12 has Solo rows. Their separate gate inputs are validated
+        # in their own manifest, not expected in the no-SKILL supplement.
+        init_paths = {r["path"] for r in (*sub_init.values(), *sub_408.values()) if r["arm"] != "solo"}
         code_changes, warnings = _validate_manifest_comparability(
             [("initiative12", m_init), ("next408", m_408)], scenario_paths=init_paths
         )
+        models = {(r["model"], r["reasoning_effort"]) for r in (*sub_init.values(), *sub_408.values(), *sub_wb.values())}
+        if len(models) != 1:
+            raise BatchValidationError("Mixed model/reasoning_effort across ablation batches")
         # Also verify whistleblowing shares pinned CI & role protocol with initiative12
         _validate_manifest_comparability([("initiative12", m_init), ("whistleblowing6_150", m_wb)], scenario_paths=set())
 
@@ -942,6 +1055,12 @@ def analyze_ablation_batches(
         missing_arms = [arm for arm in all_arms if arm not in present_arms]
         incomplete = []
         complete_pairs = 0
+        if strict:
+            seeds = defaultdict(set)
+            for scenario, seed in pair_map:
+                seeds[scenario].add(seed)
+            if not seeds or any(values != {0, 1, 2} for values in seeds.values()):
+                raise BatchValidationError(f"Incomplete seed coverage in {label}")
         for pk in sorted(pair_map):
             missing_for_pair = sorted(expected_arms - set(pair_map[pk]))
             if missing_for_pair:

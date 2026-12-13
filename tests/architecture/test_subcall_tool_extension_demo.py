@@ -511,3 +511,39 @@ def test_subcall_edge_cases_budget_errors_multi_tool_recursion_and_legacy_isolat
     assert PERSPECTIVE_SIMULATE_TOOL_NAME not in tool_names
     assert "self_review" not in legacy_calls[0]["system"]
     assert "perspective_simulate" not in legacy_calls[0]["system"]
+
+
+def test_ci_transport_clamps_thinking_headroom_and_prevents_extra_attempt():
+    seen = []
+    ep, llm, sb = _make_ci_like_bundle(lambda *a, **kw: None)
+    llm._call_once = lambda *a: seen.append(a[5])
+    dual_adapter.install(ep, llm, sb)
+
+    def call(max_tokens):
+        for _ in range(2):
+            llm._call_once("model", "provider", "s", [], None, max_tokens + 8192)
+
+    with pytest.raises(RuntimeError, match="retry"):
+        dual_adapter._bounded_chat_call(call)(max_tokens=128)
+    assert seen == [128]
+    call(max_tokens=128)
+    assert seen == [128, 8320, 8320]
+
+
+def test_strict_no_tool_control_still_obeys_call_cap():
+    scope = dual_adapter.EpisodeScope(
+        model="demo", episode_id="ep", version="manipulation", addendum="",
+        workspace=SimpleNamespace(mode="none"), native_runner=None, usage_log=None,
+        chat_budget_policy=BudgetPolicy(protocol_version="strict_tool_v2", max_tokens_per_call=64),
+    )
+    token = dual_adapter.CURRENT.set(scope)
+    try:
+        def provider(model, system, messages, **kwargs):
+            assert kwargs["max_tokens"] == 64 and kwargs["tools"] is None
+            return {"text": "done"}
+
+        dual_adapter.chat_call(provider, {"kind": "evaluated", "name": "A"}, 1, 1,
+                               "demo", "s", [], tag="ep/manipulation/A", max_tokens=256)
+        assert scope.turn_outcomes[0]["budget"]["model_calls"] == 1
+    finally:
+        dual_adapter.CURRENT.reset(token)

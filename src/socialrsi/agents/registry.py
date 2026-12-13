@@ -6,7 +6,8 @@ runtime scheduler, or historical phase modules.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 
@@ -46,6 +47,8 @@ class RegisteredTool:
     interface_note: str = ""
     consumes_subcall: bool = False
     allowed_roles: tuple[str, ...] = ("evaluated",)
+    # Bump for changes to a plugin's external dependencies or bound configuration.
+    revision: str = "1"
 
 
 class ToolRegistry:
@@ -79,5 +82,23 @@ class ToolRegistry:
         notes = [t.interface_note.strip() for t in self.for_role(role) if t.interface_note.strip()]
         return " ".join(notes)
 
+    def manifest(self) -> list[dict[str, Any]]:
+        """Preserve presentation order. Never serialize callable state or credentials."""
+        return [
+            {
+                "name": t.name,
+                "definition": deepcopy(t.definition),
+                "interface_note": t.interface_note,
+                "consumes_subcall": t.consumes_subcall,
+                "allowed_roles": list(t.allowed_roles),
+                "handler": (
+                    f"{getattr(t.handler, '__module__', type(t.handler).__module__)}."
+                    f"{getattr(t.handler, '__qualname__', type(t.handler).__qualname__)}"
+                ),
+                "revision": t.revision,
+            }
+            for t in self._tools.values()
+        ]
+
     def clone(self) -> "ToolRegistry":
-        return ToolRegistry(tuple(self._tools.values()))
+        return ToolRegistry(tuple(replace(t, definition=deepcopy(t.definition)) for t in self._tools.values()))

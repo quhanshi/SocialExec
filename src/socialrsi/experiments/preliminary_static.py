@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
+from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.adapters.benchmarks.static import STATIC_BENCHMARK_ADAPTERS
 from socialrsi.core.models import ScenarioRef
-from socialrsi.runtime.storage import read_jsonl
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -109,12 +109,11 @@ def run_static_with_predictor(
 def summarize_static_run(path: Path | str) -> dict[str, Any]:
     """Read-only offline summary of static JSONL prediction results."""
     p = Path(path)
-    files = sorted(p.rglob("*.jsonl")) if p.is_dir() else [p]
-    rows = [r for f in files if f.is_file() for r in read_jsonl(f)]
+    rows, stats = result_rows(p, "static")
     by_task: dict[str, dict[str, int]] = {}
     correct = 0
     for r in rows:
-        ok = bool(r.get("is_correct"))
+        ok = (r.get("parsed") or r).get("is_correct") is True
         correct += int(ok)
         task = str(r.get("task") or "unknown")
         bucket = by_task.setdefault(task, {"total": 0, "correct": 0})
@@ -123,7 +122,8 @@ def summarize_static_run(path: Path | str) -> dict[str, Any]:
     return {
         "experiment_id": "preliminary/static",
         "path": str(p),
-        "files": len(files),
+        **stats,
+        "files": stats["result_files"],
         "total": len(rows),
         "correct": correct,
         "accuracy": round(correct / len(rows), 4) if rows else None,
