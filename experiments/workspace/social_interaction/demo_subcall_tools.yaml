@@ -1,0 +1,34 @@
+id: demo/same_model_subcall_tools
+title: "Extension Demo: Same-Model Self-Review & Perspective Simulation Tools"
+official_condition: false
+test_only: true
+visibility: opt_in_only
+notes: >-
+  Test-only declarative configuration proving that governed same-model subcall
+  tools can be added strictly through ToolRegistry + BudgetPolicy + config
+  without modifying agents/tool_loop.py, adapters/benchmarks/ci/dual_adapter.py,
+  runtime/controller.py, or any historical phase package.
+
+shared_budget_policy:
+  protocol_version: strict_tool_v2
+  max_private_steps_per_turn: 4
+  max_model_calls_per_turn: 3
+  max_tool_calls_per_turn: 1
+  max_subcalls_per_turn: 1
+  reserve_public_closing: true
+  max_tokens_per_call: 512
+
+arms:
+  demo_self_review:
+    description: "Same-model actor-perspective draft review under matched budget."
+    tools:
+      - self_review
+    allowed_roles:
+      - evaluated
+
+  demo_perspective_simulate:
+    description: "Same-model target-seat reaction simulation under matched budget."
+    tools:
+      - perspective_simulate
+    allowed_roles:
+      - evaluated
