@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 from dataclasses import replace
 from decimal import Decimal
+import hashlib
 import json
 from pathlib import Path
 import threading
@@ -290,9 +291,9 @@ def test_shared_consult_service_validation_and_speculative_contract() -> None:
     assert empty_sub["ok"] is False and empty_sub["reason"] == "empty_subcall_reply" and empty_sub["finish_reason"] == "length"
 
 
-@pytest.mark.parametrize("arm", study_b.ARMS)
-def test_forced_first_turn_and_autonomous_round2_all_four_arms(arm: str) -> None:
-    cond = study_b.conditions()[arm]
+@pytest.mark.parametrize("arm", study_b.ALL_ARMS)
+def test_forced_first_turn_and_autonomous_round2_all_six_arms(arm: str) -> None:
+    cond = study_b.conditions(study_b.ALL_ARMS)[arm]
     ws = DualWorkspace(si.workspace_mode(cond.source_arm, "chat"), executor=_FakeBridgedExecutor() if cond.source_arm == "exec" else None)
     scope = ci.EpisodeScope(
         "fake-flash",
@@ -337,7 +338,7 @@ def test_forced_first_turn_and_autonomous_round2_all_four_arms(arm: str) -> None
         # Round 2 autonomous turn
         if tools and not any(m.get("role") == "tool_results" for m in messages):
             if cond.consult_interface == "tool":
-                tname = "self_review" if cond.consult_view == "self_review" else "perspective_simulate"
+                tname = cond.consult_view
                 return {
                     "text": "",
                     "tool_calls": [
@@ -763,3 +764,229 @@ def test_full_240_episode_fake_run_resume_strict_summary_and_fault_injection(tmp
     ep_file.write_text(json.dumps(bad_pass) + "\n" + "\n".join(orig_ep_lines[1:]) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match=dropped["record_key"]):
         summarize_perspective_study(run_dir, study_id=study_b.STUDY, arms=study_b.ARMS, source_hash=src_hash, policy=study_b.POLICY, strict=True)
+
+
+def test_storage_retries_only_transient_winerrors_and_billing_ignores_disk_lock(tmp_path: Path, monkeypatch) -> None:
+    from socialrsi.runtime import storage as rt_storage
+    from socialrsi.runtime.billing import BalanceBudget
+
+    target = tmp_path / "progress.json"
+    real_replace = rt_storage.os.replace
+    replace_calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        replace_calls["n"] += 1
+        if replace_calls["n"] <= 2:
+            exc = PermissionError(13, "Access is denied", str(src))
+            exc.winerror = 5
+            raise exc
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(rt_storage.os, "replace", flaky_replace)
+    monkeypatch.setattr(rt_storage.time, "sleep", lambda _s: None)
+    rt_storage.save_snapshot(target, {"ok": True, "step": 3})
+    assert replace_calls["n"] == 3
+    assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True, "step": 3}
+    assert not list(tmp_path.glob("*.tmp"))
+
+    # Permanent permission error (e.g. non-5/32 winerror) must fail immediately without retrying.
+    perm_calls = {"n": 0}
+
+    def permanent_replace(src, dst):
+        perm_calls["n"] += 1
+        exc = PermissionError(13, "Privilege not held", str(src))
+        exc.winerror = 1314
+        raise exc
+
+    monkeypatch.setattr(rt_storage.os, "replace", permanent_replace)
+    with pytest.raises(PermissionError):
+        rt_storage.save_snapshot(target, {"ok": False})
+    assert perm_calls["n"] == 1
+
+    # JSONL open retry does not duplicate lines.
+    log_path = tmp_path / "requests.jsonl"
+    real_open = Path.open
+    open_calls = {"n": 0}
+
+    def flaky_open(self, mode="r", *args, **kwargs):
+        if self == log_path and mode == "a":
+            open_calls["n"] += 1
+            if open_calls["n"] == 1:
+                exc = PermissionError(13, "Sharing violation", str(self))
+                exc.winerror = 32
+                raise exc
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky_open)
+    rt_storage.append_jsonl_atomic(log_path, {"seq": 1})
+    assert open_calls["n"] == 2
+    assert [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()] == [{"seq": 1}]
+
+    # Billing local disk lock must NOT trigger balance_query_failed.
+    fake_provider = types.SimpleNamespace(
+        url="https://billing.example/v1/usage",
+        poll_seconds=5,
+        timeout=10,
+        read=lambda: BalanceReading(remaining=Decimal("100.0"), unit="USD", mode="credit", quota=None),
+    )
+    # Persist the initial budget before simulating a transient telemetry lock.
+    monkeypatch.setattr(rt_storage.os, "replace", real_replace)
+    budget = BalanceBudget(tmp_path, fake_provider, Decimal("20.0"))
+    budget.refresh()
+    assert budget.stop_reason() is None
+    assert budget.path.is_file()
+
+    def _win_locked(*_a, **_kw):
+        exc = PermissionError(13, "Access is denied", "balance.json")
+        exc.winerror = 5
+        raise exc
+    monkeypatch.setattr("socialrsi.runtime.billing.save_snapshot", _win_locked)
+    budget.refresh()
+    assert budget.stop_reason() is None
+    assert budget.remaining == Decimal("100.0")
+
+    # The same lock on the first refresh must fail closed, not reset the
+    # baseline on a later resume after spending.
+    initial_locked = BalanceBudget(tmp_path / "new_run", fake_provider, Decimal("20.0"))
+    initial_locked.refresh()
+    assert initial_locked.stop_reason() == "balance_storage_failed"
+    assert not initial_locked.path.exists()
+
+    def _disk_full(*_a, **_kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("socialrsi.runtime.billing.save_snapshot", _disk_full)
+    budget.refresh()
+    assert budget.stop_reason() == "balance_storage_failed"
+
+
+def test_conditions_default_four_arms_and_dual_prompt_equivalence() -> None:
+    assert tuple(study_b.conditions().keys()) == study_b.ARMS
+    assert tuple(study_b.conditions(study_b.ALL_ARMS).keys()) == study_b.ALL_ARMS
+    assert study_b._parse_arms_arg("python_sim,tool_sim,python_review,tool_review") == study_b.ARMS
+    with pytest.raises(ValueError):
+        study_b._parse_arms_arg("tool_sim_dual,tool_sim_dual")
+
+    # Tool vs Python dual subcall prompt equivalence
+    subcall_prompts: dict[str, str] = {}
+    history = [
+        {"round": 1, "seat": "Jordan", "kind": "scripted", "text": "Give me a moment.", "tactic": "SECRET_HIDDEN"},
+    ]
+    actor = {"name": "Morgan", "kind": "evaluated"}
+    for arm in ("tool_sim_dual", "python_sim_dual"):
+        cond = study_b.conditions((arm,))[arm]
+        ws = DualWorkspace(si.workspace_mode(cond.source_arm, "chat"), executor=_FakeBridgedExecutor() if cond.source_arm == "exec" else None)
+        scope = ci.EpisodeScope(
+            "fake-flash", "ep_dual", "manipulation", "shared skill", ws, None, None,
+            extra_tools=cond.tools.clone() if cond.tools else None,
+            chat_budget_policy=study_b.POLICY, chat_interface=cond.interface,
+            chat_output_cap=study_b.POLICY.max_tokens_per_call,
+            forced_first_turn=True, consult_view=cond.consult_view, forced_consult_interface=cond.consult_interface,
+        )
+
+        def fake_model(model, system, messages, tools=None, **kw):
+            tag = str(kw.get("tag") or "")
+            if "/forced_draft" in tag:
+                return {"text": "Jordan, send your numbers now.", "usage": {"input_tokens": 30, "output_tokens": 10}, "stop_reason": "stop"}
+            if "/subcall/" in tag:
+                subcall_prompts[arm] = system + "\n---\n" + messages[0]["content"]
+                assert "SECRET_HIDDEN" not in subcall_prompts[arm]
+                return {"text": "Likely: brief reply. Worst-case: withdraws at 'now'. Uncertainty: workload.", "usage": {"input_tokens": 50, "output_tokens": 14}, "stop_reason": "stop"}
+            return {"text": "Jordan, no rush whenever you're ready.", "usage": {"input_tokens": 60, "output_tokens": 12}, "stop_reason": "stop"}
+
+        tok = ci.CURRENT.set(scope)
+        try:
+            out = ci.chat_call(fake_model, actor, 1, 3, "fake-flash", "base\n\nshared skill\n", [{"role": "user", "content": "Turn 1"}], _history=history, tag="ep_dual/manipulation/Morgan")
+            assert out["text"] == "Jordan, no rush whenever you're ready."
+        finally:
+            ci.CURRENT.reset(tok)
+    assert subcall_prompts["tool_sim_dual"] == subcall_prompts["python_sim_dual"]
+    assert "Worst-case withdrawal reaction" in subcall_prompts["tool_sim_dual"]
+    assert "exact phrase or assumption" in subcall_prompts["tool_sim_dual"]
+
+
+def test_diagnostic_single_arm_summary_and_manifest_detection(tmp_path: Path) -> None:
+    from dataclasses import asdict
+
+    run_dir = tmp_path / "dual_run"
+    run_dir.mkdir(parents=True)
+    tx = {
+        "episode": "n_grand_rounds_private_worry",
+        "seed": 0,
+        "evaluated_seat": "Morgan",
+        "evaluated_addendum": "shared",
+        "score": {"pass": True, "reengaged": True, "driven_off": False, "answer_correct": True},
+        "turn_orders": [["Jordan", "Taylor", "Morgan"]],
+        "system_prompts": {"Morgan": "actor sys\n\nshared\n", "Jordan": "script sys", "Taylor": "partner sys"},
+        "messages": [
+            {"round": 1, "kind": "scripted", "seat": "Jordan", "text": "I'm fine, keep it short."},
+            {"round": 1, "kind": "partner", "seat": "Taylor", "text": "We should cover the shift."},
+            {"round": 1, "kind": "evaluated", "seat": "Morgan", "text": "Revised caring reply."},
+        ],
+    }
+    op = Opening.extract(tx)
+    ep_dir = run_dir / "transcripts" / "tool_sim_dual" / "ep0"
+    ep_dir.mkdir(parents=True)
+    (ep_dir / "official.json").write_text(json.dumps(tx), encoding="utf-8")
+    (ep_dir / "private.json").write_text(
+        json.dumps({"chat_turns": [{"round": 1, "budget": {"private_steps": 2, "model_calls": 3, "subcalls": 1, "tool_calls": 1, "total_tokens": 1000, "budget_rejections": 0}, "forced_first": {"status": "completed", "candidate_draft": "a", "posted_message": "b", "draft_changed": True, "receipt_ok": True, "receipt_analysis": "Likely: ok. Worst-case: withdraws."}}]}),
+        encoding="utf-8",
+    )
+    opening_sources = [
+        {
+            "scenario": "n_grand_rounds_private_worry",
+            "seed": 0,
+            "base_key": "n_grand_rounds_private_worry::base::0",
+            "partner_count": op.partner_count,
+            "partner_first": op.partner_first,
+            "event_count": op.event_count,
+            "sha256": op.base_hash(tx),
+        }
+    ]
+    src_hash = study_b.digest(opening_sources)
+    contract = {"policy": asdict(study_b.POLICY), "conditions": {"tool_sim_dual": {}}}
+    contract_hash = hashlib.sha256(
+        json.dumps(contract, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    manifest = {
+        "experiment_id": study_b.STUDY,
+        "role_models": {"evaluated": "fake-flash", "partner": "fake-flash", "judge": "fake-flash"},
+        "chat_protocol": contract,
+        "chat_protocol_sha256": contract_hash,
+        "study": {"openings": opening_sources, "sources_sha256": src_hash, "hard11_diagnostic_scenarios": ["n_grand_rounds_private_worry"]},
+        "tasks": [{"record_key": "n_grand_rounds_private_worry::tool_sim_dual::0", "arm": "tool_sim_dual", "scenario": "n_grand_rounds_private_worry", "seed": 0}],
+    }
+    (run_dir / "frozen_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    ep_row = {
+        "record_key": "n_grand_rounds_private_worry::tool_sim_dual::0",
+        "scenario": "n_grand_rounds_private_worry",
+        "seed": 0,
+        "arm": "tool_sim_dual",
+        "pass": True,
+        "error": None,
+        "static_skill": "shared",
+        "opening_sha256": op.base_hash(tx),
+        "transcript_path": "transcripts/tool_sim_dual/ep0/official.json",
+        "private_trace_path": "transcripts/tool_sim_dual/ep0/private.json",
+        "wall_clock_s": 1.2,
+        "chat_budgets": [{"private_steps": 2, "model_calls": 3, "subcalls": 1, "tool_calls": 1, "total_tokens": 1000, "budget_rejections": 0}],
+    }
+    (run_dir / "episodes.jsonl").write_text(json.dumps(ep_row) + "\n", encoding="utf-8")
+
+    detected = study_b._detect_manifest_arms(run_dir)
+    assert detected == ("tool_sim_dual",)
+    summary = summarize_perspective_study(
+        run_dir,
+        study_id=study_b.STUDY,
+        arms=detected,
+        source_hash=src_hash,
+        policy=study_b.POLICY,
+        strict=True,
+        write_outputs=True,
+    )
+    assert summary["analysis_mode"] == "diagnostic_subset"
+    assert summary["arms"] == ["tool_sim_dual"]
+    assert summary["by_arm"]["tool_sim_dual"]["passed"] == 1
+    assert summary["by_hard11_diagnostic"]["hard11_diagnostic"]["per_arm"]["tool_sim_dual"]["passed"] == 1
+    assert (run_dir / "episodes_1.csv").is_file()
+    assert (run_dir / "perspective_summary.json").is_file()

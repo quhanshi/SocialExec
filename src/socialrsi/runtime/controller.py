@@ -22,7 +22,7 @@ from socialrsi.runtime.monitor import RuntimeMonitor
 from socialrsi.runtime.accounting import UsageJournal, usage_report, ACTIVE_REQUEST
 from socialrsi.runtime.billing import BalanceBudget, BudgetStop
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
-from socialrsi.runtime.storage import append_jsonl_atomic, load_completed_keys, read_jsonl, run_lock, save_snapshot, repair_jsonl_tail
+from socialrsi.runtime.storage import _is_transient_permission_error, append_jsonl_atomic, load_completed_keys, read_jsonl, run_lock, save_snapshot, repair_jsonl_tail
 
 
 def query_progress(run_dir: Path) -> dict:
@@ -182,8 +182,12 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                     "usage": journal.snapshot(),
                     "active_status": monitor.active_status(snapshot.get("active_keys",[]))}
             if force or now-last_write >= 1:
-                save_snapshot(run_dir / "progress.json", live)
-                last_write = now
+                try:
+                    save_snapshot(run_dir / "progress.json", live)
+                    last_write = now
+                except OSError as exc:
+                    if force or not _is_transient_permission_error(exc):
+                        raise
 
         def wrapped(item):
             task = item["task"]
@@ -256,5 +260,8 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
             snapshot = {**initial, "completed": len(load_completed_keys(out))-resumed,
                         "active": 0, "active_keys": [], "elapsed_s": time.time()-started}
             snapshot["pending"] = len(tasks)-resumed-snapshot["completed"]
-            publish(snapshot, state="interrupted", force=True)
+            try:
+                publish(snapshot, state="interrupted", force=True)
+            except OSError:
+                pass
             raise

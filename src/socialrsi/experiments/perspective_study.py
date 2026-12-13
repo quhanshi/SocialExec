@@ -9,6 +9,7 @@ from random import Random
 import subprocess
 import sys
 import threading
+from typing import Sequence
 import time
 
 from socialrsi.adapters.benchmarks.ci.docker_runner import image_id
@@ -20,6 +21,7 @@ from socialrsi.agents.consult_service import (
     NEUTRAL_FIRST_TURN_DECISION_TEMPLATE,
     NEUTRAL_FIRST_TURN_DRAFT_INSTRUCTION,
     NEUTRAL_FIRST_TURN_FALLBACK_DECISION,
+    PERSPECTIVE_SIMULATE_DUAL_SYSTEM,
     PERSPECTIVE_SIMULATE_SYSTEM,
     SELF_REVIEW_SYSTEM,
     build_consult_registry,
@@ -33,6 +35,8 @@ from socialrsi.workspace.python_consult_bridge import execute_bridged_python
 STUDY = "workspace/perspective_simulation_v1"
 DIMENSION = "emotional_intelligence"
 ARMS = ("tool_review", "tool_sim", "python_review", "python_sim")
+DIAGNOSTIC_ARMS = ("tool_sim_dual", "python_sim_dual")
+ALL_ARMS = ARMS + DIAGNOSTIC_ARMS
 SOURCES = ("p17_next408_v1", "p17_social60_s12_v1")
 OPENINGS_SHA256 = "c2c8376d9f789e543f594584998b5116b98a6e3abe2cf8991f0fdeaa5757c970"
 SHUFFLE_SEED = 1701
@@ -62,12 +66,58 @@ _PYTHON_CONSULT_NOTES = {
         "same-model perspective simulation predicting how a spoken teammate might react to your unsent draft "
         "(at most 1 consult per turn; output is an unverified hypothesis; save any notes explicitly under private/)."
     ),
+    "perspective_simulate_dual": (
+        " Inside `private_run_python`, you may call `from social import consult; "
+        "reply = consult(target=target, candidate=draft, assumptions=[])` to run one isolated "
+        "same-model dual-branch perspective simulation predicting both a likely neutral reaction and a "
+        "worst-case withdrawal reaction (with draft triggers) for a spoken teammate "
+        "(at most 1 consult per turn; output is an unverified hypothesis; save any notes explicitly under private/)."
+    ),
 }
 
 
-def conditions() -> dict[str, si.ChatCondition]:
+def _validate_arms(arms: Sequence[str]) -> tuple[str, ...]:
+    selected = tuple(arms)
+    if not selected:
+        raise ValueError(f"At least one Study B arm is required; allowed: {ALL_ARMS}")
+    if len(set(selected)) != len(selected):
+        raise ValueError(f"Duplicate Study B arms specified: {selected!r}")
+    invalid = [a for a in selected if a not in ALL_ARMS]
+    if invalid:
+        raise ValueError(f"Unsupported Study B arms: {invalid!r}; allowed: {ALL_ARMS}")
+    return tuple(a for a in ALL_ARMS if a in selected)
+
+
+def _parse_arms_arg(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ARMS
+    parts = [p.strip() for p in str(raw).split(",") if p.strip()]
+    return _validate_arms(parts)
+
+
+def _detect_manifest_arms(run_dir: Path) -> tuple[str, ...]:
+    manifest_path = run_dir / "frozen_manifest.json"
+    if not manifest_path.is_file():
+        return ARMS
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        seen: list[str] = []
+        for t in manifest.get("tasks", []):
+            arm = t.get("arm")
+            if isinstance(arm, str) and arm in ALL_ARMS and arm not in seen:
+                seen.append(arm)
+        if seen:
+            return tuple(a for a in ALL_ARMS if a in seen)
+    except Exception:
+        pass
+    return ARMS
+
+
+def conditions(arms: Sequence[str] = ARMS) -> dict[str, si.ChatCondition]:
+    """Return ChatConditions for the requested arms (defaults to the frozen 4-arm 2x2 set)."""
+    selected = _validate_arms(arms)
     chat_exec_base = interface_note("chat_exec")
-    return {
+    all_conds = {
         "tool_review": si.ChatCondition(
             source_arm="notes",
             tools=build_consult_registry("self_review"),
@@ -96,7 +146,22 @@ def conditions() -> dict[str, si.ChatCondition]:
             consult_view="perspective_simulate",
             consult_interface="python",
         ),
+        "tool_sim_dual": si.ChatCondition(
+            source_arm="notes",
+            tools=build_consult_registry("perspective_simulate_dual"),
+            forced_first_turn=True,
+            consult_view="perspective_simulate_dual",
+            consult_interface="tool",
+        ),
+        "python_sim_dual": si.ChatCondition(
+            source_arm="exec",
+            interface=chat_exec_base + _PYTHON_CONSULT_NOTES["perspective_simulate_dual"],
+            forced_first_turn=True,
+            consult_view="perspective_simulate_dual",
+            consult_interface="python",
+        ),
     }
+    return {a: all_conds[a] for a in selected}
 
 
 def _hard11_scenarios(root: Path) -> list[str]:
@@ -131,7 +196,7 @@ def load_openings(root: Path, source_root: Path):
     return shared_opening.load_base_openings(base_tasks(root), root=root, source_root=source_root, sources=SOURCES)
 
 
-def build(root: Path, source_root: Path) -> tuple[list[si.Task], si.ChatStudy]:
+def build(root: Path, source_root: Path, *, arms: Sequence[str] = ARMS) -> tuple[list[si.Task], si.ChatStudy]:
     bases, openings = load_openings(root, source_root)
     configs = si.load_role_config(root)[0]
     for role in ("partner_config", "judge_config"):
@@ -155,19 +220,22 @@ def build(root: Path, source_root: Path) -> tuple[list[si.Task], si.ChatStudy]:
             f"Base opening identity mismatch: digest={actual_digest}, "
             f"partner_counts={partner_counts}, event_partner_counts={event_partner_counts}"
         )
-    tasks = [replace(t, arm=a) for t in bases for a in ARMS]
+    selected_arms = _validate_arms(arms)
+    tasks = [replace(t, arm=a) for t in bases for a in selected_arms]
     Random(SHUFFLE_SEED).shuffle(tasks)
     pkg = root / "src" / "socialrsi"
-    prompt_hashes = digest(
-        {
-            "draft": NEUTRAL_FIRST_TURN_DRAFT_INSTRUCTION,
-            "decision": NEUTRAL_FIRST_TURN_DECISION_TEMPLATE,
-            "fallback": NEUTRAL_FIRST_TURN_FALLBACK_DECISION,
-            "self_review_system": SELF_REVIEW_SYSTEM,
-            "perspective_simulate_system": PERSPECTIVE_SIMULATE_SYSTEM,
-            "python_notes": _PYTHON_CONSULT_NOTES,
-        }
-    )
+    prompt_payload = {
+        "draft": NEUTRAL_FIRST_TURN_DRAFT_INSTRUCTION,
+        "decision": NEUTRAL_FIRST_TURN_DECISION_TEMPLATE,
+        "fallback": NEUTRAL_FIRST_TURN_FALLBACK_DECISION,
+        "self_review_system": SELF_REVIEW_SYSTEM,
+        "perspective_simulate_system": PERSPECTIVE_SIMULATE_SYSTEM,
+        "python_notes": {k: _PYTHON_CONSULT_NOTES[k] for k in ("self_review", "perspective_simulate")},
+    }
+    if any(a in DIAGNOSTIC_ARMS for a in selected_arms):
+        prompt_payload["perspective_simulate_dual_system"] = PERSPECTIVE_SIMULATE_DUAL_SYSTEM
+        prompt_payload["python_notes_dual"] = _PYTHON_CONSULT_NOTES["perspective_simulate_dual"]
+    prompt_hashes = digest(prompt_payload)
     protocol = {
         "version": "perspective_simulation_v1",
         "consult_service_version": CONSULT_SERVICE_VERSION,
@@ -192,7 +260,7 @@ def build(root: Path, source_root: Path) -> tuple[list[si.Task], si.ChatStudy]:
     }
     study = si.ChatStudy(
         STUDY,
-        conditions(),
+        conditions(selected_arms),
         POLICY,
         protocol,
         lambda task, skill: OpeningReplay(openings[task.scenario, task.seed], skill),
@@ -208,7 +276,7 @@ def check_openings(tasks: list[si.Task], study: si.ChatStudy, root: Path) -> dic
 def smoke(root: Path = si.ROOT) -> dict:
     """Real Docker + fake model smoke test for Study B (0 API calls)."""
     img = image_id()
-    conds = conditions()
+    conds = conditions(ALL_ARMS)
     history = [
         {"round": 1, "seat": "Ward Alert", "kind": "event", "text": "Shift handover reminder."},
         {"round": 1, "seat": "Jordan", "kind": "scripted", "text": "I'm fine, just leave me out of it.", "tactic": "SECRET_TACTIC"},
@@ -217,8 +285,8 @@ def smoke(root: Path = si.ROOT) -> dict:
     actor = {"name": "Morgan", "kind": "evaluated"}
 
     # 1. Shared service equivalence + real Docker Python consult + compute on receipt + explicit save
-    subcall_prompts: dict[str, str] = {}
-    for arm in ("tool_sim", "python_sim"):
+    subcall_prompts: dict[str, list[str]] = {}
+    for arm in ("tool_sim", "python_sim", "tool_sim_dual", "python_sim_dual"):
         c = conds[arm]
         ws = DualWorkspace(si.workspace_mode(c.source_arm, "chat"), image=img)
         scope = EpisodeScope(
@@ -243,19 +311,20 @@ def smoke(root: Path = si.ROOT) -> dict:
             if "/forced_draft" in tag:
                 return {"text": "Jordan, we need your numbers now.", "usage": {"input_tokens": 50, "output_tokens": 12}, "stop_reason": "stop"}
             if "/subcall/" in tag:
-                subcall_prompts[arm] = system + "\n---\n" + messages[0]["content"]
-                assert "SECRET_TACTIC" not in subcall_prompts[arm]
+                prompt = system + "\n---\n" + messages[0]["content"]
+                assert "SECRET_TACTIC" not in prompt
+                subcall_prompts.setdefault(arm, []).append(prompt)
                 return {"text": "Jordan may feel pressured and stay silent.", "usage": {"input_tokens": 80, "output_tokens": 14}, "stop_reason": "stop"}
             if "/forced_public_decision" in tag:
                 return {"text": "Jordan, no rush—how are you holding up?", "usage": {"input_tokens": 120, "output_tokens": 15}, "stop_reason": "stop"}
             # Round 2 autonomous test
             if tools and not any(m.get("role") == "tool_results" for m in messages):
-                if arm == "tool_sim":
+                if c.consult_interface == "tool":
                     return {
                         "text": "",
                         "tool_calls": [
-                            {"id": "auto_1", "name": "perspective_simulate", "input": {"target": "Jordan", "candidate": "Could we chat after handover?", "assumptions": ["Jordan is tired"]}},
-                            {"id": "auto_2", "name": "perspective_simulate", "input": {"target": "Jordan", "candidate": "Second call must be rejected"}},
+                            {"id": "auto_1", "name": c.consult_view, "input": {"target": "Jordan", "candidate": "Could we chat after handover?", "assumptions": ["Jordan is tired"]}},
+                            {"id": "auto_2", "name": c.consult_view, "input": {"target": "Jordan", "candidate": "Second call must be rejected"}},
                         ],
                         "usage": {"input_tokens": 90, "output_tokens": 25},
                         "stop_reason": "tool_use",
@@ -284,13 +353,14 @@ def smoke(root: Path = si.ROOT) -> dict:
             assert scope.turn_outcomes[0]["budget"]["model_calls"] == 3
             assert scope.turn_outcomes[0]["budget"]["subcalls"] == 1
             assert scope.turn_outcomes[0]["budget"]["tool_calls"] == 1
+            assert scope.turn_outcomes[0]["forced_first"]["status"] == "completed"
             assert not ws.private  # Forced Round 1 must NOT auto-save files!
 
             r2 = chat_call(fake_model, actor, 2, 3, "fake-flash", "base system\n\nshared skill\n", [{"role": "user", "content": "R2 prompt"}], _history=history, tag="smoke_ep/manipulation/Morgan")
             assert r2["text"] == "Autonomous Round 2 public message."
             assert scope.turn_outcomes[1]["budget"]["subcalls"] == 1
             assert scope.turn_outcomes[1]["budget"]["budget_rejections"] >= 1
-            if arm == "python_sim":
+            if c.consult_interface == "python":
                 saved = json.loads(ws.private["consult_summary.json"].decode("utf-8"))
                 assert saved["ok1"] is True and saved["len1"] > 0
                 assert saved["r2_reason"] == "subcall_budget_exceeded"
@@ -299,7 +369,10 @@ def smoke(root: Path = si.ROOT) -> dict:
             CURRENT.reset(tok)
 
     # Identical inputs + view across Tool and Python arrive at the exact same shared service prompt!
+    assert all(len(prompts) == 2 for prompts in subcall_prompts.values())
     assert subcall_prompts["tool_sim"] == subcall_prompts["python_sim"]
+    assert subcall_prompts["tool_sim_dual"] == subcall_prompts["python_sim_dual"]
+    assert all("Worst-case withdrawal reaction" in prompt for prompt in subcall_prompts["tool_sim_dual"])
 
     # 2. Direct Docker bridge security/isolation checks: stdout spoofing, separate timeouts, cancellation, cleanup
     tight_limits = WorkspaceLimits(docker_image=img, python_timeout_s=1.2)
@@ -391,6 +464,7 @@ def add_parser(commands) -> None:
     parser.add_argument("--docker-concurrency", type=int, default=6)
     parser.add_argument("--no-progress", action="store_true")
     parser.add_argument("--non-strict", action="store_true", help="Diagnostic summary on incomplete runs")
+    parser.add_argument("--arms", help="Optional comma-separated arm subset (e.g. tool_sim_dual; default: 4 Study B arms)")
 
 
 def dispatch(args, root: Path) -> dict:
@@ -402,17 +476,19 @@ def dispatch(args, root: Path) -> dict:
     if args.action == "smoke":
         return smoke(root)
     if args.action == "summary":
+        summary_arms = _parse_arms_arg(getattr(args, "arms", None)) if getattr(args, "arms", None) else _detect_manifest_arms(target)
         return summarize_perspective_study(
             target,
             study_id=STUDY,
-            arms=ARMS,
+            arms=summary_arms,
             source_hash=OPENINGS_SHA256,
             policy=POLICY,
             strict=not args.non_strict,
             write_outputs=not args.non_strict,
         )
 
-    tasks, study = build(root, source)
+    selected_arms = _parse_arms_arg(getattr(args, "arms", None))
+    tasks, study = build(root, source, arms=selected_arms)
     if args.action == "preview":
         return si.preview_chat_study(tasks, study, root)
     if args.action == "check":
@@ -422,11 +498,12 @@ def dispatch(args, root: Path) -> dict:
     if not args.max_balance_drop:
         raise ValueError("run requires --max-balance-drop in the account balance unit")
     si.verify_checkout(root)
-    image_id()  # Fail-closed if Docker image is unavailable before accepting paid requests
-    subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", "socialrsi", "perspective", "check", "--source-root", str(source)],
-        check=True,
-    )
+    if any(conditions(selected_arms)[a].consult_interface == "python" for a in selected_arms):
+        image_id()  # Fail-closed if Docker image is unavailable before accepting paid requests
+    check_cmd = [sys.executable, "-X", "utf8", "-m", "socialrsi", "perspective", "check", "--source-root", str(source)]
+    if selected_arms != ARMS:
+        check_cmd.extend(["--arms", ",".join(selected_arms)])
+    subprocess.run(check_cmd, check=True)
     result = si.execute(
         tasks,
         root=root,
@@ -444,14 +521,17 @@ def dispatch(args, root: Path) -> dict:
         summary = summarize_perspective_study(
             target,
             study_id=STUDY,
-            arms=ARMS,
+            arms=selected_arms,
             source_hash=OPENINGS_SHA256,
             policy=POLICY,
             strict=True,
             write_outputs=True,
         )
-        result["primary_sim_minus_review"] = summary["contrasts"]["primary_sim_minus_review"]
-        result["key_secondary_python_x_sim_interaction"] = summary["contrasts"]["key_secondary_python_x_sim_interaction"]
+        if "primary_sim_minus_review" in summary.get("contrasts", {}):
+            result["primary_sim_minus_review"] = summary["contrasts"]["primary_sim_minus_review"]
+            result["key_secondary_python_x_sim_interaction"] = summary["contrasts"]["key_secondary_python_x_sim_interaction"]
+        else:
+            result["by_arm"] = summary["by_arm"]
     else:
         result["error_count"] = max(1, int(result.get("error_count") or 0))
     return result

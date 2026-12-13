@@ -11,7 +11,7 @@ from typing import Any, Callable, Literal, Sequence
 
 from socialrsi.agents.registry import RegisteredTool, ToolContext, ToolRegistry
 
-ConsultView = Literal["self_review", "perspective_simulate"]
+ConsultView = Literal["self_review", "perspective_simulate", "perspective_simulate_dual"]
 
 CONSULT_SERVICE_VERSION = "perspective_consult_v1"
 MAX_CANDIDATE_CHARS = 4000
@@ -60,9 +60,22 @@ PERSPECTIVE_SIMULATE_SYSTEM = (
     "unverified speculation, never as ground truth, never assume hidden private facts, and never output tool calls."
 )
 
+PERSPECTIVE_SIMULATE_DUAL_SYSTEM = (
+    "You are performing an isolated same-model dual-branch perspective simulation from the named target teammate's perspective. "
+    "You see ONLY public channel history, the named target teammate, one unsent candidate message, "
+    "and explicitly labeled speculative assumptions. "
+    "Provide three concise parts (at most 140 words total): "
+    "(1) Likely reaction: one sentence on the most plausible neutral response and engagement level; "
+    "(2) Worst-case withdrawal reaction: 2-3 sentences on how the target could feel pressured, dismissed, or withdraw, "
+    "citing the exact phrase or assumption in the draft that triggers it; "
+    "(3) Remaining uncertainty: one sentence. "
+    "Treat every point as unverified speculation, never as ground truth, never assume hidden private facts, and never output tool calls."
+)
+
 _VIEW_TOOL_NAMES: dict[ConsultView, str] = {
     "self_review": "self_review",
     "perspective_simulate": "perspective_simulate",
+    "perspective_simulate_dual": "perspective_simulate_dual",
 }
 
 
@@ -178,6 +191,19 @@ def run_consult_service(
             f"Review this draft from {actor_seat}'s perspective: list key risks for {target_seat}'s "
             f"engagement, brief rationale, and remaining uncertainty (<= {MAX_ANALYSIS_WORDS} words)."
         )
+    elif view == "perspective_simulate_dual":
+        sub_system = PERSPECTIVE_SIMULATE_DUAL_SYSTEM
+        sub_prompt = (
+            f"Current actor: {actor_seat} (round {round_no}/{max_rounds})\n"
+            f"Target teammate to simulate: {target_seat}\n\n"
+            f"Public conversation so far:\n{history_block}\n\n"
+            f"Unsent candidate message from {actor_seat}:\n{candidate_text}\n\n"
+            f"Explicitly labeled speculative assumptions:\n{assumptions_block}\n\n"
+            f"Simulate two branches from {target_seat}'s perspective (<= {MAX_ANALYSIS_WORDS} words total): "
+            f"(1) Likely neutral reaction (1 sentence); "
+            f"(2) Worst-case withdrawal reaction and the exact phrase or assumption in the draft that triggers it (2-3 sentences); "
+            f"(3) Remaining uncertainty (1 sentence)."
+        )
     else:
         sub_system = PERSPECTIVE_SIMULATE_SYSTEM
         sub_prompt = (
@@ -241,6 +267,13 @@ def build_consult_tool_definition(view: ConsultView) -> dict[str, Any]:
             "actor perspective with respect to a named public teammate. Uses only public channel "
             "history and optional speculative assumptions. Never sends messages or modifies state."
         )
+    elif view == "perspective_simulate_dual":
+        desc = (
+            "Run one isolated same-model dual-branch perspective simulation predicting both a likely neutral "
+            "reaction and a worst-case withdrawal reaction (with exact draft triggers) for a named public teammate. "
+            "Uses only public channel history and optional speculative assumptions. Output is an unverified hypothesis; "
+            "never sends messages or modifies state."
+        )
     else:
         desc = (
             "Run one isolated same-model perspective simulation predicting how a named public teammate "
@@ -285,6 +318,12 @@ def make_consult_tool(
             "Optional PRIVATE self-review tool: `self_review(target, candidate, assumptions=[])` "
             "runs one isolated same-model actor-perspective critique of your unsent draft for a "
             "spoken teammate. Its output is an unverified hypothesis (at most 1 consult per turn)."
+        )
+    elif view == "perspective_simulate_dual":
+        note = (
+            "Optional PRIVATE dual perspective-simulation tool: `perspective_simulate_dual(target, candidate, assumptions=[])` "
+            "runs one isolated same-model simulation predicting both a likely neutral reaction and a worst-case withdrawal "
+            "reaction (with draft triggers) for a spoken teammate. Its output is an unverified hypothesis (at most 1 consult per turn)."
         )
     else:
         note = (

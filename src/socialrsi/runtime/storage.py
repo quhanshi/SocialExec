@@ -6,18 +6,54 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
+from typing import Callable, TypeVar
 import uuid
 
 _APPEND_LOCK = threading.RLock()
+_SNAPSHOT_LOCK = threading.RLock()
+_TRANSIENT_WINERRORS = (5, 32)
+_T = TypeVar("_T")
+
+
+def _is_transient_permission_error(exc: BaseException) -> bool:
+    winerror = getattr(exc, "winerror", None)
+    if winerror is not None:
+        return winerror in _TRANSIENT_WINERRORS
+    if os.name == "nt":
+        return isinstance(exc, PermissionError)
+    return False
+
+
+def _retry_transient_io(
+    fn: Callable[[], _T],
+    *,
+    attempts: int = 12,
+    base_delay_s: float = 0.02,
+    max_delay_s: float = 0.5,
+) -> _T:
+    """Retry transient Windows file-lock errors (WinError 5/32) with capped backoff (~4.1s total)."""
+    for attempt in range(max(1, attempts)):
+        try:
+            return fn()
+        except OSError as exc:
+            if attempt >= attempts - 1 or not _is_transient_permission_error(exc):
+                raise
+            delay = min(max_delay_s, base_delay_s * ((attempt + 1) ** 2))
+            time.sleep(delay)
+    raise RuntimeError("Unreachable")
 
 
 def append_jsonl_atomic(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
-    with _APPEND_LOCK, path.open("a", encoding="utf-8") as f:
-        f.write(line)
-        f.flush()
-        os.fsync(f.fileno())
+    with _APPEND_LOCK:
+        # Retry only opening the file so a transient lock never duplicates a written line.
+        f = _retry_transient_io(lambda: path.open("a", encoding="utf-8"))
+        with f:
+            f.write(line)
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def read_jsonl(path: Path):
@@ -50,9 +86,13 @@ def save_snapshot(path: Path, value: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        with _SNAPSHOT_LOCK:
+            _retry_transient_io(lambda: os.replace(tmp, path))
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 @contextmanager

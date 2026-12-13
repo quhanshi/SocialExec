@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import json
 import hashlib
+import logging
 import math
 from pathlib import Path
 import threading
@@ -19,7 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from socialrsi.runtime.storage import save_snapshot, append_jsonl_atomic
+from socialrsi.runtime.storage import _is_transient_permission_error, save_snapshot, append_jsonl_atomic
 
 
 class BudgetStop(RuntimeError):
@@ -164,6 +165,7 @@ class BalanceBudget:
         self.unit=None
         self.mode=None
         self.quota=None
+        self._baseline_persisted=False
         if self.path.exists():
             old=json.loads(self.path.read_text(encoding="utf-8"))
             if old["source_id"] != self.source_id:
@@ -171,6 +173,7 @@ class BalanceBudget:
             self.initial=number(old["initial"])
             self.low=number(old["lowest"])
             self.unit=old["unit"]
+            self._baseline_persisted=True
 
     def snapshot(self):
         with self.lock:
@@ -202,12 +205,23 @@ class BalanceBudget:
                 if self.remaining<=0:
                     self.reason=self.reason or "account_balance_exhausted"
                 snap=self.snapshot()
-                save_snapshot(self.path,snap)
-                append_jsonl_atomic(self.path.with_name("balance_history.jsonl"),snap)
         except Exception as exc:
             with self.lock:
                 self.error=str(exc)[:300]
                 self.reason=self.reason or "balance_query_failed"
+            return
+        try:
+            save_snapshot(self.path,snap)
+            self._baseline_persisted=True
+            append_jsonl_atomic(self.path.with_name("balance_history.jsonl"),snap)
+        except OSError as exc:
+            # Do not permit paid requests without a durable initial balance.
+            # Subsequent transient locks affect telemetry, not provider verification.
+            if not self._baseline_persisted or not _is_transient_permission_error(exc):
+                with self.lock:
+                    self.error=str(exc)[:300]
+                    self.reason=self.reason or "balance_storage_failed"
+            logging.getLogger(__name__).warning("Could not persist balance telemetry: %s", type(exc).__name__)
 
     def stop_reason(self):
         with self.lock:

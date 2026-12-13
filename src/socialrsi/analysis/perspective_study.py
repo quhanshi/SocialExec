@@ -10,6 +10,7 @@ import csv
 from dataclasses import asdict
 import hashlib
 import json
+import random
 from pathlib import Path
 import re
 from statistics import fmean
@@ -95,6 +96,80 @@ def compute_2x2_contrasts(
         "python_review_minus_tool_review": _pair_compare("python_review", "tool_review"),
         "python_sim_minus_tool_sim": _pair_compare("python_sim", "tool_sim"),
     }
+
+
+def compute_pairwise_contrasts(
+    complete_groups: dict[tuple[str, int, int], dict[str, bool]],
+    arms: Sequence[str],
+    *,
+    bootstrap_seed: int = 1701,
+    n_boot: int = 10000,
+) -> dict[str, Any]:
+    """Scenario-clustered paired contrasts for diagnostic arm subsets (2+ arms, non-2x2)."""
+    arm_list = list(arms)
+    if len(arm_list) < 2 or not complete_groups:
+        return {}
+    by_scenario: dict[str, list[dict[str, bool]]] = defaultdict(list)
+    for (scen, _seed, _pc), outcomes in sorted(complete_groups.items()):
+        by_scenario[scen].append(outcomes)
+    scenarios = sorted(by_scenario)
+    rng = random.Random(bootstrap_seed)
+    boot_indices = [
+        [rng.randrange(len(scenarios)) for _ in range(len(scenarios))]
+        for _ in range(n_boot)
+    ]
+
+    def _pair_compare(left: str, right: str) -> dict[str, Any]:
+        per_scen: list[list[float]] = []
+        both_pass = left_only = right_only = both_fail = 0
+        for s in scenarios:
+            vals = []
+            for g in by_scenario[s]:
+                lv, rv = bool(g[left]), bool(g[right])
+                vals.append(float(int(lv) - int(rv)))
+                if lv and rv:
+                    both_pass += 1
+                elif lv and not rv:
+                    left_only += 1
+                elif not lv and rv:
+                    right_only += 1
+                else:
+                    both_fail += 1
+            per_scen.append(vals)
+        flat = [v for chunk in per_scen for v in chunk]
+        point = sum(flat) / len(flat)
+        boot_vals = []
+        for idxs in boot_indices:
+            sample = [v for idx in idxs for v in per_scen[idx]]
+            boot_vals.append(sum(sample) / len(sample))
+        boot_vals.sort()
+        lo = boot_vals[int(0.025 * (n_boot - 1))]
+        hi = boot_vals[int(0.975 * (n_boot - 1))]
+        loo = []
+        if len(scenarios) > 1:
+            for drop in range(len(scenarios)):
+                kept = [v for idx, chunk in enumerate(per_scen) if idx != drop for v in chunk]
+                loo.append(sum(kept) / len(kept))
+        return {
+            "point_pp": round(point * 100.0, 3),
+            "ci95_pp": [round(lo * 100.0, 3), round(hi * 100.0, 3)],
+            "loo_min_pp": round(min(loo) * 100.0, 3) if loo else None,
+            "loo_max_pp": round(max(loo) * 100.0, 3) if loo else None,
+            "n_openings": len(flat),
+            "n_scenarios": len(scenarios),
+            "paired_counts": {
+                "both_pass": both_pass,
+                f"{left}_only": left_only,
+                f"{right}_only": right_only,
+                "both_fail": both_fail,
+            },
+        }
+
+    out: dict[str, Any] = {}
+    for i, right in enumerate(arm_list):
+        for left in arm_list[i + 1 :]:
+            out[f"{left}_minus_{right}"] = _pair_compare(left, right)
+    return out
 
 
 def _load_balance_drawdown(directory: Path) -> dict[str, Any] | None:
@@ -519,31 +594,52 @@ def summarize_perspective_study(
         raise ValueError("Different static skills between episodes")
 
     complete_groups = {k: v for k, v in groups.items() if set(v) == set(arms)}
+    is_standard_2x2 = tuple(arms) == DEFAULT_ARMS
+
+    def _subset_contrasts(sub: dict[tuple[str, int, int], dict[str, bool]]) -> dict[str, Any]:
+        if not sub:
+            return {}
+        if is_standard_2x2:
+            return compute_2x2_contrasts(sub, bootstrap_seed=bootstrap_seed, n_boot=n_boot)
+        out: dict[str, Any] = {
+            "per_arm": {
+                a: {
+                    "passed": sum(int(bool(g[a])) for g in sub.values()),
+                    "n": len(sub),
+                    "pass_rate": round(sum(int(bool(g[a])) for g in sub.values()) / len(sub), 4),
+                }
+                for a in arms
+            }
+        }
+        if len(arms) >= 2:
+            out["pairwise"] = compute_pairwise_contrasts(sub, arms, bootstrap_seed=bootstrap_seed, n_boot=n_boot)
+        return out
+
     contrasts = (
         compute_2x2_contrasts(complete_groups, bootstrap_seed=bootstrap_seed, n_boot=n_boot)
-        if complete_groups
-        else {}
+        if (is_standard_2x2 and complete_groups)
+        else compute_pairwise_contrasts(complete_groups, arms, bootstrap_seed=bootstrap_seed, n_boot=n_boot)
     )
 
     by_seed = {}
     for s in (0, 1, 2):
         sub = {k: v for k, v in complete_groups.items() if k[1] == s}
-        by_seed[str(s)] = compute_2x2_contrasts(sub, bootstrap_seed=bootstrap_seed, n_boot=n_boot) if sub else {}
+        by_seed[str(s)] = _subset_contrasts(sub)
 
     by_partner_count = {}
     for pc in (0, 1, 2):
         sub = {k: v for k, v in complete_groups.items() if k[2] == pc}
-        by_partner_count[str(pc)] = compute_2x2_contrasts(sub, bootstrap_seed=bootstrap_seed, n_boot=n_boot) if sub else {}
+        by_partner_count[str(pc)] = _subset_contrasts(sub)
 
     by_partner_first = {}
     for pf in (False, True):
         sub = {k: v for k, v in complete_groups.items() if (k[2] > 0) == pf}
-        by_partner_first[str(pf)] = compute_2x2_contrasts(sub, bootstrap_seed=bootstrap_seed, n_boot=n_boot) if sub else {}
+        by_partner_first[str(pf)] = _subset_contrasts(sub)
 
     by_hard11 = {}
     for label, flag in (("hard11_diagnostic", True), ("other9_diagnostic", False)):
         sub = {k: v for k, v in complete_groups.items() if (k[0] in hard11_set) == flag}
-        by_hard11[label] = compute_2x2_contrasts(sub, bootstrap_seed=bootstrap_seed, n_boot=n_boot) if sub else {}
+        by_hard11[label] = _subset_contrasts(sub)
 
     arm_summaries = {}
     for arm in arms:
@@ -567,36 +663,48 @@ def summarize_perspective_study(
             "reengaged_exact_overlap_with_pass": bool(re_known > 0 and re_eq == re_known),
         }
 
-    # Build 60-row paired CSV table
+    # Build 60-row paired CSV table (2x2 standard schema or generic arm-subset schema)
     paired_rows_csv: list[dict[str, Any]] = []
     for k in sorted(complete_groups):
         scen, seed, pc = k
         g = complete_groups[k]
-        tr, ts, pr, ps = int(g["tool_review"]), int(g["tool_sim"]), int(g["python_review"]), int(g["python_sim"])
         info = opening_info[(scen, seed)]
-        paired_rows_csv.append(
-            {
-                "scenario": scen,
-                "seed": seed,
-                "partner_first": int(info["partner_first"]),
-                "partner_count": pc,
-                "event_count": info["event_count"],
-                "hard11": int(info["hard11"]),
-                "opening_sha256": info["opening_sha256"],
-                "TR": tr,
-                "TS": ts,
-                "PR": pr,
-                "PS": ps,
-                "sim_minus_review": round(((ts - tr) + (ps - pr)) / 2.0, 4),
-                "python_x_sim_interaction": (ps - pr) - (ts - tr),
-                "python_minus_tool": round(((pr - tr) + (ps - ts)) / 2.0, 4),
-                "tool_sim_minus_review": ts - tr,
-                "python_sim_minus_review": ps - pr,
-            }
-        )
+        base_row: dict[str, Any] = {
+            "scenario": scen,
+            "seed": seed,
+            "partner_first": int(info["partner_first"]),
+            "partner_count": pc,
+            "event_count": info["event_count"],
+            "hard11": int(info["hard11"]),
+            "opening_sha256": info["opening_sha256"],
+        }
+        if is_standard_2x2:
+            tr, ts, pr, ps = int(g["tool_review"]), int(g["tool_sim"]), int(g["python_review"]), int(g["python_sim"])
+            base_row.update(
+                {
+                    "TR": tr,
+                    "TS": ts,
+                    "PR": pr,
+                    "PS": ps,
+                    "sim_minus_review": round(((ts - tr) + (ps - pr)) / 2.0, 4),
+                    "python_x_sim_interaction": (ps - pr) - (ts - tr),
+                    "python_minus_tool": round(((pr - tr) + (ps - ts)) / 2.0, 4),
+                    "tool_sim_minus_review": ts - tr,
+                    "python_sim_minus_review": ps - pr,
+                }
+            )
+            paired_rows_csv.append(base_row)
+        elif len(arms) >= 2:
+            for a in arms:
+                base_row[a] = int(g[a])
+            if len(arms) == 2:
+                base_row[f"{arms[1]}_minus_{arms[0]}"] = int(g[arms[1]]) - int(g[arms[0]])
+            paired_rows_csv.append(base_row)
 
     result: dict[str, Any] = {
         "experiment": study_id,
+        "arms": list(arms),
+        "analysis_mode": "standard_2x2" if is_standard_2x2 else "diagnostic_subset",
         "strict": strict,
         "complete": len(missing_keys) == 0 and len(complete_groups) == len(sources),
         "expected_episodes": len(expected),
@@ -630,7 +738,8 @@ def summarize_perspective_study(
                 w.writeheader()
                 w.writerows(paired_rows_csv)
         if episode_rows_csv:
-            with (directory / "episodes_240.csv").open("w", encoding="utf-8", newline="") as f:
+            ep_csv_name = "episodes_240.csv" if is_standard_2x2 else f"episodes_{len(expected)}.csv"
+            with (directory / ep_csv_name).open("w", encoding="utf-8", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=list(episode_rows_csv[0].keys()))
                 w.writeheader()
                 w.writerows(episode_rows_csv)
