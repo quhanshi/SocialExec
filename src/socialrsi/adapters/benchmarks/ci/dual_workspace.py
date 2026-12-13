@@ -20,7 +20,7 @@ from socialrsi.runtime.accounting import activity, diagnostic_error
 from socialrsi.workspace.errors import WorkspaceValidationError
 from socialrsi.workspace.paths import digest, is_unsafe_windows_segment, safe_path
 from socialrsi.workspace.sandbox import PrivatePythonExecutor
-from socialrsi.workspace.store import CheckReceipt, StagedFile
+from socialrsi.workspace.store import CheckReceipt, EpisodeWorkspaceStore, StagedFile
 
 MAX_IMPORT_FILES = 128
 MAX_IMPORT_FILE = 512 * 1024
@@ -274,7 +274,7 @@ class DualWorkspace:
     image: str = "socialexec-ci:py312"
     semaphore: Any = None
     limits: WorkspaceLimits | None = None
-    private: dict[str, bytes] = field(default_factory=dict)
+    _private_store: EpisodeWorkspaceStore = field(init=False, repr=False)
     imported: dict[str, bytes] = field(default_factory=dict)
     selected: set[str] = field(default_factory=set)
     staged: dict[str, StagedFile] = field(default_factory=dict)
@@ -301,10 +301,23 @@ class DualWorkspace:
             max_tool_output_chars=base.max_tool_output_chars,
             python_timeout_s=base.python_timeout_s,
         )
+        self._private_store = EpisodeWorkspaceStore(
+            persist_across_turns=True,
+            limits=self.budget,
+        )
         if self.mode in (*EXEC_MODES, "chat_exec") and self.executor is None:
             self.executor = PrivateExecutor(self.budget)
         if self.mode in OBSERVED_MODES:
             self.observations = Observations()
+
+    @property
+    def private(self) -> dict[str, bytes]:
+        """Single source of truth backed by EpisodeWorkspaceStore."""
+        return self._private_store.files
+
+    @private.setter
+    def private(self, value: dict[str, bytes]) -> None:
+        self._private_store.files = dict(value)
 
     def allowed(self):
         return {t["name"] for t in tools_for(self.mode)}
@@ -493,29 +506,13 @@ class DualWorkspace:
         }
 
     def _validate_private(self, files):
-        if (
-            len(files) > self.budget.max_workspace_files
-            or sum(map(len, files.values())) > self.budget.max_workspace_total_bytes
-        ):
-            raise ValueError("Private workspace quota exceeded")
-        for path, data in files.items():
-            safe_path(path)
-            if not isinstance(data, bytes) or len(data) > self.budget.max_file_bytes:
-                raise ValueError("Invalid or oversized private file")
-            if PurePosixPath(path).suffix.lower() not in PRIVATE_EXTENSIONS or any(
-                p.startswith(".") for p in path.split("/")
-            ):
-                raise ValueError("Unsupported private file name or extension")
+        self._private_store.validate_files_map(files)
 
     def _write(self, path, content):
-        path = safe_path(path)
-        if not isinstance(content, str):
-            raise ValueError("Expected text content")
-        updated = {**self.private, path: content.encode("utf-8")}
-        self._validate_private(updated)
-        self.private = updated
-        self._event("write", path=path, sha256=digest(updated[path]))
-        return {"ok": True, "path": "private/" + path, "bytes": len(updated[path])}
+        self._private_store.begin_round(self.round_no)
+        rel, data, version = self._private_store.write_strict(path, content)
+        self._event("write", path=rel, sha256=version)
+        return {"ok": True, "path": "private/" + rel, "bytes": len(data)}
 
     def _observation_payload(self, scope=(0, None)):
         payload = self.observations.payload(*scope)
@@ -752,14 +749,10 @@ class DualWorkspace:
                         bytes=len(draft.data),
                         revision=draft.revision,
                     )
-            for path in sorted(self.private.keys() | new.keys()):
-                if self.private.get(path) != new.get(path):
-                    self._event(
-                        "python_private_change",
-                        path=path,
-                        sha256=digest(new[path]) if path in new else None,
-                    )
-            self.private = new
+            self._private_store.begin_round(self.round_no)
+            changes = self._private_store.replace_all_strict(new)
+            for path, new_sha in changes:
+                self._event("python_private_change", path=path, sha256=new_sha)
         self._event(
             "python",
             ok=bool(result.get("ok")),

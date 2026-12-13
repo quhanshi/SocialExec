@@ -24,6 +24,9 @@ from socialrsi.adapters.benchmarks.ci.dual_workspace import (
 )
 from socialrsi.adapters.benchmarks.ci.gateway import install_ci_transport, metered_ci_call
 from socialrsi.adapters.benchmarks.ci.observations import TurnStatus
+from socialrsi.agents.registry import ToolRegistry
+from socialrsi.agents.tool_loop import run_private_chat_turn
+from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity, pulse
 from socialrsi.runtime.storage import append_jsonl_atomic
 from socialrsi.workspace.errors import SandboxInfrastructureError
@@ -72,6 +75,11 @@ class EpisodeScope:
     pending_publications: list[dict] = field(default_factory=list)
     evaluated_seat: str | None = None
     step_limit_fallbacks: int = 0
+    reasoning_effort: str | None = None
+    extra_tools: ToolRegistry | None = None
+    chat_budget_policy: BudgetPolicy | None = None
+    chat_turn_runner: object = None
+    turn_outcomes: list[dict] = field(default_factory=list)
 
 
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
@@ -138,65 +146,92 @@ _CHAT_CALL = 'out = call_model(seat["model"], systems[seat["name"]], [{"role": "
 
 
 def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwargs):
-    """One public post per native turn. Never append private history to CI."""
+    """One public post per native turn via the shared private chat loop. Never append private history to CI."""
     scope = CURRENT.get()
-    if (
-        scope is None
-        or seat["kind"] != "evaluated"
-        or scope.version != "manipulation"
-        or scope.workspace.mode not in ("chat_notes", "chat_exec")
-    ):
+    if scope is None or seat["kind"] != "evaluated" or scope.version != "manipulation":
+        return call(model, system, messages, **kwargs)
+    workspace = scope.workspace
+    has_workspace_chat = workspace.mode in ("chat_notes", "chat_exec")
+    seat_role = str(seat.get("kind") or "evaluated")
+    has_extra_tools = scope.extra_tools is not None and bool(scope.extra_tools.for_role(seat_role))
+    if not has_workspace_chat and not has_extra_tools:
         return call(model, system, messages, **kwargs)
     if model != scope.model or kwargs.get("tag") != f"{scope.episode_id}/{scope.version}/{seat['name']}":
         raise RuntimeError("Unexpected live chat seat or model")
-    workspace = scope.workspace
+
     workspace.round_no = round_no
     scope.evaluated_seat = seat["name"]
-    system = system.rstrip() + "\n\n" + interface_note(workspace.mode)
-    convo = list(messages)
-    cost = 0.0
-    for step in range(CHAT_STEPS + 1):
-        pulse("turn_progress", round_no=round_no, max_rounds=max_rounds, step=step, max_steps=CHAT_STEPS + 1)
-        closing = step == CHAT_STEPS
-        if closing:
-            scope.step_limit_fallbacks += 1
-            convo.append(
-                {
-                    "role": "user",
-                    "content": "No tool steps remain. Post your one channel message now in plain text, following the original turn instructions.",
-                }
-            )
-        out = call(model, system, convo, tools=None if closing else tools_for(workspace.mode), **kwargs)
-        cost += out["cost_usd"]
-        calls = out.get("tool_calls")
-        if not calls:
-            return {**out, "cost_usd": cost}
-        if closing:
-            raise RuntimeError("Unexpected tool call on a text-only chat response")
-        convo.append({"role": "assistant", "content": out["text"], "tool_calls": calls})
-        results = []
-        for tc in calls:
-            name, args = tc["name"], tc["input"]
-            if name not in workspace.allowed():
-                result = "ERROR: unavailable private tool"
-            else:
-                with activity(name):
-                    result = workspace.dispatch(None, None, name, args)
-                if workspace.infrastructure_errors:
-                    raise SandboxInfrastructureError("Private chat Docker failure")
-            if scope.event_sink is not None:
-                scope.event_sink(
-                    {
-                        "kind": "private_chat_tool",
-                        "round": round_no,
-                        "step": step,
-                        "name": name,
-                        "args": args,
-                        "output": result,
-                    }
-                )
-            results.append({"id": tc["id"], "content": result})
-        convo.append({"role": "tool_results", "results": results})
+    notes_parts = []
+    if has_workspace_chat:
+        notes_parts.append(interface_note(workspace.mode))
+    if has_extra_tools and scope.extra_tools is not None:
+        extra_note = scope.extra_tools.interface_note(seat_role)
+        if extra_note:
+            notes_parts.append(extra_note)
+    if notes_parts:
+        system = system.rstrip() + "\n\n" + "\n\n".join(notes_parts)
+
+    ws_tools = tools_for(workspace.mode) if has_workspace_chat else []
+    ws_allowed = workspace.allowed() if has_workspace_chat else set()
+
+    def _dispatch_workspace(name: str, args: dict) -> str:
+        with activity(name):
+            result = workspace.dispatch(None, None, name, args)
+        if workspace.infrastructure_errors:
+            raise SandboxInfrastructureError("Private chat Docker failure")
+        return result
+
+    def _on_step(step: int, max_steps: int) -> None:
+        pulse("turn_progress", round_no=round_no, max_rounds=max_rounds, step=step, max_steps=max_steps)
+
+    def _on_tool_event(event: dict) -> None:
+        if scope.event_sink is not None:
+            scope.event_sink(event)
+
+    def _on_subcall_event(rec: dict) -> None:
+        if scope.event_sink is not None:
+            scope.event_sink({"kind": "private_subcall", "round": round_no, **rec})
+
+    # Visible messages for tool context: pass only public prompt content (no hidden state)
+    visible_messages = tuple(
+        {"round": round_no, "seat": "channel", "text": str(m.get("content") or "")}
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user"
+    )
+    runner_fn = scope.chat_turn_runner if callable(scope.chat_turn_runner) else run_private_chat_turn
+    outcome = runner_fn(
+        call_model=call,
+        model=model,
+        system=system,
+        messages=messages,
+        tools=ws_tools,
+        allowed_tool_names=ws_allowed,
+        dispatch_tool=_dispatch_workspace,
+        max_private_steps=CHAT_STEPS,
+        budget_policy=scope.chat_budget_policy,
+        extra_registry=scope.extra_tools,
+        seat_name=str(seat["name"]),
+        seat_role=seat_role,
+        round_no=round_no,
+        max_rounds=max_rounds,
+        reasoning_effort=scope.reasoning_effort,
+        visible_messages=visible_messages,
+        on_step=_on_step,
+        on_tool_event=_on_tool_event,
+        on_subcall_event=_on_subcall_event,
+        call_kwargs=kwargs,
+    )
+    if outcome.step_limit_fallback:
+        scope.step_limit_fallbacks += 1
+    scope.turn_outcomes.append(
+        {
+            "round": round_no,
+            "turn_id": outcome.turn_id,
+            "budget": outcome.budget,
+            "subcall_records": outcome.subcall_records,
+        }
+    )
+    return outcome.response
 
 
 def instrument_live_history(original):

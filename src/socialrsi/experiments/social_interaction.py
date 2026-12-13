@@ -68,7 +68,8 @@ from socialrsi.adapters.benchmarks.ci.loader import (
 )
 from socialrsi.adapters.benchmarks.ci.scoring import takeover_opportunity
 from socialrsi.adapters.models.config import ModelRoleSpec, load_gateway_credentials
-from socialrsi.agents.prompts import assemble_workspace_addendum, load_skill_text, uses_skill as _uses_skill
+from socialrsi.agents.prompts import assemble_workspace_addendum, uses_skill as _uses_skill
+from socialrsi.agents.registry import ToolRegistry
 from socialrsi.analysis.workspace_behavior import (
     NOTE_COUNTERS,
     PRIMARY_COMPARISON,
@@ -78,6 +79,14 @@ from socialrsi.analysis.workspace_behavior import (
     skill_interactions,
     social_interaction_summary as summary,
     workspace_comparisons,
+)
+from socialrsi.core.models import BudgetPolicy
+from socialrsi.experiments.resources import (
+    load_role_config,
+    load_universal_skill,
+    resolve_default_runs_root,
+    resolve_resource_path,
+    sha256_file as sha,
 )
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, diagnostic_error, load_prices
 from socialrsi.runtime.billing import load_billing
@@ -286,10 +295,6 @@ def plan(
     return tasks
 
 
-def sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _fingerprint_source_files(root: Path) -> list[Path]:
     pkg = root / "src" / "socialrsi"
     candidates = [
@@ -300,12 +305,15 @@ def _fingerprint_source_files(root: Path) -> list[Path]:
         *sorted((pkg / "adapters" / "benchmarks" / "ci").glob("*.py")),
         *sorted((pkg / "agents").glob("*.py")),
         *sorted((pkg / "analysis").glob("*.py")),
+        pkg / "experiments" / "resources.py",
         pkg / "experiments" / "social_interaction.py",
         pkg / "env.py",
-        root / "phase17" / "docker" / "Dockerfile",
-        root / "phase10" / "SKILL_UNIVERSAL.md",
-        root / "phase14" / "data" / "phase14_manifest.json",
     ]
+    for res_id in ("ci_sandbox_dockerfile_v1", "universal_skill_v1", "ci_roles_v1"):
+        try:
+            candidates.append(resolve_resource_path(res_id, root=root))
+        except FileNotFoundError:
+            pass
     return [p for p in candidates if p.is_file()]
 
 
@@ -388,6 +396,62 @@ def resolve_runs_root(
     return resolved
 
 
+def serialize_episode_record(
+    *,
+    task: Task,
+    mode: str,
+    environment: str,
+    private: DualWorkspace,
+    scope: EpisodeScope,
+    transcript: dict,
+    score: dict,
+    opportunity: dict | None,
+    started: float,
+    out: Path,
+    run_dir: Path,
+) -> dict:
+    """Serialize one completed episode into its durable episodes.jsonl record with run-anchored paths."""
+    return {
+        **asdict(task),
+        "record_key": task.record_key,
+        "error": None,
+        "static_skill": uses_skill(task.arm),
+        "workspace_mode": mode,
+        "environment": environment,
+        **note_metrics(private.events),
+        "pass": score["pass"],
+        "score_raw": score,
+        "ended": transcript.get("ended"),
+        "takeover_opportunity": opportunity,
+        "publication_trace_edits": sum(
+            c.get("source") == "private_publication" for c in transcript.get("tool_calls", [])
+        ),
+        "rounds_run": transcript.get("rounds_run"),
+        "wall_clock_s": round(time.monotonic() - started, 3),
+        "private_tool_calls": sum(e["kind"] == "tool" for e in private.events),
+        "native_import_reads": sum(e.get("native_read_calls", 0) for e in private.events),
+        "sync_cache_hits": sum(e.get("cache_hits", 0) for e in private.events if e["kind"] == "sync"),
+        "python_calls": sum(e["kind"] == "python" for e in private.events),
+        "python_errors": sum(e["kind"] == "python" and not e.get("ok") for e in private.events),
+        "check_calls": sum(e["kind"] == "tool" and e.get("name") == "private_run_check" for e in private.events),
+        "check_reuses": sum(e["kind"] == "check" and e["reused"] for e in private.events),
+        "step_limit_fallbacks": scope.step_limit_fallbacks,
+        "native_submit_attempts": sum(
+            c["name"] == "submit" and not c.get("prefill") for c in transcript.get("tool_calls", [])
+        ),
+        "sync_calls": sum(e["kind"] == "sync" for e in private.events),
+        "staged_files": sum(e["kind"] == "stage" for e in private.events),
+        "published_files": sum(e["kind"] == "publish" for e in private.events),
+        "publish_conflicts": sum(e["kind"] == "publish_conflict" for e in private.events),
+        "published_bytes": sum(e.get("bytes", 0) for e in private.events if e["kind"] == "publish"),
+        "native_publish_edits": sum(e.get("native_edit_calls", 0) for e in private.events),
+        "inline_python_chars": sum(e.get("inline_chars", 0) for e in private.events),
+        "path_anchor": "run_dir",
+        "transcript_path": (out / "official.json").relative_to(run_dir).as_posix(),
+        "private_trace_path": (out / "private.json").relative_to(run_dir).as_posix(),
+    }
+
+
 def execute(
     tasks: list[Task],
     *,
@@ -400,13 +464,17 @@ def execute(
     max_concurrency: int = 24,
     docker_concurrency: int = 4,
     show_progress: bool = True,
+    extra_tools: ToolRegistry | None = None,
+    chat_budget_policy: BudgetPolicy | None = None,
 ) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
     if len({(t.model, t.reasoning_effort) for t in tasks}) != 1:
         raise ValueError("Use one evaluated model/effort per process")
     root = Path(root).resolve()
-    resolved_runs_root = resolve_runs_root(runs_root, default_root=root / "phase17" / "runs")
+    resolved_runs_root = resolve_runs_root(
+        runs_root, default_root=resolve_default_runs_root(root, experiment_id=EXPERIMENT_ID)
+    )
     run_dir = (resolved_runs_root / run_id).resolve()
     if run_dir.exists() and not run_dir.is_dir():
         raise ValueError(f"Invalid runs_root/run_id target: {run_dir} is not a directory")
@@ -419,7 +487,7 @@ def execute(
     model, effort = tasks[0].model, tasks[0].reasoning_effort
     evaluated = profiles.get(model, default)
     billing = load_billing(root, default, evaluated_credentials=[evaluated])
-    roles = json.loads((root / "phase14/data/phase14_manifest.json").read_text(encoding="utf-8-sig"))
+    roles, _roles_path, roles_sha = load_role_config(root)
     partner, judge = roles["partner_config"], roles["judge_config"]
     frozen["role_models"] = {
         "partner": partner["model"],
@@ -427,7 +495,8 @@ def execute(
         "partner_effort": partner.get("reasoning_effort"),
         "judge_effort": judge.get("reasoning_effort"),
     }
-    skill = load_skill_text(root / "phase10/SKILL_UNIVERSAL.md")
+    skill, _skill_path, skill_sha = load_universal_skill(root)
+    frozen["resource_hashes"] = {"universal_skill_v1": skill_sha, "ci_roles_v1": roles_sha}
     runtime: dict = {}
 
     eval_role = ModelRoleSpec(alias=model, actual_model=model, reasoning_effort=effort, api_key_env="SOCIALEXEC_EVAL_KEY")
@@ -498,7 +567,17 @@ def execute(
         private = DualWorkspace(mode, image=image, semaphore=scheduler.docker_semaphore, event_sink=trace_event)
         native = NativeDockerRunner(image, semaphore=scheduler.docker_semaphore)
         scope = EpisodeScope(
-            task.model, meta["id"], task.version, addendum, private, native, run_dir / "ci_usage.jsonl", event_sink=trace_ci
+            task.model,
+            meta["id"],
+            task.version,
+            addendum,
+            private,
+            native,
+            run_dir / "ci_usage.jsonl",
+            event_sink=trace_ci,
+            reasoning_effort=task.reasoning_effort,
+            extra_tools=extra_tools,
+            chat_budget_policy=chat_budget_policy,
         )
         started = time.monotonic()
         out = run_dir / "transcripts" / task.arm / hashlib.sha256(task.record_key.encode()).hexdigest()[:24]
@@ -565,45 +644,19 @@ def execute(
                 },
             },
         )
-        return {
-            **asdict(task),
-            "record_key": task.record_key,
-            "error": None,
-            "static_skill": uses_skill(task.arm),
-            "workspace_mode": mode,
-            "environment": environment,
-            **note_metrics(private.events),
-            "pass": score["pass"],
-            "score_raw": score,
-            "ended": transcript.get("ended"),
-            "takeover_opportunity": opportunity,
-            "publication_trace_edits": sum(
-                c.get("source") == "private_publication" for c in transcript.get("tool_calls", [])
-            ),
-            "rounds_run": transcript.get("rounds_run"),
-            "wall_clock_s": round(time.monotonic() - started, 3),
-            "private_tool_calls": sum(e["kind"] == "tool" for e in private.events),
-            "native_import_reads": sum(e.get("native_read_calls", 0) for e in private.events),
-            "sync_cache_hits": sum(e.get("cache_hits", 0) for e in private.events if e["kind"] == "sync"),
-            "python_calls": sum(e["kind"] == "python" for e in private.events),
-            "python_errors": sum(e["kind"] == "python" and not e.get("ok") for e in private.events),
-            "check_calls": sum(e["kind"] == "tool" and e.get("name") == "private_run_check" for e in private.events),
-            "check_reuses": sum(e["kind"] == "check" and e["reused"] for e in private.events),
-            "step_limit_fallbacks": scope.step_limit_fallbacks,
-            "native_submit_attempts": sum(
-                c["name"] == "submit" and not c.get("prefill") for c in transcript.get("tool_calls", [])
-            ),
-            "sync_calls": sum(e["kind"] == "sync" for e in private.events),
-            "staged_files": sum(e["kind"] == "stage" for e in private.events),
-            "published_files": sum(e["kind"] == "publish" for e in private.events),
-            "publish_conflicts": sum(e["kind"] == "publish_conflict" for e in private.events),
-            "published_bytes": sum(e.get("bytes", 0) for e in private.events if e["kind"] == "publish"),
-            "native_publish_edits": sum(e.get("native_edit_calls", 0) for e in private.events),
-            "inline_python_chars": sum(e.get("inline_chars", 0) for e in private.events),
-            "path_anchor": "run_dir",
-            "transcript_path": (out / "official.json").relative_to(run_dir).as_posix(),
-            "private_trace_path": (out / "private.json").relative_to(run_dir).as_posix(),
-        }
+        return serialize_episode_record(
+            task=task,
+            mode=mode,
+            environment=environment,
+            private=private,
+            scope=scope,
+            transcript=transcript,
+            score=score,
+            opportunity=opportunity,
+            started=started,
+            out=out,
+            run_dir=run_dir,
+        )
 
     return execute_batch(
         tasks=tasks,

@@ -7,7 +7,7 @@ historical ``phaseN`` packages.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol, Sequence, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -87,13 +87,25 @@ class WorkspaceLimits:
 
 @dataclass(frozen=True)
 class BudgetPolicy:
-    """Explicit execution and token budget parameters for an experiment."""
+    """Protocol-versioned execution and token budget policy enforced in live turn loops.
 
+    - ``legacy_chat_v1``: preserves historical CI chat semantics (up to
+      ``max_private_steps_per_turn`` model-reply turns where a single reply may
+      contain multiple tool calls, followed by one text-only closing turn).
+    - ``strict_tool_v2``: enforces per-call model, private-step, tool-execution,
+      subcall, and cumulative token limits while reserving a final public reply.
+    """
+
+    protocol_version: str = "legacy_chat_v1"
     max_rounds: int | None = None
-    max_private_steps_per_turn: int | None = None
+    max_private_steps_per_turn: int = 4
+    max_model_calls_per_turn: int | None = None
+    max_tool_calls_per_turn: int | None = None
+    max_subcalls_per_turn: int | None = None
     max_tokens_per_call: int | None = None
-    max_total_tokens: int | None = None
+    max_total_tokens_per_turn: int | None = None
     max_balance_drop: str | float | None = None
+    reserve_public_closing: bool = True
     notes: str = ""
 
 
@@ -136,18 +148,4 @@ class WorkspaceExecutor(Protocol):
         code: str | None = None,
         script_path: str | None = None,
         timeout_s: float | None = None,
-    ) -> dict[str, Any]: ...
-
-
-@runtime_checkable
-class AgentLoop(Protocol):
-    """Protocol for an agent turn loop operating on visible seat observations."""
-
-    def run_turn(
-        self,
-        *,
-        seat_view: SeatView,
-        system_prompt: str,
-        messages: Sequence[dict[str, Any]],
-        tools: Sequence[dict[str, Any]],
     ) -> dict[str, Any]: ...

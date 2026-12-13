@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from socialrsi.core.models import (
     Action,
-    AgentLoop,
     BudgetPolicy,
     EpisodeResult,
     EpisodeTask,
@@ -17,7 +16,6 @@ from socialrsi.core.models import (
 
 __all__ = [
     "Action",
-    "AgentLoop",
     "BudgetPolicy",
     "EpisodeResult",
     "EpisodeTask",

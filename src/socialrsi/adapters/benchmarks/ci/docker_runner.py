@@ -52,16 +52,26 @@ def local_image_id(image: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def build_image(root: Path = ROOT, *, base_image: str | None = None, pip_index_url: str | None = None) -> dict:
+def build_image(
+    root: Path = ROOT,
+    *,
+    base_image: str | None = None,
+    pip_index_url: str | None = None,
+    docker_context: Path | None = None,
+) -> dict:
     # Prefer the already-built local base image. No registry pull is needed
     # when Docker's local image store has the requested base image.
     base = base_image or (LOCAL_BASE_IMAGE if local_image_id(LOCAL_BASE_IMAGE) else OFFICIAL_BASE_IMAGE)
     before = local_image_id(base)
     print(f"CI sandbox base: {base} ({'local' if before else 'registry required'})", file=sys.stderr, flush=True)
+    ctx_dir = docker_context
+    if ctx_dir is None:
+        canonical = Path(root) / "resources" / "docker" / "ci_sandbox_v1"
+        ctx_dir = canonical if (canonical / "Dockerfile").is_file() else (Path(root) / "phase17" / "docker")
     cmd = ["docker", "build", "--pull=false", "--build-arg", f"BASE_IMAGE={base}"]
     if pip_index_url:
         cmd += ["--build-arg", f"PIP_INDEX_URL={pip_index_url}"]
-    cmd += ["-t", IMAGE, str(Path(root) / "phase17/docker")]
+    cmd += ["-t", IMAGE, str(ctx_dir)]
     subprocess.run(cmd, check=True)
     return {
         "image": IMAGE,
