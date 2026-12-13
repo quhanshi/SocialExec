@@ -12,6 +12,7 @@ Security & isolation invariants:
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import queue
 import secrets
@@ -199,7 +200,10 @@ def _run_consult_with_timeout(
         finally:
             done.set()
 
-    t = threading.Thread(target=_target, daemon=True)
+    # Host consults must retain the episode/request scope used by accounting,
+    # transport selection, and budget admission in the calling thread.
+    ctx = contextvars.copy_context()
+    t = threading.Thread(target=ctx.run, args=(_target,), daemon=True)
     t.start()
     if not done.wait(timeout=max(0.05, float(timeout_s))):
         return {

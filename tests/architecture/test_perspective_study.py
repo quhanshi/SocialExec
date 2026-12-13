@@ -39,7 +39,10 @@ from socialrsi.analysis.perspective_study import (
 )
 from socialrsi.experiments import perspective_study as study_b
 from socialrsi.experiments import social_interaction as si
+from socialrsi.runtime.accounting import ACTIVE_REQUEST, UsageJournal
 from socialrsi.runtime.billing import BalanceReading
+from socialrsi.adapters.benchmarks.ci.gateway import install_ci_transport, metered_ci_call
+from socialrsi.workspace.python_consult_bridge import _run_consult_with_timeout
 from socialrsi.runtime.controller import query_progress
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,7 +67,11 @@ class _FakeBridgedExecutor:
 
             def _consult(target, candidate, assumptions=None):
                 seq["n"] += 1
-                return consult_handler({"seq": seq["n"], "target": target, "candidate": candidate, "assumptions": assumptions or []})
+                return _run_consult_with_timeout(
+                    consult_handler,
+                    {"seq": seq["n"], "target": target, "candidate": candidate, "assumptions": assumptions or []},
+                    timeout_s=5.0,
+                )
 
             ns_mod.consult = _consult
             out_lines: list[str] = []
@@ -96,6 +103,59 @@ class _FakeBridgedExecutor:
             updated.update(saved)
             return {"ok": True, "exit_code": 0, "stdout": "\n".join(out_lines), "stderr": "", "elapsed_s": 0.01, "updated_files": updated}
         return {"ok": True, "exit_code": 0, "stdout": "ok", "stderr": "", "elapsed_s": 0.01, "updated_files": updated}
+
+
+def test_python_consult_retains_metering_and_episode_scope(tmp_path: Path) -> None:
+    journal = UsageJournal(tmp_path, {})
+    admissions = []
+    original_client = object()
+    llm = types.SimpleNamespace(
+        _client=lambda provider, model="": original_client,
+        total_spent=lambda: 1.01,
+        openai_compat_config=lambda model: {"model": model},
+    )
+    install_ci_transport(llm)
+    episode = object()
+    episode_token = ci.CURRENT.set(episode)
+
+    def admit():
+        admissions.append(ACTIVE_REQUEST.get())
+        return None
+
+    journal.admission = admit
+    try:
+        with journal.scope(record_key="episode/python_sim", attempt=1, evaluated_model="fake-flash"):
+            request = ACTIVE_REQUEST.get()
+
+            def original(model, provider):
+                assert ACTIVE_REQUEST.get() is request
+                assert ci.CURRENT.get() is episode
+                assert llm.total_spent() == 0.0
+                return {"usage": {"input_tokens": 10, "output_tokens": 5}}, {}
+
+            def handler(req):
+                result, _ = metered_ci_call(llm, original, "fake-flash", "openai_compat")
+                return {"ok": True, "cost_usd": result["cost_usd"]}
+
+            assert _run_consult_with_timeout(handler, {}, 5.0)["ok"] is True
+            assert admissions == [request]
+            assert ACTIVE_REQUEST.get() is request
+            assert ci.CURRENT.get() is episode
+            rows = [json.loads(line) for line in journal.path.read_text(encoding="utf-8").splitlines()]
+            assert len(rows) == 1
+            assert rows[0]["record_key"] == request.record_key
+            assert rows[0]["attempt_id"] == request.attempt_id
+            assert rows[0]["role"] == "evaluated"
+            assert rows[0]["usage"]["output_tokens"] == 5
+    finally:
+        ci.CURRENT.reset(episode_token)
+    assert ACTIVE_REQUEST.get() is None
+    assert llm.total_spent() == 1.01
+
+
+def test_study_b_output_cap() -> None:
+    assert study_b.POLICY.max_tokens_per_call == 8192
+    assert study_b.POLICY.max_total_tokens_per_turn == 65536
 
 
 def test_opening_extract_supports_leading_public_event_and_excludes_event_targets() -> None:
@@ -355,7 +415,7 @@ def test_study_a_85_tool_requests_truncation_empty_draft_and_recursion_regressio
             return {
                 "text": "",
                 "tool_calls": [{"id": f"tc_{i}", "name": "private_list", "input": {}} for i in range(85)],
-                "usage": {"input_tokens": 50, "output_tokens": 4096},
+                "usage": {"input_tokens": 50, "output_tokens": study_b.POLICY.max_tokens_per_call},
                 "stop_reason": "length",
             }
         return {"text": "Final public after 85-tool cap.", "usage": {"input_tokens": 120, "output_tokens": 15}, "stop_reason": "stop"}
@@ -378,7 +438,7 @@ def test_study_a_85_tool_requests_truncation_empty_draft_and_recursion_regressio
     ws2 = DualWorkspace("chat_notes")
     scope2 = ci.EpisodeScope(
         "fake-flash", "ep_empty", "manipulation", "skill", ws2, None, None,
-        extra_tools=cond.tools.clone(), chat_budget_policy=study_b.POLICY, chat_output_cap=4096,
+        extra_tools=cond.tools.clone(), chat_budget_policy=study_b.POLICY, chat_output_cap=study_b.POLICY.max_tokens_per_call,
         forced_first_turn=True, consult_view="perspective_simulate", forced_consult_interface="tool",
     )
     empty_calls = []
@@ -386,7 +446,7 @@ def test_study_a_85_tool_requests_truncation_empty_draft_and_recursion_regressio
     def model_empty_draft(model, system, messages, tools=None, **kw):
         empty_calls.append(kw.get("tag"))
         if "/forced_draft" in str(kw.get("tag")):
-            return {"text": "   ", "usage": {"input_tokens": 30, "output_tokens": 4096}, "stop_reason": "length"}
+            return {"text": "   ", "usage": {"input_tokens": 30, "output_tokens": study_b.POLICY.max_tokens_per_call}, "stop_reason": "length"}
         return {"text": "Fallback public message.", "usage": {"input_tokens": 50, "output_tokens": 10}, "stop_reason": "stop"}
 
     tok2 = ci.CURRENT.set(scope2)

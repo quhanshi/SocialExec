@@ -45,7 +45,7 @@ POLICY = BudgetPolicy(
     max_tool_calls_per_turn=8,
     max_subcalls_per_turn=1,
     reserve_public_closing=True,
-    max_tokens_per_call=4096,
+    max_tokens_per_call=8192,
     max_total_tokens_per_turn=65536,
 )
 
