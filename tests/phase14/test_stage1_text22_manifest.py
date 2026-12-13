@@ -46,8 +46,17 @@ def test_stage1_manifest_selects_same_22_blocks_and_preserves_historical_keys() 
         assert fingerprint == {"path": path, "sha256": digest}
     assert manifest["max_run_usd"] == 12.0
 
-    tasks = runner.expand_stage_tasks(manifest)
-    assert tasks == runner.expand_stage_tasks(manifest, stage="stage1_text22")
+    # Unconfigured G0_text is rejected unless the original text-control contract is explicitly supplied
+    with pytest.raises(ValueError, match="Unconfigured Phase 14 arms"):
+        runner.expand_stage_tasks(manifest)
+
+    configured = {
+        **manifest,
+        "text_control_arm": "G0_text",
+        "text_control_interface_note": "Frozen Stage 1 text-control interface note (no tools).",
+    }
+    tasks = runner.expand_stage_tasks(configured)
+    assert tasks == runner.expand_stage_tasks(configured, stage="stage1_text22")
     assert len(tasks) == len({task.record_key for task in tasks}) == 22
     assert manifest["arms"] == ["G0_text"]
     assert {task.arm for task in tasks} == {"G0_text"}
@@ -66,7 +75,11 @@ def test_stage1_preview_and_model_roles_need_no_docker_or_credentials(monkeypatc
 
     monkeypatch.setattr(runner, "check_docker_sandbox_ready", unexpected)
     monkeypatch.setattr(runner, "load_credentials", unexpected)
-    manifest = runner.load_phase14_manifest(runner.STAGE1_MANIFEST_PATH)
+    manifest = {
+        **runner.load_phase14_manifest(runner.STAGE1_MANIFEST_PATH),
+        "text_control_arm": "G0_text",
+        "text_control_interface_note": "Frozen Stage 1 text-control interface note (no tools).",
+    }
     preview = runner.build_preview_and_budget(manifest)
     assert preview["stage"] == "stage1_text22"
     assert preview["by_arm_counts"] == {"G0_text": 22}

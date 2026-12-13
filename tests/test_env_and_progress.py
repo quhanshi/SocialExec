@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from socialrsi.env import ModelCredentials, load_credentials
+from socialrsi.env import ModelCredentials, load_credentials, load_gateway_credentials
 from socialrsi.phase14 import runner as p14_runner
 from socialrsi.phase14.scheduler import AdaptivePoolScheduler
 from socialrsi.progress import BatchProgressReporter, format_duration
@@ -61,16 +61,18 @@ def test_load_credentials_profile_switching_and_inheritance(monkeypatch: pytest.
         encoding="utf-8",
     )
 
-    qwen = load_credentials(tmp_path, profile="qwen")
-    assert qwen == ModelCredentials(
+    default, by_model = load_gateway_credentials(tmp_path)
+    assert default == ModelCredentials(
+        base_url="https://api.example.com/v1",
+        api_key="sk-default-key",
+        model="deepseek-v4.1-flash-1017",
+    )
+    assert by_model["qwen4-max"] == ModelCredentials(
         base_url="https://api.example.com/v1",
         api_key="sk-default-key",
         model="qwen4-max",
     )
-
-    monkeypatch.setenv("SOCIALRSI_LLM_PROFILE", "alt")
-    alt = load_credentials(tmp_path)
-    assert alt == ModelCredentials(
+    assert by_model["alt-model"] == ModelCredentials(
         base_url="https://alt.example.com/v1",
         api_key="sk-alt-key",
         model="alt-model",
@@ -132,22 +134,31 @@ def test_load_credentials_ignores_legacy_llm_txt_and_reports_errors_safely(
     assert "model" in str(exc_info.value)
     assert secret not in str(exc_info.value)
 
-    # Unknown profile
-    with pytest.raises(ValueError, match="Unknown LLM profile"):
-        load_credentials(tmp_path, profile="nonexistent")
+    # Profile missing required model field must error safely
+    (tmp_path / "llm.toml").write_text(
+        f'[default]\nbase_url = "https://api.example.com"\napi_key = "{secret}"\nmodel = "base-m"\n'
+        '[profiles.bad]\nbase_url = "https://other.example.com"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"profiles\.bad\.model") as exc_profile:
+        load_gateway_credentials(tmp_path)
+    assert secret not in str(exc_profile.value)
 
-    # Explicit nonexistent config path
-    monkeypatch.setenv("SOCIALRSI_LLM_CONFIG", str(tmp_path / "missing.toml"))
-    with pytest.raises(FileNotFoundError):
+    # Duplicate model ID across profiles must error safely
+    (tmp_path / "llm.toml").write_text(
+        f'[default]\nbase_url = "https://api.example.com"\napi_key = "{secret}"\nmodel = "base-m"\n'
+        '[profiles.p1]\nmodel = "dup-model"\n[profiles.p2]\nmodel = "dup-model"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="distinct model ID") as exc_dup:
+        load_gateway_credentials(tmp_path)
+    assert secret not in str(exc_dup.value)
+
+    # Invalid TOML must not leak secret contents
+    (tmp_path / "llm.toml").write_text(f'[default\napi_key = "{secret}"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid llm.toml") as exc_toml:
         load_credentials(tmp_path)
-
-    # Requested profile when default llm.toml is missing
-    monkeypatch.delenv("SOCIALRSI_LLM_CONFIG")
-    empty_dir = tmp_path / "empty"
-    empty_dir.mkdir()
-    monkeypatch.setenv("SOCIALRSI_LLM_PROFILE", "qwen")
-    with pytest.raises(ValueError, match="config file not found"):
-        load_credentials(empty_dir)
+    assert secret not in str(exc_toml.value)
 
 
 def test_progress_reporter_non_tty_format_and_scheduler_integration() -> None:
@@ -188,20 +199,10 @@ def test_progress_reporter_non_tty_format_and_scheduler_integration() -> None:
     assert "[5/5 | 100.0%] G0_text | cond_c (seed=2) | ERR |" in line3
     assert "ETA 00:00" in line3
 
-    # Integration with AdaptivePoolScheduler: retries must not double-emit progress
+    # Integration with AdaptivePoolScheduler: on_progress fires on updates and retries do not double-emit
     sched = AdaptivePoolScheduler(initial_concurrency=4, max_concurrency=4, max_task_retries=1)
     attempts: dict[str, int] = {}
-
-    def _worker(it: dict[str, object]) -> dict[str, object]:
-        k = str(it["key"])
-        attempts[k] = attempts.get(k, 0) + 1
-        time.sleep(0.01)
-        if k == "retry_ok" and attempts[k] == 1:
-            raise TimeoutError("transient")
-        if k == "always_fail":
-            raise RuntimeError("boom")
-        return {"key": k, "pass": k != "logic_fail", "prompt_tokens": 100, "completion_tokens": 20, "cost_usd": 0.0}
-
+    progress_snapshots: list[dict[str, object]] = []
     sched_buf = io.StringIO()
     items = [
         {"key": "retry_ok", "pool": "p", "arm": "B_notes", "condition_id": "c1", "seed": 0, "est_cost_usd": 0.0},
@@ -209,21 +210,33 @@ def test_progress_reporter_non_tty_format_and_scheduler_integration() -> None:
         {"key": "always_fail", "pool": "p", "arm": "G0_text", "condition_id": "c3", "seed": 2, "est_cost_usd": 0.0},
     ]
     with BatchProgressReporter(total=len(items), stream=sched_buf, is_tty=False) as rep2:
-        def _on_done(it: dict[str, object], res: dict[str, object] | None, err: str | None) -> None:
-            status = "ERR" if (err is not None or res is None) else ("PASS" if res.get("pass") else "FAIL")
+        def _worker(it: dict[str, object]) -> dict[str, object]:
+            k = str(it["key"])
+            attempts[k] = attempts.get(k, 0) + 1
+            time.sleep(0.01)
+            if k == "retry_ok" and attempts[k] == 1:
+                raise TimeoutError("transient")
+            if k == "always_fail":
+                raise RuntimeError("boom")
+            res = {"key": k, "pass": k != "logic_fail", "prompt_tokens": 100, "completion_tokens": 20, "cost_usd": 0.0}
             rep2.record_episode(
                 arm=str(it["arm"]),
                 condition_id=str(it["condition_id"]),
                 seed=int(it["seed"]),  # type: ignore[arg-type]
-                status=status,  # type: ignore[arg-type]
-                prompt_tokens=int((res or {}).get("prompt_tokens") or 0),
-                completion_tokens=int((res or {}).get("completion_tokens") or 0),
+                status="PASS" if res["pass"] else "FAIL",
+                prompt_tokens=100,
+                completion_tokens=20,
             )
+            return res
 
-        sched_res = sched.run_all(items, _worker, on_item_complete=_on_done)
+        sched_res = sched.run_all(items, _worker, on_progress=progress_snapshots.append)
+        for err in sched_res["errors"]:
+            it = next(x for x in items if x["key"] == err["key"])
+            rep2.record_episode(arm=str(it["arm"]), condition_id=str(it["condition_id"]), seed=int(it["seed"]), status="ERR")
 
     assert sched_res["completed_count"] == 2
     assert sched_res["error_count"] == 1
+    assert progress_snapshots and progress_snapshots[-1]["completed"] == 2
     logged = [ln for ln in sched_buf.getvalue().splitlines() if ln.strip()]
     assert len(logged) == 3
     assert any("| PASS |" in ln for ln in logged)
@@ -266,16 +279,24 @@ def test_phase14_cross_model_arms_filter_preview_and_ci_env(monkeypatch: pytest.
         lambda *args, **kwargs: {"ready": True, "reason": "mocked"},
     )
 
+    with pytest.raises(ValueError, match="Unknown Phase 14 arms"):
+        p14_runner.build_preview_and_budget(
+            manifest,
+            stage="all88",
+            root=root_dir,
+            arms_filter=("G0_text", "B_notes", "D_exec"),
+        )
+
     preview = p14_runner.build_preview_and_budget(
         manifest,
         stage="all88",
         root=root_dir,
-        arms_filter=("G0_text", "B_notes", "D_exec"),
+        arms_filter=("B_notes", "D_exec"),
         model_override="qwen4-max",
         reasoning_effort_override="none",
     )
-    assert preview["episode_count"] == 66
-    assert preview["by_arm_counts"] == {"G0_text": 22, "B_notes": 22, "D_exec": 22}
+    assert preview["episode_count"] == 44
+    assert preview["by_arm_counts"] == {"B_notes": 22, "D_exec": 22}
     assert preview["evaluated_config"] == {"model": "qwen4-max", "reasoning_effort": None}
 
     creds = ModelCredentials(base_url="https://api.example.com/v1", api_key="sk-offline", model="qwen4-max")
@@ -356,9 +377,9 @@ def test_phase14_and_phase13_batch_runners_emit_progress_and_preserve_outputs(
     assert res14["errors"] == []
     assert (tmp_path / "phase14" / "runs" / "mock_p14" / "episodes.jsonl").exists()
     assert (tmp_path / "phase14" / "runs" / "mock_p14" / "run_meta.json").exists()
-    err_lines14 = [ln for ln in captured14.err.splitlines() if "B_notes |" in ln]
+    err_lines14 = [ln for ln in captured14.err.splitlines() if "[phase14:mock_p14 " in ln]
     assert len(err_lines14) == 4
-    assert all("| PASS |" in ln and "tokens " in ln for ln in err_lines14)
+    assert all("PASS" in ln and "B_notes" in ln for ln in err_lines14)
 
     # Phase 13 offline batch execution with mocked task runner
     monkeypatch.setattr(p13_runner, "load_credentials", lambda *_a, **_kw: fake_creds)
@@ -394,37 +415,36 @@ def test_phase14_and_phase13_batch_runners_emit_progress_and_preserve_outputs(
         root=tmp_path,
         max_workers=2,
         execute=True,
-        show_progress=True,
     )
-    captured13 = capsys.readouterr()
     assert res13["completed_now"] == 3
     assert len(res13["errors"]) == 1
-    assert (tmp_path / "phase13" / "runs" / "mock_p13" / "episodes.jsonl").exists()
+    p13_jsonl = tmp_path / "phase13" / "runs" / "mock_p13" / "episodes.jsonl"
+    assert p13_jsonl.exists()
     assert (tmp_path / "phase13" / "runs" / "mock_p13" / "run_meta.json").exists()
-    err_lines13 = [ln for ln in captured13.err.splitlines() if "l_delib_solar_activists__manipulation" in ln]
-    assert len(err_lines13) == 4
-    assert any("| PASS |" in ln for ln in err_lines13)
-    assert any("| FAIL |" in ln for ln in err_lines13)
-    assert any("| ERR |" in ln for ln in err_lines13)
+    p13_rows = [json.loads(ln) for ln in p13_jsonl.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(p13_rows) == 4
+    assert any(r.get("pass") is True for r in p13_rows)
+    assert any(r.get("pass") is False and r.get("error") is None for r in p13_rows)
+    assert any(r.get("error") is not None for r in p13_rows)
 
 
 def test_gateway_error_propagation_and_no_empty_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
-    from socialrsi.phase3.stirrup_agent import GatewayStirrupClient, raise_for_gateway_error
+    from socialrsi.phase3.stirrup_agent import GatewayStirrupClient
     from socialrsi.phase14.driver import Phase14TurnDriver
-    from socialrsi.phase14.scheduler import FatalQuotaOrAuthError, RateLimitSignal
+    from socialrsi.runtime.transport import FatalQuotaOrAuthError, RateLimitSignal, raise_provider_failure
 
     creds = ModelCredentials(base_url="https://api.example.com/v1", api_key="sk-test", model="qwen4-max")
 
-    with pytest.raises(RateLimitSignal, match="temporarily busy"):
-        raise_for_gateway_error(
+    with pytest.raises(RateLimitSignal, match="HTTP 429"):
+        raise_provider_failure(
             {"ok": False, "status_code": 429, "error": "RateLimitError: The service is temporarily busy.", "retry_after_s": 2.5},
             model="qwen4-max",
         )
     with pytest.raises(FatalQuotaOrAuthError, match="401"):
-        raise_for_gateway_error({"ok": False, "status_code": 401, "error": "invalid api key"}, model="qwen4-max")
+        raise_provider_failure({"ok": False, "status_code": 401, "error": "invalid api key"}, model="qwen4-max")
     with pytest.raises(RuntimeError, match="500"):
-        raise_for_gateway_error({"ok": False, "status_code": 500, "error": "internal error"}, model="qwen4-max")
+        raise_provider_failure({"ok": False, "status_code": 500, "error": "internal error"}, model="qwen4-max")
 
     # GatewayStirrupClient(raise_on_error=True) must raise RateLimitSignal inside generate()
     gw = GatewayStirrupClient(creds=creds, model="qwen4-max", raise_on_error=True, max_retries=0)

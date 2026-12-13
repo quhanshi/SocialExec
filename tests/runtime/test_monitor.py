@@ -93,7 +93,7 @@ def test_plotext_fallback_reports_error(monkeypatch):
     monkeypatch.setattr(monitor,"_plt",SimpleNamespace(figure=None))
     monkeypatch.setenv("SOCIALEXEC_UI_ASCII","0")
     mon=RuntimeMonitor("test",[])
-    output=render(mon)
+    output=render(mon,width=140,height=30)
     assert "Chart fallback:" in output
     assert "AttributeError" in output
     assert mon.chart_backend=="builtin"

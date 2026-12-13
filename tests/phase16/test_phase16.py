@@ -296,10 +296,26 @@ def test_phase16_routes_only_evaluated_seat_to_matching_profile(tmp_path, monkey
         evaluated[task.model] = kwargs["creds"]
         return {"record_key": task.record_key}
 
+    from decimal import Decimal
+    from socialrsi.runtime.billing import BalanceReading
+
+    class _OfflineBilling:
+        url = "https://offline.example/balance"
+        poll_seconds = 60
+        timeout = 10
+
+        def read(self):
+            return BalanceReading(remaining=Decimal("100"), unit="USD")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(runner, "load_billing", lambda *_a, **_kw: _OfflineBilling())
     monkeypatch.setattr(runner.ci, "setup_phase14_ci_env", fake_ci_setup)
     monkeypatch.setattr(runner.ci, "run_single_phase14_task", fake_episode)
     result = runner.execute(tasks, root=tmp_path, run_id="credentials",
-                            max_budget_usd=100, initial_concurrency=1, max_concurrency=1)
+                            max_balance_drop=100, initial_concurrency=1, max_concurrency=1,
+                            show_progress=False)
     assert result["completed_now"] == 2
     assert [c.base_url for c in harness] == ["https://default.example/v1"]
     assert evaluated["deepseek-v4.1-flash-1017"] == harness[0]

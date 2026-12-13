@@ -3,27 +3,94 @@
 研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。保留 `socialrsi` 导入名和旧阶段兼容入口。
 
 - **按功能索引与实验入口**：[experiments/README.md](experiments/README.md) · [研究总览](docs/research/README.md) · [工作区证据与配对数据](docs/research/workspace.md) · [重构设计基线](docs/research/refactor.md) · [待验证实验](docs/research/plan.md)
-- **核心架构模块（`src/socialrsi/`）**：
-  - `core/`：最小场景、席位可见观测、动作、事件、预算与协议（零外部/基准/阶段依赖）
-  - `workspace/`：局内私有文件存储、路径与归档校验、隔离 Docker Bash/Python 沙箱（不可用时失败关闭）
+- **核心架构模块（`src/socialrsi/` 与 `resources/`）**：
+  - `core/`：最小场景、席位可见观测、动作、事件、协议版本化 `BudgetPolicy`（`legacy_chat_v1` / `strict_tool_v2`）与协议（零外部/基准/阶段依赖）
+  - `workspace/`：统一的局内私有文件存储 `EpisodeWorkspaceStore`（由 CI `DualWorkspace` 直接委托）、路径与归档校验、隔离 Docker Bash/Python 沙箱（不可用时失败关闭，禁止回退宿主机）
   - `runtime/`：共享传输、自适应调度、控制器、断点恢复、账本与余额预算（无 `phaseN` 反向依赖）
-  - `adapters/models/` & `adapters/benchmarks/`：模型角色与响应清洗（DSML）、静态基准及 CI（chat/sandbox/镜像/发布桥）适配器
-  - `capabilities/`：可复用的来源账本、约束求解器、草稿一致性检查与反事实推演（供原生工具与 CodeAct 共享）
-  - `agents/` & `analysis/`：静态提示装配、私有工具发言循环、纯离线只读结果读取（含冲突检测）与行为归因
+  - `adapters/models/` & `adapters/benchmarks/`：模型角色与响应清洗（DSML）、静态基准、交互基准协议 `InteractiveBenchmarkAdapter`（含 `interactive/` 扑克与谈判适配器及 `ci/` 官方 harness 适配层）
+  - `capabilities/`：可复用的来源账本、约束求解器、草稿一致性检查、反事实推演、跨轮自动记忆（`auto_memory`）与领域规则（`domain_rules`）
+  - `agents/` & `analysis/`：声明式工具注册表 `ToolRegistry`/`RegisteredTool`、统一私有聊天循环 `run_private_chat_turn`（支持受控同模型子调用）、Stirrup 驱动、模拟工具演示（`simulation_tools.py`）、纯离线只读结果读取（支持 `run_dir` 可迁移锚点与默认严格跨批次核验）
+  - `resources/`：版本化内容指纹资产（`skills/universal_v1.md`、`roles/ci_default_v1.json`、`docker/ci_sandbox_v1/Dockerfile`），活跃实验不再硬编码读取 `phase10/`/`phase14/`/`phase17/` 路径
   - `experiments/` 与统一 CLI（`python -m socialrsi`）：覆盖 `list`、`info`、`preview`、`run`、`summary`、`smoke`、`status`、`usage`、`pause`、`balance`、`task`、`reprice`
 - [研究边界](docs/research_focus.md) · [共享运行时](docs/runtime.md) · [当前 CI 运行说明](phase17/README.md)
 
-```powershell
-# 查看按功能组织的实验目录与历史阶段映射
-python -m socialrsi list
-python -m socialrsi info workspace/social_interaction
+## 统一 CLI 与快速上手
 
-# 零费用预览计划与离线只读汇总（无需 API Key 或 Docker）
-python -m socialrsi preview --stage social60 --arms base skill notes exec --seeds 1 2
-python -m socialrsi summary --social60 p17_next408_v1 p17_social60_s12_v1
+```powershell
+# 1. 按研究功能列出全部实验与归档分类（active / shared / compat / archived）
+uv run --no-sync python -X utf8 -m socialrsi list
+uv run --no-sync python -X utf8 -m socialrsi info workspace/social_interaction
+
+# 2. 零费用预览社交实验（支持自定义可迁移 --runs-root）
+uv run --no-sync python -X utf8 -m socialrsi preview --stage initiative12
+uv run --no-sync python -X utf8 -m socialrsi preview --stage whistleblowing6_150
+uv run --no-sync python -X utf8 -m socialrsi preview --stage next408
+uv run --no-sync python -X utf8 -m socialrsi preview --stage social60 --arms base skill notes exec --seeds 1 2
+
+# 3. 严格离线跨批次汇总（默认校验清单/互补种子/重复包/缺组/指纹冲突；传 --non-strict 仅做诊断）
+uv run --no-sync python -X utf8 -m socialrsi summary --social60 p17_next408_v1 p17_social60_s12_v1
+uv run --no-sync python -X utf8 -m socialrsi summary --ablations p17_initiative12_workspace_v2 p17_next408_v1 p17_wb6_skill150_v1
+
+# 4. 预览四项已归并的预实验（Phase 1-4，零费用离线）
+foreach ($id in @('static', 'interactive', 'tool_access', 'memory')) {
+    uv run --no-sync python -X utf8 -m socialrsi preview --experiment "preliminary/$id"
+}
+
+# 5. 查看四项预实验离线结果汇总（示例传入对应 JSONL 路径）
+uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/static --input <results.jsonl>
+uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/interactive --input <results.jsonl>
+uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/tool_access --input <results.jsonl>
+uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/memory --input <results.jsonl>
+
+# 6. Docker Desktop 就绪后执行容器隔离、同步、显式发布与观测冒烟测试（api_calls = 0）
+uv run --no-sync python -X utf8 -m socialrsi smoke
 ```
 
-> 历史阶段目录（`phase2/`–`phase17/`）与本机未入库运行记录保持原位，旧入口通过单向兼容层继续工作。下文保留早期 Phase 1 复现说明，研究优先级以总览与 [experiments/README.md](experiments/README.md) 为准。
+## 开发者扩展指南
+
+### 扩展新工具（含同模型子调用，无需修改公共循环或 CI 适配器）
+
+参考测试演示实现 [simulation_tools.py](src/socialrsi/agents/simulation_tools.py) 与声明式配置 [demo_subcall_tools.yaml](experiments/workspace/social_interaction/demo_subcall_tools.yaml)：
+
+```python
+from socialrsi.agents.registry import RegisteredTool, ToolContext, ToolRegistry
+from socialrsi.core.models import BudgetPolicy
+
+def _my_tool(args: dict, ctx: ToolContext) -> dict:
+    # 仅接收公开历史 ctx.visible_messages 与显式标注假设；自动继承被测席位模型与思考档
+    sub = ctx.invoke_submodel(
+        sub_system="Review the draft strictly from public history.",
+        sub_messages=[{"role": "user", "content": args["draft"]}],
+        purpose="my_review",
+    )
+    return {"ok": True, "epistemic_status": "speculative_hypothesis", "advice": sub["text"]}
+
+registry = ToolRegistry((
+    RegisteredTool(
+        name="my_review",
+        definition={"name": "my_review", "description": "Speculative draft check", "input_schema": {"type": "object", "properties": {"draft": {"type": "string"}}, "required": ["draft"]}},
+        handler=_my_tool,
+        consumes_subcall=True,
+        allowed_roles=("evaluated",),
+    ),
+))
+policy = BudgetPolicy(
+    protocol_version="strict_tool_v2",
+    max_private_steps_per_turn=4,
+    max_model_calls_per_turn=3,
+    max_tool_calls_per_turn=1,
+    max_subcalls_per_turn=1,
+    reserve_public_closing=True,
+)
+# 挂载到 EpisodeScope(extra_tools=registry, chat_budget_policy=policy) 即可走通真实 CI 聊天路径
+```
+
+### 扩展新基准（静态题与交互环境）
+
+- **静态基准**：实现 `StaticBenchmarkAdapter`（`load_items` / `parse_and_score`，参考 `src/socialrsi/benchmarks/simpletom.py`），直接交给 `preliminary_static.run_static_with_predictor(...)` 完成预测、解析与计分。
+- **交互基准**：实现 `InteractiveBenchmarkAdapter`（`owns_episode_loop`、`load_scenarios`、`initialize`、`visible_observation`、`step`、`is_terminal`、`score`，参考 `src/socialrsi/adapters/benchmarks/interactive/adapter.py` 与 `src/socialrsi/adapters/benchmarks/ci/adapter.py`）。若官方 harness 自持循环（如 CI），设置 `owns_episode_loop = True` 并在席位边界注入工具与预算。
+
+> 历史阶段目录（`phase2/`–`phase17/`）与本机未入库运行记录保持原位，旧入口通过单向兼容层继续工作。详细归档分类、保留理由与旧路径映射见 [experiments/README.md](experiments/README.md)。下文保留早期 Phase 1 复现说明，研究优先级以总览与 [experiments/README.md](experiments/README.md) 为准。
 
 ---
 
