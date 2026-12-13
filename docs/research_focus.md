@@ -1,5 +1,7 @@
 # Current research objective: executable environments for social and mental-state tasks
 
+See the [research index](research/README.md), [paired evidence](research/workspace.md), [refactoring plan](research/refactor.md) and [proposed experiments](research/plan.md). Persistent private notes are part of the workspace. The separate Notes arm measures a subset of its capabilities. Preserve the current protocol through the refactor before running new comparisons.
+
 ## First research work (current priority)
 
 Establish when and why an executable environment improves social and mental-state task performance compared with matched static SKILL and native-action baselines. This is an environment/harness capability study, not an RSI study. Defer recursive self-improvement, autonomous policy evolution, and automatic feedback-to-code optimization until executable environments demonstrate a robust benefit.

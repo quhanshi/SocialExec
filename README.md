@@ -1,4 +1,15 @@
-# SocialRSI Phase 1：LLM 社会认知与行动脱节（Knowing-Doing Gap）实证验证
+# SocialExec
+
+研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。历史包名 `socialrsi` 和旧阶段入口仍保留。
+
+**当前顺序是先重构，再做受控复验。** 先读[研究总览与历史索引](docs/research/README.md)。需要查结果、改结构或设计下一轮实验时，分别看[工作区证据与配对数据](docs/research/workspace.md)、[按功能重构的交接方案](docs/research/refactor.md)和[待验证实验与对手模拟](docs/research/plan.md)。
+
+- [研究边界](docs/research_focus.md) · [共享运行时](docs/runtime.md) · [当前 CI 运行说明](phase17/README.md)
+- 现有目录仍按 Phase 编号组织。下文保留早期复现实验的说明，研究优先级以总览为准。
+
+---
+
+## 历史复现说明 · Phase 1
 
 本项目为面向多主体社会交互的 RSI（Recursive Self-Improvement）研究立项前 **Phase 1 实证验证工程**。所有实验统一评测用户指定模型 **`deepseek-v4.1-flash-1017`**（通过兼容 OpenAI Chat Completions 接口的 API 服务 `https://api.galaxywaveai.com/v1` 调用），旨在不修改权重、不构建复杂演化框架的前提下，通过严格复现公开 Benchmark 回答 **RQ1–RQ6**，判断后续是否具备基于 Agent Harness 演化缓解社会认知—行动脱节的立项依据。
 
