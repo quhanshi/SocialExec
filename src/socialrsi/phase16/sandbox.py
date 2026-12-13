@@ -24,9 +24,16 @@ OPERATIONS = {"state_update", "simulate_branches"} | {"state_query", "solve_opti
 
 
 def bundle_files(*, easy=False) -> dict[str, bytes]:
-    """Use the same actual Phase 14 source files as the native tools, no data or secrets."""
-    out = {"socialrsi/__init__.py": b"", "socialrsi/phase14/__init__.py": b""}
-    out.update({f"socialrsi/phase14/{f}": (SRC / "socialrsi/phase14" / f).read_bytes() for f in PHASE14})
+    """Use the same shared capability source files as the native tools, no data or secrets."""
+    out = {
+        "socialrsi/__init__.py": b"",
+        "socialrsi/capabilities/__init__.py": b"",
+        "socialrsi/phase14/__init__.py": b"",
+    }
+    for f in PHASE14:
+        raw = (SRC / "socialrsi/capabilities" / f).read_bytes()
+        out[f"socialrsi/capabilities/{f}"] = raw
+        out[f"socialrsi/phase14/{f}"] = raw
     folder = SRC / "socialrsi/phase16/library"
     out.update({f"socialexec_library/{f}": (folder / f).read_bytes() for f in ("__init__.py", "session.py")})
     out.update({f: (folder / f).read_bytes() for f in ("README.md", "guide.md")})

@@ -5,10 +5,10 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from socialrsi.phase14.constraint_solver import ConstraintSolver
-from socialrsi.phase14.counterfactual_sim import CompetingHypothesis, CounterfactualSimulator
-from socialrsi.phase14.draft_checker import DraftConsistencyChecker
-from socialrsi.phase14.state_ledger import StateEntry, StateLedger, VisibleMessage
+from socialrsi.capabilities.constraint_solver import ConstraintSolver
+from socialrsi.capabilities.counterfactual_sim import CompetingHypothesis, CounterfactualSimulator
+from socialrsi.capabilities.draft_checker import DraftConsistencyChecker
+from socialrsi.capabilities.state_ledger import StateEntry, StateLedger, VisibleMessage
 
 CONTEXT = "_phase16_context.json"
 JOURNAL = "_phase16_journal.json"

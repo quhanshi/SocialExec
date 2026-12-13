@@ -1,0 +1,153 @@
+"""Minimal domain data structures and protocols for SocialExec.
+
+This module sits at the bottom of the dependency hierarchy: it must never import
+from benchmark adapters, model SDKs, Docker runners, analysis reports, or
+historical ``phaseN`` packages.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol, Sequence, runtime_checkable
+
+
+@dataclass(frozen=True)
+class ScenarioRef:
+    """Immutable reference to an evaluable benchmark scenario."""
+
+    benchmark: str
+    dimension: str
+    scenario_id: str
+    path: str
+    environment: str = "static"
+    version: str = "default"
+    gate_path: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SeatView:
+    """Seat-scoped visible observation passed to an agent.
+
+    Never carries judge-private ground truth, hidden script triggers, or
+    another seat's private workspace state.
+    """
+
+    seat_name: str
+    round_no: int
+    max_rounds: int
+    visible_messages: tuple[dict[str, Any], ...] = ()
+    visible_files: tuple[str, ...] = ()
+    submit_available: bool = False
+    extra_visible: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """Normalized model tool invocation."""
+
+    call_id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Action:
+    """Normalized public or private action taken during an episode."""
+
+    kind: str  # e.g. "message", "native_tool", "private_tool", "publish", "submit"
+    seat: str
+    name: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    round_no: int = 0
+    step: int = 0
+
+
+@dataclass(frozen=True)
+class Event:
+    """Structured event emitted during episode or workspace execution."""
+
+    kind: str
+    round_no: int = 0
+    seat: str | None = None
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class WorkspaceLimits:
+    """Resource and safety limits for an isolated episode workspace."""
+
+    docker_image: str = "socialrsi-bash:py312"
+    allowed_extensions: tuple[str, ...] = (".py", ".md", ".json", ".txt", ".csv")
+    max_file_bytes: int = 32768
+    max_workspace_files: int = 24
+    max_workspace_total_bytes: int = 131072
+    max_tool_output_chars: int = 6000
+    python_timeout_s: float = 10.0
+
+
+@dataclass(frozen=True)
+class BudgetPolicy:
+    """Explicit execution and token budget parameters for an experiment."""
+
+    max_rounds: int | None = None
+    max_private_steps_per_turn: int | None = None
+    max_tokens_per_call: int | None = None
+    max_total_tokens: int | None = None
+    max_balance_drop: str | float | None = None
+    notes: str = ""
+
+
+@dataclass(frozen=True)
+class EpisodeResult:
+    """Normalized outcome of a single completed episode."""
+
+    record_key: str
+    benchmark: str
+    scenario_id: str
+    arm: str
+    model: str
+    seed: int
+    passed: bool | None
+    score_raw: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+    metrics: dict[str, Any] = field(default_factory=dict)
+    artifacts: dict[str, str] = field(default_factory=dict)
+
+
+@runtime_checkable
+class EpisodeTask(Protocol):
+    """Minimal task contract consumed by the shared runtime controller."""
+
+    @property
+    def record_key(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+
+@runtime_checkable
+class WorkspaceExecutor(Protocol):
+    """Protocol for isolated code executors (e.g. Docker Python sandboxes)."""
+
+    def execute(
+        self,
+        *,
+        files: dict[str, bytes],
+        code: str | None = None,
+        script_path: str | None = None,
+        timeout_s: float | None = None,
+    ) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class AgentLoop(Protocol):
+    """Protocol for an agent turn loop operating on visible seat observations."""
+
+    def run_turn(
+        self,
+        *,
+        seat_view: SeatView,
+        system_prompt: str,
+        messages: Sequence[dict[str, Any]],
+        tools: Sequence[dict[str, Any]],
+    ) -> dict[str, Any]: ...

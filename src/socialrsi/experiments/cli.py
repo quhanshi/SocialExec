@@ -1,0 +1,235 @@
+"""Unified SocialExec CLI covering experiment catalog, preview, run, resume, summary, and runtime ops."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import time
+from typing import Sequence
+
+from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
+from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
+from socialrsi.experiments import preliminary, social_interaction as si
+from socialrsi.experiments.registry import ROOT, list_experiments, lookup_experiment, resolve_experiment_run
+from socialrsi.runtime.accounting import load_prices, reprice_legacy, usage_report
+from socialrsi.runtime.controller import query_progress, query_task, request_pause
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m socialrsi",
+        description="Unified SocialExec CLI for experiment catalog, preview, execution, offline summary, and runtime operations.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser("list", help="List functional experiments and their legacy phase mappings")
+
+    info = commands.add_parser("info", help="Show manifest, legacy paths, run IDs, and reports for an experiment")
+    info.add_argument("experiment", help="Functional ID (e.g. workspace/social_interaction) or legacy phase (e.g. phase17)")
+
+    for name in ("preview", "run"):
+        c = commands.add_parser(name, help=f"{name.capitalize()} an experiment plan")
+        c.add_argument(
+            "--experiment",
+            default="workspace/social_interaction",
+            help="Experiment ID (default: workspace/social_interaction; preview also supports preliminary/static)",
+        )
+        c.add_argument("--benchmark", default="simpletom", help="Static benchmark for preliminary/static preview")
+        c.add_argument("--prompt-mode", default="baseline", help="Prompt mode for preliminary/static preview")
+        c.add_argument("--limit", type=int, default=10, help="Item limit for preliminary/static preview")
+        c.add_argument("--dimensions", nargs="+", choices=si.DIMENSIONS)
+        c.add_argument("--stage", choices=("all", *si.SCREENS, *si.FULL_SCREENS), default="all")
+        c.add_argument("--scenarios", nargs="+", help="Explicit official scenario names")
+        c.add_argument("--arms", nargs="+", choices=tuple(ARM_MODES), default=None)
+        c.add_argument("--seeds", nargs="+", type=int)
+        c.add_argument("--model", default="deepseek-v4.1-flash-1017", choices=("deepseek-v4.1-flash-1017", "qwen4-max"))
+        c.add_argument("--effort", choices=("low", "high"), default="low")
+        c.add_argument("--limit-per-dimension", type=int)
+        c.add_argument("--shuffle-seed", type=int, default=1701)
+        if name == "run":
+            c.add_argument("--run-id", required=True)
+            c.add_argument("--runs-root", type=Path, default=None, help="Optional output root for new runs")
+            c.add_argument("--max-balance-drop", required=True, help="Account drawdown cap in the balance API unit")
+            c.add_argument("--max-tokens", type=int, default=None, help="Optional total input + output token cap")
+            c.add_argument("--concurrency", type=int, default=8)
+            c.add_argument("--max-concurrency", type=int, default=24)
+            c.add_argument("--docker-concurrency", type=int, default=4)
+            c.add_argument("--no-progress", action="store_true")
+
+    s = commands.add_parser("summary", help="Offline read-only summary (no API keys or Docker required)")
+    s.add_argument("run_dir", nargs="?", type=str, help="Run directory path or legacy run ID")
+    s.add_argument("--initiative-reference", type=str, help="Completed initiative12 directory or run ID (228 episodes)")
+    s.add_argument(
+        "--social60",
+        nargs=2,
+        metavar=("NEXT408_DIR", "S12_DIR"),
+        help="Offline 180-pair social60 + behavior audit across next408 and s12 runs",
+    )
+    s.add_argument(
+        "--ablations",
+        nargs=3,
+        metavar=("INITIATIVE_DIR", "NEXT408_DIR", "WB_DIR"),
+        help="Offline 36-pair initiative + 18-pair whistleblowing ablation audit",
+    )
+
+    build = commands.add_parser("build-image", help="Build pinned CI sandbox Docker image")
+    build.add_argument("--base-image", help="Override base; default prefers local socialrsi-bash:py312")
+    build.add_argument("--pip-index-url", help="Optional public PyPI mirror (no credentials)")
+
+    commands.add_parser("smoke", help="Offline CI Docker sandbox isolation & publication smoke test (0 API calls)")
+
+    for op_name in ("status", "usage", "pause"):
+        op = commands.add_parser(op_name, help=f"Runtime {op_name} for a run directory")
+        op.add_argument("run_dir", type=str)
+        if op_name == "status":
+            op.add_argument("--watch", type=float, metavar="SECONDS")
+
+    billing = commands.add_parser("balance", help="Read account balance without a model request")
+    billing.add_argument("--config-root", type=Path, default=ROOT)
+
+    task_cmd = commands.add_parser("task", help="Inspect a single record_key in a run directory")
+    task_cmd.add_argument("run_dir", type=str)
+    task_cmd.add_argument("record_key")
+
+    repricer = commands.add_parser("reprice", help="Estimate historical run costs without modifying files")
+    repricer.add_argument("run_dir", type=str)
+    repricer.add_argument("--config-root", type=Path, default=ROOT)
+    repricer.add_argument("--alias", action="append", default=[], metavar="ALIAS=MODEL")
+
+    return parser
+
+
+def _resolve_dir(value: str) -> Path:
+    p = Path(value)
+    if p.is_dir():
+        return p
+    return resolve_experiment_run(value, root=ROOT)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "list":
+            result = [
+                {
+                    "experiment_id": r.experiment_id,
+                    "legacy_phases": list(r.legacy_phases),
+                    "status": r.status,
+                    "title": r.title,
+                    "entrypoint": r.entrypoint,
+                }
+                for r in list_experiments(ROOT)
+            ]
+        elif args.command == "info":
+            result = lookup_experiment(args.experiment, root=ROOT).to_dict()
+        elif args.command == "build-image":
+            result = si.build_image(base_image=args.base_image, pip_index_url=args.pip_index_url)
+        elif args.command == "smoke":
+            result = si.smoke(ROOT)
+        elif args.command == "summary":
+            if args.social60:
+                result = analyze_social60_batches(_resolve_dir(args.social60[0]), _resolve_dir(args.social60[1]))
+            elif args.ablations:
+                result = analyze_ablation_batches(
+                    _resolve_dir(args.ablations[0]),
+                    _resolve_dir(args.ablations[1]),
+                    _resolve_dir(args.ablations[2]),
+                )
+            else:
+                if not args.run_dir:
+                    parser.exit(2, "Provide run_dir, --social60, or --ablations\n")
+                target = _resolve_dir(args.run_dir)
+                result = si.summary(target)
+                if args.initiative_reference:
+                    result["cross_batch_initiative"] = si.initiative_comparison(
+                        target, _resolve_dir(args.initiative_reference)
+                    )
+        elif args.command == "preview":
+            if args.experiment == "preliminary/static":
+                result = preliminary.preview_static_experiment(
+                    benchmark=args.benchmark,
+                    prompt_mode=args.prompt_mode,
+                    limit=args.limit,
+                    seed=args.seeds[0] if args.seeds else 42,
+                    root=ROOT,
+                )
+            elif args.experiment in ("workspace/social_interaction", "phase17", "17"):
+                tasks = si.plan(
+                    dimensions=args.dimensions,
+                    arms=args.arms,
+                    seeds=args.seeds,
+                    model=args.model,
+                    effort=args.effort,
+                    limit_per_dimension=args.limit_per_dimension,
+                    shuffle_seed=args.shuffle_seed,
+                    stage=args.stage,
+                    scenarios=args.scenarios,
+                )
+                result = si.preview(tasks)
+            else:
+                raise ValueError(f"Preview is not configured for experiment {args.experiment!r}")
+        elif args.command == "run":
+            if args.experiment not in ("workspace/social_interaction", "phase17", "17"):
+                raise ValueError(f"Run via unified CLI is currently enabled for workspace/social_interaction, got {args.experiment!r}")
+            tasks = si.plan(
+                dimensions=args.dimensions,
+                arms=args.arms,
+                seeds=args.seeds,
+                model=args.model,
+                effort=args.effort,
+                limit_per_dimension=args.limit_per_dimension,
+                shuffle_seed=args.shuffle_seed,
+                stage=args.stage,
+                scenarios=args.scenarios,
+            )
+            result = si.execute(
+                tasks,
+                run_id=args.run_id,
+                runs_root=args.runs_root,
+                max_balance_drop=args.max_balance_drop,
+                max_tokens=args.max_tokens,
+                concurrency=args.concurrency,
+                max_concurrency=args.max_concurrency,
+                docker_concurrency=args.docker_concurrency,
+                show_progress=not args.no_progress,
+            )
+        elif args.command == "balance":
+            from socialrsi.adapters.models.config import load_gateway_credentials
+            from socialrsi.runtime.billing import load_billing
+
+            credentials, _ = load_gateway_credentials(args.config_root)
+            reading = load_billing(args.config_root, credentials).read()
+            result = {
+                "remaining": str(reading.remaining),
+                "unit": reading.unit,
+                "quota": str(reading.quota) if reading.quota is not None else None,
+                "mode": reading.mode,
+            }
+        elif args.command == "pause":
+            result = request_pause(_resolve_dir(args.run_dir))
+        elif args.command == "usage":
+            result = usage_report(_resolve_dir(args.run_dir))
+        elif args.command == "task":
+            result = query_task(_resolve_dir(args.run_dir), args.record_key)
+        elif args.command == "reprice":
+            aliases = dict(value.split("=", 1) for value in args.alias)
+            result = reprice_legacy(_resolve_dir(args.run_dir), load_prices(args.config_root), aliases)
+        elif args.command == "status":
+            target = _resolve_dir(args.run_dir)
+            while True:
+                result = query_progress(target)
+                print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
+                if not args.watch or result["state"] not in ("running", "draining", "legacy_or_not_started"):
+                    return 0
+                time.sleep(max(0.5, args.watch))
+        else:
+            parser.exit(2, f"Unknown command: {args.command}\n")
+    except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        parser.exit(2, f"SocialExec: {exc}\n")
+    except KeyboardInterrupt:
+        return 130
+
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    return int(bool(isinstance(result, dict) and result.get("error_count")))

@@ -14,10 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from socialrsi.runtime.ci_gateway import configure_ci_env
+from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
+from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
+from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
+from socialrsi.adapters.models.sanitization import sanitize_ci_response, sanitize_dsml_text, sanitize_tool_args
 from socialrsi.env import ModelCredentials, load_credentials
-from socialrsi.phase3.ci_bridge import classify_ci_outcome, ensure_ci_on_path, extract_joint_score
-from socialrsi.phase9.llm_client import sanitize_dsml_text, sanitize_tool_args
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 SKILL_UNIVERSAL_PATH = ROOT_DIR / "phase10" / "SKILL_UNIVERSAL.md"
@@ -75,28 +76,6 @@ def setup_phase10_ci_env(root: Path | None = None, creds: ModelCredentials | Non
     configure_ci_env(credentials=c, usage_log=usage_log, compat=compat,
                      judge_alias="p10-judge", budget_usd=500)
     return ci_root
-
-
-def sanitize_ci_response(resp: dict[str, Any]) -> dict[str, Any]:
-    """Strip DeepSeek <｜DSML｜> XML artifacts from CI harness call_model response."""
-    if not isinstance(resp, dict):
-        return resp
-    out = dict(resp)
-    if isinstance(out.get("text"), str):
-        out["text"] = sanitize_dsml_text(out["text"])
-    tcs = out.get("tool_calls")
-    if isinstance(tcs, list):
-        clean_tcs = []
-        for tc in tcs:
-            if isinstance(tc, dict):
-                tc2 = dict(tc)
-                if isinstance(tc2.get("input"), dict):
-                    tc2["input"] = sanitize_tool_args(tc2["input"])
-                clean_tcs.append(tc2)
-            else:
-                clean_tcs.append(tc)
-        out["tool_calls"] = clean_tcs
-    return out
 
 
 def _win_safe_env(cwd: Path, extra_env: dict[str, str | None] | None = None) -> dict[str, str]:

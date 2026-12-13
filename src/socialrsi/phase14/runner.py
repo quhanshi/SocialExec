@@ -15,11 +15,16 @@ import time
 import sys
 from typing import Any, Literal, Sequence
 
+from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env, install_ci_transport, metered_ci_call
+from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path, load_utf8_episode as _load_utf8_episode
+from socialrsi.adapters.benchmarks.ci.scoring import (
+    classify_ci_outcome,
+    extract_judge_diagnostics,
+    extract_score_views,
+)
+from socialrsi.adapters.models.sanitization import sanitize_ci_response
+from socialrsi.capabilities.draft_checker import audit_episode_drafts_offline
 from socialrsi.env import ModelCredentials, load_credentials
-from socialrsi.phase3.ci_bridge import classify_ci_outcome, ensure_ci_on_path
-from socialrsi.phase10.ci_runner import _normalize_proxy_env, sanitize_ci_response
-from socialrsi.phase13.metrics_common import extract_judge_diagnostics, extract_score_views
-from socialrsi.phase13.workspace import DockerSandboxUnavailableError, check_docker_sandbox_ready
 from socialrsi.phase14.config import (
     ARM_SPECS,
     FROZEN_BUDGET,
@@ -30,13 +35,13 @@ from socialrsi.phase14.config import (
     build_phase14_addendum,
     load_skill_for_family,
 )
-from socialrsi.phase14.draft_checker import audit_episode_drafts_offline
 from socialrsi.phase14.driver import Phase14TurnDriver
+from socialrsi.runtime.accounting import ACTIVE_REQUEST
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler, FatalQuotaOrAuthError, RateLimitSignal
 from socialrsi.runtime.storage import append_jsonl_atomic, load_completed_keys
-from socialrsi.runtime.accounting import ACTIVE_REQUEST
-from socialrsi.runtime.ci_gateway import install_ci_transport, metered_ci_call, configure_ci_env
-from socialrsi.runtime.transport import classify_failure, retry_after_seconds
+from socialrsi.runtime.transport import classify_failure, normalize_proxy_env as _normalize_proxy_env, retry_after_seconds
+from socialrsi.workspace.errors import DockerSandboxUnavailableError
+from socialrsi.workspace.sandbox import check_docker_sandbox_ready
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 DEFAULT_MANIFEST_PATH = ROOT_DIR / "phase14" / "data" / "phase14_manifest.json"
@@ -559,16 +564,6 @@ def install_phase14_ci_patches_once(root: Path | None = None) -> None:
         llm_mod.call_model = _p14_call_model  # type: ignore[assignment]
         ep_mod.call_model = _p14_call_model  # type: ignore[assignment]
         _PATCHED = True
-
-
-def _load_utf8_episode(episode_path: str | Path) -> tuple[dict[str, Any], dict[str, Any], Path]:
-    import yaml
-
-    path = Path(episode_path)
-    path = path / "episode.yaml" if path.is_dir() else path
-    episode = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
-    record = json.loads((path.parent / episode.get("record", "record.json")).read_text(encoding="utf-8-sig"))
-    return episode, record, path.parent
 
 
 def _guard_stage1_evaluated_requests(driver: Phase14TurnDriver) -> None:

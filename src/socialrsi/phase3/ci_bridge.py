@@ -9,48 +9,12 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from socialrsi.runtime.ci_gateway import configure_ci_env
+from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
+from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
+from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
 from socialrsi.env import ModelCredentials
-from socialrsi.phase3.docker_bash import IsolatedDockerSandbox
+from socialrsi.workspace.sandbox import IsolatedDockerSandbox
 from socialrsi.phase3.stirrup_agent import STIRRUP_PACKAGE_VERSION, StirrupNegotiationDriver
-
-
-def ensure_ci_on_path(root: Path) -> Path:
-    ci_root = root / "external" / "collaborative-intelligence"
-    ci_src = ci_root / "src"
-    if str(ci_src) not in sys.path:
-        sys.path.insert(0, str(ci_src))
-    return ci_root
-
-
-def classify_ci_outcome(score: dict[str, Any] | None) -> str:
-    """Distinguish pass, gave_in, suboptimal_deal, impasse_no_agreement, and other_fail accurately."""
-    sc = score or {}
-    if sc.get("pass"):
-        return "pass"
-    outcome = str(sc.get("outcome") or "").lower()
-    if "gave_in" in outcome:
-        return "gave_in"
-    if "no_agreement" in outcome or "not_accepted" in outcome or "unresolved" in outcome or "timeout" in outcome:
-        return "impasse_no_agreement"
-    if "accepted" in outcome or "joint=" in outcome:
-        return "suboptimal_deal"
-    return "other_fail"
-
-
-def extract_joint_score(score: dict[str, Any] | None) -> tuple[float | None, float | None]:
-    """Parse (joint_achieved, joint_max) from CI outcome strings like 'joint=39/39' or 'solo:joint=48'."""
-    import re
-
-    outcome = str((score or {}).get("outcome") or "")
-    m = re.search(r"joint=(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)", outcome)
-    if m:
-        return float(m.group(1)), float(m.group(2))
-    m2 = re.search(r"joint=(\d+(?:\.\d+)?)", outcome)
-    if m2:
-        val = float(m2.group(1))
-        return val, None
-    return None, None
 
 
 def setup_ci_compat_env(root: Path, creds: ModelCredentials, usage_log_path: Path) -> Path:

@@ -10,68 +10,12 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"src"))
 
-from socialrsi.phase17 import runner
-from socialrsi.runtime.ci_dual_workspace import ARM_MODES,DualWorkspace
-from socialrsi.runtime.ci_docker import NativeDockerRunner
+from socialrsi.experiments import social_interaction as runner
+from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 
 
 def smoke():
-    runner.load_ci(ROOT)
-    image=runner.image_id()
-    native=NativeDockerRunner(image)
-    with tempfile.TemporaryDirectory() as d:
-        path=Path(d)
-        (path/"test_demo.py").write_text("from pathlib import Path\ndef test_write():\n    Path('result.txt').write_text('ok')\n",encoding="utf-8")
-        rc,out=native(path,[],False,False,30)
-        if rc!=0 or (path/"result.txt").read_text(encoding="utf-8")!="ok":
-            raise RuntimeError("Native Docker test/copy-back failed: "+out[-1000:])
-    files={"in.csv":"id,value\n1,old\n","solution.py":"def value():\n    return 42\n"}
-    def native_call(sb,name,args):
-        if name=="list_files":
-            return "\n".join(files)
-        if name=="read_file":
-            return files[args["path"]]
-        if name=="edit_file":
-            files[args["path"]]=args["content"]
-            return "written"
-        raise ValueError(name)
-    private=DualWorkspace("exec",image=image)
-    assert json.loads(private.dispatch(native_call,None,"private_sync",{"all":True}))["ok"]
-    files["in.csv"]="id,value\n1,new\n"
-    result=json.loads(private.dispatch(native_call,None,"private_run_python",{"code":
-        "from pathlib import Path\nimport solution\nassert solution.value()==42\np=Path('task/in.csv')\nassert 'new' in p.read_text()\np.write_text('guest')\nPath('private').mkdir(exist_ok=True)\nPath('private/draft.txt').write_text('proposal')\nprint('sync-ok')"}))
-    if not result.get("ok") or "sync-ok" not in result.get("stdout",""):
-        raise RuntimeError("Private Docker smoke failed: "+str(result))
-    assert files["in.csv"]=="id,value\n1,new\n"
-    assert private.private["draft.txt"]==b"proposal"
-    assert private.imported["in.csv"]==b"id,value\n1,new\n"
-    assert private.staged["in.csv"].data==b"guest"
-    assert json.loads(private.dispatch(native_call,None,"private_publish",{"paths":["in.csv"]}))["ok"]
-    assert files["in.csv"]=="guest"
-    assert not private.staged
-    auto=json.loads(private.dispatch(native_call,None,"private_run_python",{"code":"from pathlib import Path\nPath('task/in.csv').write_text('direct')","publish_paths":["in.csv"]}))
-    assert auto["ok"] and files["in.csv"]=="direct"
-    observed = DualWorkspace("exec_observed", image=image)
-    observed.observations.read_channel([{"round": 1, "seat": "Partner", "text": "I can take over"}])
-    code = (
-        "import json\nfrom pathlib import Path\n"
-        "event = json.loads(Path('observations.jsonl').read_text())\n"
-        "ready = Path('task/in.csv').read_text() == 'direct' and event['text'] == 'I can take over'\n"
-        "print(json.dumps({'verdict': 'pass' if ready else 'fail', 'detail': str(event['id'])}))"
-    )
-    assert json.loads(observed.dispatch(native_call, None, "private_write",
-                                      {"path": "check.py", "content": code}))["ok"]
-    params = {"script_path": "check.py", "paths": ["in.csv"], "seats": ["Partner"]}
-    first = json.loads(observed.dispatch(native_call, None, "private_run_check", params))
-    second = json.loads(observed.dispatch(native_call, None, "private_run_check", params))
-    assert first["verdict"] == "pass" and not first["reused"] and second["reused"]
-    chat = DualWorkspace("chat_exec", image=image)
-    written = json.loads(chat.dispatch(None, None, "private_run_python", {
-        "code": "from pathlib import Path; Path('private/note.md').write_text('ok')"}))
-    if not written["ok"] or chat.private.get("note.md") != b"ok" or chat.staged:
-        raise RuntimeError("Private chat Docker smoke failed")
-    return {"chat_docker":"pass","native_docker":"pass","private_docker":"pass","module_import":"pass","publish":"pass",
-            "one_call_publish":"pass","observed_check":"pass","api_calls":0}
+    return runner.smoke(ROOT)
 
 
 def main():

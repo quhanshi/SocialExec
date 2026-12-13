@@ -1,11 +1,29 @@
 # SocialExec
 
-研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。历史包名 `socialrsi` 和旧阶段入口仍保留。
+研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。保留 `socialrsi` 导入名和旧阶段兼容入口。
 
-**当前顺序是先重构，再做受控复验。** 先读[研究总览与历史索引](docs/research/README.md)。需要查结果、改结构或设计下一轮实验时，分别看[工作区证据与配对数据](docs/research/workspace.md)、[按功能重构的交接方案](docs/research/refactor.md)和[待验证实验与对手模拟](docs/research/plan.md)。
-
+- **按功能索引与实验入口**：[experiments/README.md](experiments/README.md) · [研究总览](docs/research/README.md) · [工作区证据与配对数据](docs/research/workspace.md) · [重构设计基线](docs/research/refactor.md) · [待验证实验](docs/research/plan.md)
+- **核心架构模块（`src/socialrsi/`）**：
+  - `core/`：最小场景、席位可见观测、动作、事件、预算与协议（零外部/基准/阶段依赖）
+  - `workspace/`：局内私有文件存储、路径与归档校验、隔离 Docker Bash/Python 沙箱（不可用时失败关闭）
+  - `runtime/`：共享传输、自适应调度、控制器、断点恢复、账本与余额预算（无 `phaseN` 反向依赖）
+  - `adapters/models/` & `adapters/benchmarks/`：模型角色与响应清洗（DSML）、静态基准及 CI（chat/sandbox/镜像/发布桥）适配器
+  - `capabilities/`：可复用的来源账本、约束求解器、草稿一致性检查与反事实推演（供原生工具与 CodeAct 共享）
+  - `agents/` & `analysis/`：静态提示装配、私有工具发言循环、纯离线只读结果读取（含冲突检测）与行为归因
+  - `experiments/` 与统一 CLI（`python -m socialrsi`）：覆盖 `list`、`info`、`preview`、`run`、`summary`、`smoke`、`status`、`usage`、`pause`、`balance`、`task`、`reprice`
 - [研究边界](docs/research_focus.md) · [共享运行时](docs/runtime.md) · [当前 CI 运行说明](phase17/README.md)
-- 现有目录仍按 Phase 编号组织。下文保留早期复现实验的说明，研究优先级以总览为准。
+
+```powershell
+# 查看按功能组织的实验目录与历史阶段映射
+python -m socialrsi list
+python -m socialrsi info workspace/social_interaction
+
+# 零费用预览计划与离线只读汇总（无需 API Key 或 Docker）
+python -m socialrsi preview --stage social60 --arms base skill notes exec --seeds 1 2
+python -m socialrsi summary --social60 p17_next408_v1 p17_social60_s12_v1
+```
+
+> 历史阶段目录（`phase2/`–`phase17/`）与本机未入库运行记录保持原位，旧入口通过单向兼容层继续工作。下文保留早期 Phase 1 复现说明，研究优先级以总览与 [experiments/README.md](experiments/README.md) 为准。
 
 ---
 
