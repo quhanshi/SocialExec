@@ -1,5 +1,7 @@
 # SocialExec
 
+[实验 A 的运行命令和设计](experiments/workspace/fixed_opening_v1/README.md) · 固定 33 个信息共享开场，对比 Skill、Reflection、Scratch、Notes，共 132 局。
+
 研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。保留 `socialrsi` 导入名和旧阶段兼容入口。
 
 - **按功能索引与实验入口**：[experiments/README.md](experiments/README.md) · [研究总览](docs/research/README.md) · [工作区证据与配对数据](docs/research/workspace.md) · [重构设计基线](docs/research/refactor.md) · [待验证实验](docs/research/plan.md)

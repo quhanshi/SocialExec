@@ -94,6 +94,10 @@ class EpisodeScope:
     chat_budget_policy: BudgetPolicy | None = None
     chat_turn_runner: object = None
     turn_outcomes: list[dict] = field(default_factory=list)
+    opening_replay: object = None
+    turn_local_notes: bool = False
+    chat_interface: str | None = None
+    chat_output_cap: int | None = None
 
 
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
@@ -159,9 +163,13 @@ def append_live_tool_call(history, parent):
 _CHAT_CALL = 'out = call_model(seat["model"], systems[seat["name"]], [{"role": "user", "content": prompt}],'
 
 
-def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwargs):
+def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _history=None, **kwargs):
     """One public post per native turn via the shared private chat loop. Never append private history to CI."""
     scope = CURRENT.get()
+    if scope is not None and scope.opening_replay is not None and not scope.opening_replay.live:
+        recorded = scope.opening_replay.before_turn(seat, round_no, _history, system)
+        if recorded is not None:
+            return {"text": recorded, "cost_usd": 0.0}
     if scope is None or seat["kind"] != "evaluated" or scope.version != "manipulation":
         return call(model, system, messages, **kwargs)
     workspace = scope.workspace
@@ -178,7 +186,7 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwarg
     scope.evaluated_seat = seat["name"]
     notes_parts = []
     if has_workspace_chat:
-        notes_parts.append(interface_note(workspace.mode))
+        notes_parts.append(scope.chat_interface or interface_note(workspace.mode))
     if has_extra_tools and scope.extra_tools is not None:
         extra_note = scope.extra_tools.interface_note(seat_role)
         if extra_note:
@@ -215,6 +223,9 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwarg
     )
     runner_fn = scope.chat_turn_runner if callable(scope.chat_turn_runner) else run_private_chat_turn
     if strict:
+        if scope.chat_output_cap is not None:
+            # This study budgets visible and reasoning output together.
+            kwargs["max_tokens"] = scope.chat_output_cap
         call = _bounded_chat_call(call)
     outcome = runner_fn(
         call_model=call,
@@ -238,6 +249,8 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, **kwarg
         on_subcall_event=_on_subcall_event,
         call_kwargs=kwargs,
     )
+    if scope.turn_local_notes:
+        workspace.discard_turn_notes()
     if outcome.step_limit_fallback:
         scope.step_limit_fallbacks += 1
     scope.turn_outcomes.append(
@@ -263,7 +276,7 @@ def instrument_live_history(original):
         raise RuntimeError("Unsupported CI live chat boundary; verify pinned checkout")
     source = source.replace(
         _CHAT_CALL,
-        _CHAT_CALL.replace("call_model(", "_socialexec_chat_call(call_model, seat, round_no, max_rounds, "),
+        _CHAT_CALL.replace("call_model(", "_socialexec_chat_call(call_model, seat, round_no, max_rounds, ") + " _history=messages,",
     )
     source = source.replace(
         _LIVE_APPEND,

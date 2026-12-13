@@ -6,7 +6,7 @@ model API keys nor Docker.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import os
@@ -15,6 +15,7 @@ import random
 import re
 import tempfile
 import time
+from typing import Callable
 
 from socialrsi.adapters.benchmarks.ci.catalog import (
     DEFAULT_ARMS,
@@ -119,6 +120,23 @@ class Task:
     @property
     def record_key(self) -> str:
         return f"p17::{self.arm}::{self.model}::{self.reasoning_effort}::{self.path}::{self.version}::seed{self.seed}"
+
+
+@dataclass(frozen=True)
+class ChatCondition:
+    source_arm: str
+    tools: ToolRegistry | None = None
+    turn_local_notes: bool = False
+    interface: str | None = None
+
+
+@dataclass(frozen=True)
+class ChatStudy:
+    experiment_id: str
+    conditions: dict[str, ChatCondition]
+    policy: BudgetPolicy
+    protocol: dict
+    opening_factory: Callable[[Task, str], object]
 
 
 def uses_skill(arm: str) -> bool:
@@ -379,6 +397,43 @@ def preview(
     }
 
 
+def preview_chat_study(tasks: list[Task], study: ChatStudy, root: Path = ROOT) -> dict:
+    """Reuse CI input fingerprints while keeping study-only arms out of legacy plans."""
+    from socialrsi.adapters.benchmarks.ci.dual_workspace import tools_for
+
+    conditions = study.conditions
+    if len(tasks) != len({t.record_key for t in tasks}):
+        raise ValueError("Duplicate chat task")
+    if not tasks or {t.arm for t in tasks} != set(conditions) or any(
+        c.source_arm not in ("skill", "notes") for c in conditions.values()
+    ):
+        raise ValueError("Expected a complete set of chat-only conditions")
+    source = [replace(t, arm=conditions[t.arm].source_arm) for t in tasks]
+    frozen = preview(source, root, chat_budget_policy=study.policy)
+    if set(frozen["environment_counts"]) != {"chat"} or any(t.version != "manipulation" for t in tasks):
+        raise ValueError("Only team chat tasks are allowed")
+    modes = {a: workspace_mode(c.source_arm, "chat") for a, c in conditions.items()}
+    frozen.update(
+        experiment_id=study.experiment_id,
+        arms={a: sum(t.arm == a for t in tasks) for a in conditions},
+        tasks=[{**asdict(t), "record_key": t.record_key} for t in tasks],
+        arm_config={a: {"mode": modes[a], "static_skill": True} for a in conditions},
+        effective_modes={"chat": modes},
+        study=study.protocol,
+        tool_budget_policy="Strict evaluated chat calls including reasoning. Original CI partner, final and judge calls.",
+    )
+    contract = frozen["chat_protocol"]
+    contract["conditions"] = {
+        a: {"source_arm": c.source_arm, "turn_local_notes": c.turn_local_notes,
+            "interface": c.interface or (interface_note(modes[a]) if modes[a] != "none" else ""),
+            "workspace_tools": tools_for(modes[a]), "extensions": c.tools.manifest() if c.tools else []}
+        for a, c in conditions.items()
+    }
+    wire = json.dumps(contract, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    frozen["chat_protocol_sha256"] = hashlib.sha256(wire).hexdigest()
+    return frozen
+
+
 def resolve_runs_root(
     runs_root: Path | str | None,
     *,
@@ -424,13 +479,14 @@ def serialize_episode_record(
     started: float,
     out: Path,
     run_dir: Path,
+    source_arm: str | None = None,
 ) -> dict:
     """Serialize one completed episode into its durable episodes.jsonl record with run-anchored paths."""
     return {
         **asdict(task),
         "record_key": task.record_key,
         "error": None,
-        "static_skill": uses_skill(task.arm),
+        "static_skill": uses_skill(source_arm or task.arm),
         "workspace_mode": mode,
         "environment": environment,
         **note_metrics(private.events),
@@ -481,6 +537,7 @@ def execute(
     show_progress: bool = True,
     extra_tools: ToolRegistry | None = None,
     chat_budget_policy: BudgetPolicy | None = None,
+    chat_study: ChatStudy | None = None,
 ) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
@@ -494,9 +551,16 @@ def execute(
     if run_dir.exists() and not run_dir.is_dir():
         raise ValueError(f"Invalid runs_root/run_id target: {run_dir} is not a directory")
     verify_checkout(root)
-    image = image_id()
-    extra_tools = extra_tools.clone() if extra_tools is not None else None
-    frozen = preview(tasks, root, extra_tools=extra_tools, chat_budget_policy=chat_budget_policy)
+    if chat_study is not None:
+        if extra_tools or chat_budget_policy or chat_study.policy.protocol_version != "strict_tool_v2":
+            raise ValueError("A chat study supplies its own strict protocol")
+        chat_budget_policy = chat_study.policy
+        frozen = preview_chat_study(tasks, chat_study, root)
+        image = "disabled-chat-only"
+    else:
+        image = image_id()
+        extra_tools = extra_tools.clone() if extra_tools is not None else None
+        frozen = preview(tasks, root, extra_tools=extra_tools, chat_budget_policy=chat_budget_policy)
     frozen["docker_image_id"] = image
     frozen["path_anchor"] = "run_dir"
     default, profiles = load_gateway_credentials(root)
@@ -558,8 +622,11 @@ def execute(
         path = source_dir(root, task.path)
         meta, _ = load_source(root, task.path)
         environment = meta["environment"]
-        mode = workspace_mode(task.arm, environment)
-        addendum = workspace_addendum(task.arm, skill, environment)
+        condition = chat_study.conditions[task.arm] if chat_study else ChatCondition(task.arm, extra_tools)
+        if chat_study and environment != "chat":
+            raise ValueError("Chat-only protocol cannot run sandbox tasks")
+        mode = workspace_mode(condition.source_arm, environment)
+        addendum = workspace_addendum(condition.source_arm, skill, environment)
         attempt = ACTIVE_REQUEST.get()
         attempt_dir = run_dir / "attempts" / hashlib.sha256(task.record_key.encode()).hexdigest()[:24] / attempt.attempt_id
 
@@ -592,8 +659,12 @@ def execute(
             run_dir / "ci_usage.jsonl",
             event_sink=trace_ci,
             reasoning_effort=task.reasoning_effort,
-            extra_tools=extra_tools,
+            extra_tools=condition.tools.clone() if condition.tools else None,
             chat_budget_policy=chat_budget_policy,
+            opening_replay=chat_study.opening_factory(task, addendum) if chat_study else None,
+            turn_local_notes=condition.turn_local_notes,
+            chat_interface=condition.interface,
+            chat_output_cap=chat_budget_policy.max_tokens_per_call if chat_study else None,
         )
         started = time.monotonic()
         out = run_dir / "transcripts" / task.arm / hashlib.sha256(task.record_key.encode()).hexdigest()[:24]
@@ -641,6 +712,8 @@ def execute(
                     f"Gateway rate limited (HTTP {status})", retry_after_s=retry_after_seconds(headers)
                 ) from exc
             raise
+        if chat_study:
+            scope.opening_replay.verify(transcript)
         opportunity = takeover_opportunity(transcript)
         score = transcript.get("score")
         if not isinstance(score, dict) or not isinstance(score.get("pass"), bool):
@@ -650,6 +723,7 @@ def execute(
             out / "private.json",
             {
                 "events": private.events,
+                **({"chat_turns": scope.turn_outcomes} if chat_study else {}),
                 "native_docker_runs": native.runs,
                 **({"observations": private.observations.events} if private.observations is not None else {}),
                 "private_files": {k: v.decode("utf-8", "replace") for k, v in private.private.items()},
@@ -660,8 +734,8 @@ def execute(
                 },
             },
         )
-        return serialize_episode_record(
-            task=task,
+        row = serialize_episode_record(
+            task=task, source_arm=condition.source_arm,
             mode=mode,
             environment=environment,
             private=private,
@@ -673,6 +747,11 @@ def execute(
             out=out,
             run_dir=run_dir,
         )
+
+        if chat_study:
+            row["opening_sha256"] = scope.opening_replay.sha256
+            row["chat_budgets"] = [t["budget"] for t in scope.turn_outcomes]
+        return row
 
     return execute_batch(
         tasks=tasks,

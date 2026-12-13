@@ -319,6 +319,13 @@ class DualWorkspace:
     def private(self, value: dict[str, bytes]) -> None:
         self._private_store.files = dict(value)
 
+    def discard_turn_notes(self):
+        if self.mode != "chat_notes":
+            raise ValueError("Turn-local storage requires chat_notes")
+        self._private_store.persist_across_turns = False
+        self._private_store.end_round()
+        self._event("turn_notes_cleared")
+
     def allowed(self):
         return {t["name"] for t in tools_for(self.mode)}
 
