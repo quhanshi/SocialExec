@@ -252,6 +252,7 @@ class RuntimeMonitor:
         self.states = {}
         self.recent = deque()
         self.history = {}
+        self.thread_rate_history = {}
         self.history_step = 5.0
         self.logs = deque(maxlen=12)
         self.interrupt_requested = False
@@ -408,21 +409,35 @@ class RuntimeMonitor:
                     int(data.get("max_steps") or 0),
                 )
 
-    def _record_history(self, now, tokens, limited):
+    def _ensure_history_index(self, now):
         # Incremental time buckets; coarsen by powers of two for long
-        # sessions. Memory and aggregation cost stay bounded.
+        # sessions so total tokens, per-thread avg speed, and 429 markers stay aligned.
         index = max(0, int((now - self.started) / self.history_step))
         while index >= 512:
             merged = {}
             for i, value in self.history.items():
                 merged[i // 2] = merged.get(i // 2, 0) + value
             self.history = merged
+            merged_tr = {}
+            for i, (rsum, cnt) in self.thread_rate_history.items():
+                prev_s, prev_c = merged_tr.get(i // 2, (0.0, 0))
+                merged_tr[i // 2] = (prev_s + rsum, prev_c + cnt)
+            self.thread_rate_history = merged_tr
             self.rate_limits_history = {i // 2 for i in self.rate_limits_history}
             self.history_step *= 2
             index //= 2
+        return index
+
+    def _record_history(self, now, tokens, limited):
+        index = self._ensure_history_index(now)
         self.history[index] = self.history.get(index, 0) + tokens
         if limited:
             self.rate_limits_history.add(index)
+
+    def _record_thread_rate(self, now, avg_rate):
+        index = self._ensure_history_index(now)
+        rsum, cnt = self.thread_rate_history.get(index, (0.0, 0))
+        self.thread_rate_history[index] = (rsum + max(0.0, float(avg_rate)), cnt + 1)
 
     def _history_bins(self, now):
         count = max(1, int((now - self.started) / self.history_step) + 1)
@@ -433,6 +448,18 @@ class RuntimeMonitor:
             bins[min(n - 1, i // stride)] += value
         limited = {min(n - 1, i // stride) for i in self.rate_limits_history}
         return bins, limited, n * stride * self.history_step
+
+    def _thread_rate_bins(self, now):
+        count = max(1, int((now - self.started) / self.history_step) + 1)
+        stride = max(1, math.ceil(count / 24))
+        n = math.ceil(count / stride)
+        sums = [0.0] * n
+        counts = [0] * n
+        for i, (rsum, cnt) in self.thread_rate_history.items():
+            b = min(n - 1, i // stride)
+            sums[b] += rsum
+            counts[b] += cnt
+        return [sums[b] / counts[b] if counts[b] > 0 else 0.0 for b in range(n)]
 
     def active_status(self, keys):
         now = time.monotonic()
@@ -662,25 +689,38 @@ class RuntimeMonitor:
         out.append(f"{pad_gap}{l3:>{readout_w}}", style="dim")
         return out
 
-    def _chart(self, bins, limited, width, height=8, *, span_s=None):
-        """Current-session completed output tok/s per time bucket."""
+    def _chart(self, bins, limited, width, height=10, *, span_s=None, thread_rates=None):
+        """Current-session total output tok/s (left Y) and per-thread avg tok/s (right Y)."""
         if width < 32 or height < 5 or not bins:
             return None
         n = len(bins)
         span = float(span_s) if span_s and span_s > 0 else float(n * 5)
         bin_w = max(0.5, span / n)
         ys = [b / bin_w for b in bins]
-        y_span = max(2, height - 2)
-        if y_span % 2 == 0 and 2 <= y_span // 2 <= 4:
-            y_intervals = y_span // 2
-        else:
-            y_intervals = next((k for k in (3, 4, 2) if y_span % k == 0), 2)
-        y_top, y_pos, y_lbl = _nice_y_ticks(max(ys, default=0.0), intervals=y_intervals)
+
+        y2s = None
+        if thread_rates is not None and len(thread_rates) > 0:
+            if len(thread_rates) == n:
+                y2s = [max(0.0, float(v)) for v in thread_rates]
+            elif len(thread_rates) > n:
+                y2s = [max(0.0, float(v)) for v in thread_rates[-n:]]
+            else:
+                y2s = [0.0] * (n - len(thread_rates)) + [max(0.0, float(v)) for v in thread_rates]
 
         self.chart_backend = "builtin"
         self.chart_error = None
         if _plt is not None and self.nerd and width >= 46:
             try:
+                # Plotext with axes(True) uses 3 chrome rows (top border, bottom border, x labels).
+                # Inner canvas has (height - 3) rows => (height - 4) vertical row gaps between bottom & top tick.
+                # At height=10: plot_gaps=6 => 3 intervals (4 ticks), exactly 2 rows per tick.
+                plot_gaps = max(1, height - 4)
+                if plot_gaps % 2 == 0 and 2 <= plot_gaps // 2 <= 4:
+                    plt_intervals = plot_gaps // 2
+                else:
+                    plt_intervals = next((k for k in (3, 4, 2) if plot_gaps % k == 0), 1)
+                y_top, y_pos, y_lbl = _nice_y_ticks(max(ys, default=0.0), intervals=plt_intervals)
+
                 xs = [(i + 0.5) * bin_w for i in range(n)]
                 x_pos = [0.0, span / 2.0, span] if span >= 20 else [0.0, span]
                 x_lbl = [_fmt_duration(p) for p in x_pos]
@@ -691,9 +731,21 @@ class RuntimeMonitor:
                 fig.theme("simple")
                 fig.axes(True)
                 fig.ruler("x").lim(0.0, span).ticks(positions=x_pos, labels=x_lbl)
-                fig.ruler("y").lim(0.0, y_top).ticks(positions=y_pos, labels=y_lbl)
-                sig = fig.signal(xs, ys, marker=_plt.marker("braille", pixel="cyan"))
+                fig.ruler("y", "left").lim(0.0, y_top).ticks(positions=y_pos, labels=y_lbl)
+                if hasattr(_plt, "pixel"):
+                    fig.ruler("y", "left").pixel(_plt.pixel(foreground="cyan"))
+
+                sig = fig.signal(xs, ys, yside="left", marker=_plt.marker("braille", pixel="cyan"))
                 fig.draw(sig.lines().density("full", scope="line"))
+
+                if y2s is not None:
+                    y2_top, y2_pos, y2_lbl = _nice_y_ticks(max(y2s, default=0.0), intervals=plt_intervals)
+                    fig.ruler("y", "right").lim(0.0, y2_top).ticks(positions=y2_pos, labels=y2_lbl)
+                    if hasattr(_plt, "pixel"):
+                        fig.ruler("y", "right").pixel(_plt.pixel(foreground="magenta"))
+                    sig2 = fig.signal(xs, y2s, yside="right", marker=_plt.marker("braille", pixel="magenta"))
+                    fig.draw(sig2.lines().density("full", scope="line"))
+
                 if limited:
                     idx = [i for i in sorted(limited) if 0 <= i < n]
                     if idx:
@@ -701,6 +753,7 @@ class RuntimeMonitor:
                             fig.signal(
                                 [xs[i] for i in idx],
                                 [ys[i] for i in idx],
+                                yside="left",
                                 marker=_plt.marker("dot", pixel="red"),
                             )
                         )
@@ -712,36 +765,67 @@ class RuntimeMonitor:
         elif _plt is None and self.nerd and width >= 46:
             self.chart_error = "Plotext 6.x not available"
 
-        # Built-in fallback with clean rounded Y ticks and 1-char spacing between bars
+        # Built-in fallback with 2 rows/tick (4 ticks at height=10) and optional right Y-axis overlay
         out = Text()
-        plot_height = max(3, height - 2)
-        avail = max(n, width - 9)
+        plot_height = 6 if height == 10 else max(3, height - 2)
+        if plot_height % 2 == 0 and 2 <= plot_height // 2 <= 4:
+            fb_intervals = plot_height // 2
+        else:
+            fb_intervals = next((k for k in (3, 4, 2) if plot_height % k == 0), 2)
+        y_top, _, _ = _nice_y_ticks(max(ys, default=0.0), intervals=fb_intervals)
+        y2_top = _nice_y_ticks(max(y2s, default=0.0), intervals=fb_intervals)[0] if y2s is not None else None
+
+        right_axis_w = 8 if y2_top is not None else 0
+        avail = max(n, width - 9 - right_axis_w)
         step_cols = max(1, avail // n)
         bar_w = max(1, step_cols - (1 if step_cols >= 3 else 0))
         gap_w = step_cols - bar_w
-        row_stride = plot_height // y_intervals if plot_height % y_intervals == 0 else 1
+        row_stride = plot_height // fb_intervals if plot_height % fb_intervals == 0 else 1
+
+        y2_rows = None
+        if y2s is not None and y2_top:
+            y2_rows = [
+                max(1, min(plot_height, int(round(v / y2_top * plot_height)))) if v > 0 else 0
+                for v in y2s
+            ]
+
         for row in range(plot_height, 0, -1):
             if row % row_stride == 0:
                 tick_val = y_top * row / plot_height
-                out.append(f"{_fmt_rate_tick(tick_val):>6} ", style="dim")
+                out.append(f"{_fmt_rate_tick(tick_val):>6} ", style="cyan" if y2_top is not None else "dim")
                 out.append("┤" if self.nerd else "|", style="bright_black")
             else:
                 out.append("       ", style="dim")
                 out.append("│" if self.nerd else "|", style="bright_black")
             for i, y in enumerate(ys):
-                fraction = max(0.0, min(1.0, y / (y_top / plot_height) - (row - 1)))
-                if self.nerd:
-                    levels = " ▁▂▃▄▅▆▇█"
-                    glyph = levels[min(8, int(fraction * 8 + 0.5))]
+                if y2_rows is not None and y2_rows[i] == row:
+                    dot = "•" if self.nerd else "*"
+                    out.append(dot.center(bar_w) if bar_w > 1 else dot, style="bold magenta")
                 else:
-                    glyph = "#" if fraction >= 0.5 else "." if fraction > 0 else " "
-                out.append(glyph * bar_w, style="red" if i in limited else "cyan")
+                    fraction = max(0.0, min(1.0, y / (y_top / plot_height) - (row - 1)))
+                    if self.nerd:
+                        levels = " ▁▂▃▄▅▆▇█"
+                        glyph = levels[min(8, int(fraction * 8 + 0.5))]
+                    else:
+                        glyph = "#" if fraction >= 0.5 else "." if fraction > 0 else " "
+                    out.append(glyph * bar_w, style="red" if i in limited else "cyan")
                 if gap_w:
                     out.append(" " * gap_w)
+            if y2_top is not None:
+                if row % row_stride == 0:
+                    tick2_val = y2_top * row / plot_height
+                    out.append("├" if self.nerd else "|", style="bright_black")
+                    out.append(f" {_fmt_rate_tick(tick2_val):<6}", style="magenta")
+                else:
+                    out.append("│" if self.nerd else "|", style="bright_black")
+                    out.append("       ", style="dim")
             out.append("\n")
         axis_len = step_cols * n
-        out.append("     0 ", style="dim")
+        out.append("     0 ", style="cyan" if y2_top is not None else "dim")
         out.append(("└" if self.nerd else "+") + ("─" if self.nerd else "-") * axis_len, style="bright_black")
+        if y2_top is not None:
+            out.append("┘" if self.nerd else "+", style="bright_black")
+            out.append(f" {'0':<6}", style="magenta")
         out.append("\n")
         left_t = "00:00"
         right_t = _fmt_duration(span)
@@ -824,8 +908,8 @@ class RuntimeMonitor:
             phase_counts[r[2]] = phase_counts.get(r[2], 0) + 1
             arm_counts[str(r[0])] = arm_counts.get(str(r[0]), 0) + 1
 
-        # Reserve 2 lines for header, 2 lines for footer divider + summary
-        bar_rows_budget = max(1, max_lines - 4)
+        # Fixed 6-row bar area (2 header + 6 bars + 2 footer = 10 lines) so Logs below never jump
+        bar_rows_budget = min(6, max(1, max_lines - 4))
         sorted_phases = sorted(phase_counts.items(), key=lambda x: (-x[1], x[0]))[:bar_rows_budget]
         lbl_w = 12
         cnt_w = 10  # e.g. "  5 (100%)"
@@ -849,6 +933,8 @@ class RuntimeMonitor:
             out.append(bar_str, style=color if self.nerd else "cyan")
             out.append(pad_str, style="bright_black")
             out.append(f" {cnt:>2} ({frac:>3.0%})\n", style="dim")
+        for _ in range(bar_rows_budget - len(sorted_phases)):
+            out.append(" " * width + "\n")
 
         out.append(("─" if self.nerd else "-") * width + "\n", style="bright_black")
         arm_parts = [f"{a}:{c}" for a, c in sorted(arm_counts.items(), key=lambda x: (-x[1], x[0]))]
@@ -929,6 +1015,7 @@ class RuntimeMonitor:
         height,
         *,
         span_s=None,
+        thread_rates=None,
     ):
         inner = max(24, width - 4)
         done = resumed + snapshot["completed"]
@@ -1143,10 +1230,17 @@ class RuntimeMonitor:
         body_h = max(0, height - 3 - header_lines - header_gap - len(visible_logs))
 
         def _get_chart(c_width, c_height):
-            cache_key = (c_width, c_height)
+            cache_key = (c_width, c_height, thread_rates is not None)
             stamp = time.monotonic()
             if self._chart_cache is None or self._chart_cache[0] != cache_key or stamp - self._chart_cache_at >= 1:
-                ch = self._chart(bins, limited, c_width, height=c_height, span_s=elapsed_run)
+                ch = self._chart(
+                    bins,
+                    limited,
+                    c_width,
+                    height=c_height,
+                    span_s=elapsed_run,
+                    thread_rates=thread_rates,
+                )
                 self._chart_cache = (cache_key, ch, self.chart_backend, self.chart_error, elapsed_run, len(bins))
                 self._chart_cache_at = stamp
             _, ch, self.chart_backend, self.chart_error, c_span, c_bins = self._chart_cache
@@ -1159,7 +1253,7 @@ class RuntimeMonitor:
         # On narrow (single-col) terminals, show chart above table when height permits
         narrow_chart = None
         if not two_col and height >= 18 and body_h >= (12 if rows else 8) and left_w >= 36:
-            ch, c_span, c_bins = _get_chart(left_w - 1, 8 if body_h >= 16 else 6)
+            ch, c_span, c_bins = _get_chart(left_w - 1, 10 if body_h >= 18 else 6)
             if ch is not None:
                 narrow_chart = ch
                 left.append_text(ch)
@@ -1272,10 +1366,23 @@ class RuntimeMonitor:
             right.append_text(budget_gauge)
             right.append("\n\n")
             rem_after_budget = max(0, body_h - 4)
-            chart_h = 8 if (rem_after_budget >= 20 or (rem_after_budget >= 16 and not logs)) else 6
+            chart_h = 10 if (rem_after_budget >= 18 or (rem_after_budget >= 14 and not logs)) else 6
             ch, c_span, c_bins = _get_chart(right_w, chart_h) if right_w >= 32 and rem_after_budget >= 8 else (None, elapsed_run, max(1, len(bins)))
             if ch is not None:
                 th_l = Text("\U000f012a Throughput" if self.nerd else "Throughput", style="bold white")
+                if thread_rates is not None:
+                    for tot_lbl, avg_lbl, gap in (
+                        ("━ total", "━ avg/thr", "  ") if self.nerd else ("- total", "- avg/thr", "  "),
+                        ("━ tot", "━ /thr", " ") if self.nerd else ("- tot", "- /thr", " "),
+                    ):
+                        th_legend = Text()
+                        th_legend.append(gap)
+                        th_legend.append(tot_lbl, style="cyan")
+                        th_legend.append(gap)
+                        th_legend.append(avg_lbl, style="magenta")
+                        if len(th_l.plain) + len(th_legend.plain) + 1 + len(token_pill.plain) <= right_w:
+                            th_l.append_text(th_legend)
+                            break
                 if len(th_l.plain) + 1 + len(token_pill.plain) <= right_w:
                     right.append_text(_justify_pair(th_l, token_pill, right_w, min_gap=1))
                 else:
@@ -1302,9 +1409,8 @@ class RuntimeMonitor:
                 if right.plain:
                     right.append("\n")
                     rem_right -= 1
-                # Leave room below Thread Status for recent logs when present
-                reserve_logs = min(max(4, len(logs) * 2 + 3), max(4, rem_right // 2)) if logs and rem_right >= 10 else 0
-                ts_max = max(5, rem_right - reserve_logs)
+                # Lock Thread Status to fixed 6 bar rows (10 lines total) so Logs below stay anchored
+                ts_max = 10 if (rem_right >= 14 or (rem_right >= 10 and not logs)) else max(5, rem_right - (4 if logs else 0))
                 right.append_text(self._render_thread_status(rows, active, target, avg_rate, right_w, ts_max))
 
             if logs:
@@ -1381,7 +1487,16 @@ class RuntimeMonitor:
                 self.rate_limits_recent.popleft()
             rate = sum(t for _, t in self.recent) / min(60, max(1, now - self.started))
 
+            active_cnt = snapshot.get("active", 0)
+            if rows:
+                cur_avg_rate = sum(_row_rate(r) for r in rows) / len(rows)
+            elif active_cnt > 0 and rate > 0:
+                cur_avg_rate = float(rate) / active_cnt
+            else:
+                cur_avg_rate = 0.0
+            self._record_thread_rate(now, cur_avg_rate)
             bins, limited, span = self._history_bins(now)
+            thread_rates = self._thread_rate_bins(now)
             logs = list(self.logs)
         if self.live is None:
             if not getattr(self, "last_plain", 0) or now - self.last_plain >= 5 or not snapshot.get("active"):
@@ -1414,6 +1529,7 @@ class RuntimeMonitor:
                 width,
                 height,
                 span_s=span,
+                thread_rates=thread_rates,
             ),
             refresh=True,
         )
@@ -1498,6 +1614,10 @@ def preview_dashboard():
         1200, 1850, 2600, 3500, 2000, 4200, 2800, 1750, 3900, 2500, 3100, 2400,
         2900, 3600, 4100, 3200, 2700, 3800, 4500, 3900, 3300, 2950, 3400, 4150,
     ]
+    thread_rates = [
+        42.0, 48.5, 56.0, 68.2, 41.0, 79.5, 62.0, 46.5, 74.0, 58.0, 66.5, 55.0,
+        61.0, 72.5, 81.0, 69.0, 60.5, 77.0, 88.5, 82.0, 74.5, 68.0, 76.5, 84.1,
+    ]
     console.print(
         mon._render_dashboard(
             snapshot,
@@ -1515,6 +1635,7 @@ def preview_dashboard():
             console.size.width,
             console.size.height,
             span_s=485,
+            thread_rates=thread_rates,
         )
     )
 
