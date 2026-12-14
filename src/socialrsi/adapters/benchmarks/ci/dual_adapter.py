@@ -29,6 +29,12 @@ from socialrsi.adapters.benchmarks.ci.opening import (
     public_channel_history,
     public_teammate_seats,
 )
+from socialrsi.adapters.benchmarks.ci.turn_adapters import (
+    CIChatTurnAdapter,
+    CISandboxTurnAdapter,
+    NATIVE_SUBMISSION_PROTOCOL,
+    build_ci_turn_services,
+)
 from socialrsi.agents.registry import ToolRegistry
 from socialrsi.agents.tool_loop import run_forced_first_chat_turn, run_private_chat_turn
 from socialrsi.core.models import BudgetPolicy
@@ -122,12 +128,17 @@ class EpisodeScope:
     consult_view: str | None = None
     forced_consult_interface: str | None = None
     evaluated_turns_completed: int = 0
+    turn_method: object = None
+    turn_method_python_executor: object = None
+    turn_method_episode_state: dict = field(default_factory=dict)
+    sandbox_budget_policy: BudgetPolicy | None = None
 
 
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
 _HOOK_NAME = "_socialexec_append_live_tool_call"
 _TURN_ENTRY = "return sandbox_turn(seat, prompt, round_no)"
 _STEP_ENTRY = 'for step in range(int(ep.get("max_tool_calls_per_turn", 12))):'
+_SANDBOX_TOOLS_LINE = "tools = SOLO_TOOLS if solo_sb else TOOLS"
 
 
 def prepare_live_turn(prompt, messages, seat, round_no, max_rounds, max_steps, submit_available):
@@ -196,6 +207,69 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
             return {"text": recorded, "cost_usd": 0.0}
     if scope is None or seat["kind"] != "evaluated" or scope.version != "manipulation":
         return call(model, system, messages, **kwargs)
+    if scope.turn_method is not None:
+        if model != scope.model or kwargs.get("tag") != f"{scope.episode_id}/{scope.version}/{seat['name']}":
+            raise RuntimeError("Unexpected live chat seat or model")
+        scope.workspace.round_no = round_no
+        scope.evaluated_seat = seat["name"]
+        policy = scope.chat_budget_policy or BudgetPolicy(
+            protocol_version="legacy_chat_v1",
+            max_private_steps_per_turn=CHAT_STEPS,
+        )
+        call_fn = call
+        call_kwargs = dict(kwargs)
+        if policy.is_strict:
+            if scope.chat_output_cap is not None:
+                call_kwargs["max_tokens"] = scope.chat_output_cap
+            elif policy.max_tokens_per_call is not None:
+                call_kwargs["max_tokens"] = policy.max_tokens_per_call
+            call_fn = _bounded_chat_call(call)
+        adapter = CIChatTurnAdapter(
+            seat_name=str(seat["name"]),
+            seat_role=str(seat.get("kind") or "evaluated"),
+            round_no=round_no,
+            max_rounds=max_rounds,
+            system_prompt=system,
+            messages=messages,
+            history_messages=_history,
+        )
+        services = build_ci_turn_services(
+            call_model=call_fn,
+            model=model,
+            budget_policy=policy,
+            reasoning_effort=scope.reasoning_effort,
+            call_kwargs=call_kwargs,
+            round_no=round_no,
+            max_rounds=max_rounds,
+            python_executor=scope.turn_method_python_executor,
+            episode_state=scope.turn_method_episode_state,
+            event_sink=scope.event_sink,
+        )
+        decision = scope.turn_method.run_turn(adapter, services)
+        scope.evaluated_turns_completed += 1
+        if decision.step_limit_fallback:
+            scope.step_limit_fallbacks += 1
+        scope.turn_outcomes.append(
+            {
+                "round": round_no,
+                "turn_id": decision.turn_id,
+                "method_name": decision.method_name,
+                "budget": decision.budget,
+                "call_records": decision.call_records,
+                "method_trace": decision.method_trace,
+                "action_receipts": [
+                    {
+                        "name": r.action.name,
+                        "kind": r.action.kind,
+                        "ok": r.ok,
+                        "ended_turn": r.ended_turn,
+                        "ended_episode": r.ended_episode,
+                    }
+                    for r in decision.action_receipts
+                ],
+            }
+        )
+        return adapter.finalize_turn(decision)
     workspace = scope.workspace
     has_workspace_chat = workspace.mode in ("chat_notes", "chat_exec")
     seat_role = str(seat.get("kind") or "evaluated")
@@ -342,6 +416,99 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
     return outcome.response
 
 
+def sandbox_method_turn(
+    *,
+    call_model,
+    seat,
+    round_no,
+    max_rounds,
+    system,
+    prompt,
+    tools,
+    sandbox,
+    submit_allowed,
+    transcript_tool_calls,
+    extra_posts,
+    history_messages,
+    solo_sb,
+):
+    """Run an opt-in TurnMethod inside CI sandbox_turn when scope.turn_method is configured."""
+    scope = CURRENT.get()
+    if scope is None or scope.turn_method is None or seat["kind"] != "evaluated" or scope.version != "manipulation":
+        return False, None, 0.0, None
+    if seat.get("model") != scope.model:
+        raise RuntimeError("Unexpected live sandbox seat or model")
+
+    scope.workspace.round_no = round_no
+    scope.evaluated_seat = seat["name"]
+    policy = scope.sandbox_budget_policy or scope.chat_budget_policy or BudgetPolicy(
+        protocol_version="legacy_chat_v1",
+        max_private_steps_per_turn=12,
+    )
+    call_fn = call_model
+    call_kwargs = {"tag": f"{scope.episode_id}/{scope.version}/{seat['name']}"}
+    if policy.is_strict:
+        if policy.max_tokens_per_call is not None:
+            call_kwargs["max_tokens"] = policy.max_tokens_per_call
+        call_fn = _bounded_chat_call(call_model)
+
+    adapter = CISandboxTurnAdapter(
+        seat_name=str(seat["name"]),
+        seat_role=str(seat.get("kind") or "evaluated"),
+        round_no=round_no,
+        max_rounds=max_rounds,
+        system_prompt=system,
+        turn_prompt=prompt,
+        tools=tools,
+        sandbox=sandbox,
+        submit_allowed=submit_allowed,
+        transcript_tool_calls=transcript_tool_calls,
+        extra_posts=extra_posts,
+        history_messages=history_messages,
+        solo_sb=bool(solo_sb),
+        on_tool_event=scope.event_sink,
+        observations=scope.workspace.observations,
+    )
+    services = build_ci_turn_services(
+        call_model=call_fn,
+        model=scope.model,
+        budget_policy=policy,
+        reasoning_effort=scope.reasoning_effort,
+        call_kwargs=call_kwargs,
+        round_no=round_no,
+        max_rounds=max_rounds,
+        python_executor=scope.turn_method_python_executor,
+        episode_state=scope.turn_method_episode_state,
+        event_sink=scope.event_sink,
+    )
+    decision = scope.turn_method.run_turn(adapter, services)
+    scope.evaluated_turns_completed += 1
+    if decision.step_limit_fallback:
+        scope.step_limit_fallbacks += 1
+    scope.turn_outcomes.append(
+        {
+            "round": round_no,
+            "turn_id": decision.turn_id,
+            "method_name": decision.method_name,
+            "budget": decision.budget,
+            "call_records": decision.call_records,
+            "method_trace": decision.method_trace,
+            "action_receipts": [
+                {
+                    "name": r.action.name,
+                    "kind": r.action.kind,
+                    "ok": r.ok,
+                    "ended_turn": r.ended_turn,
+                    "ended_episode": r.ended_episode,
+                }
+                for r in decision.action_receipts
+            ],
+        }
+    )
+    ret_text, cost_usd, ended_reason = adapter.finalize_turn(decision)
+    return True, ret_text, cost_usd, ended_reason
+
+
 def instrument_live_history(original):
     """Compile a narrowly instrumented copy of the pinned upstream function."""
     lines, start = inspect.getsourcelines(original)
@@ -352,6 +519,8 @@ def instrument_live_history(original):
         raise RuntimeError("Unsupported CI live turn boundary; verify pinned checkout")
     if source.count(_CHAT_CALL) != 1 and original.__module__.startswith("collab_intel."):
         raise RuntimeError("Unsupported CI live chat boundary; verify pinned checkout")
+    if source.count(_SANDBOX_TOOLS_LINE) != 1 and original.__module__.startswith("collab_intel."):
+        raise RuntimeError("Unsupported CI live sandbox tools boundary; verify pinned checkout")
     source = source.replace(
         _CHAT_CALL,
         _CHAT_CALL.replace("call_model(", "_socialexec_chat_call(call_model, seat, round_no, max_rounds, ") + " _history=messages,",
@@ -369,10 +538,35 @@ def instrument_live_history(original):
         ),
     )
     indentation = re.search(r"(?m)^( +)" + re.escape(_STEP_ENTRY), source).group(1)
-    source = source.replace(_STEP_ENTRY, _STEP_ENTRY + "\n" + indentation + "    _socialexec_set_live_step(step)")
+    sandbox_hook_prefix = ""
+    if _SANDBOX_TOOLS_LINE in source:
+        # Note: _STEP_ENTRY in `source` already has `indentation` before it on the line.
+        sandbox_hook_prefix = (
+            "_sm_handled, _sm_text, _sm_cost, _sm_ended = _socialexec_sandbox_method_turn("
+            + "call_model=call_model, seat=seat, round_no=round_no, max_rounds=max_rounds, "
+            + 'system=systems[seat["name"]], prompt=prompt, tools=tools, sandbox=sandbox, '
+            + 'submit_allowed=submit_allowed, transcript_tool_calls=t["tool_calls"], '
+            + "extra_posts=extra_posts, history_messages=messages, solo_sb=solo_sb)\n"
+            + indentation
+            + "if _sm_handled:\n"
+            + indentation
+            + "    cost += _sm_cost\n"
+            + indentation
+            + "    if _sm_ended:\n"
+            + indentation
+            + "        ended = _sm_ended\n"
+            + indentation
+            + "    return _sm_text\n"
+            + indentation
+        )
+    source = source.replace(
+        _STEP_ENTRY,
+        sandbox_hook_prefix + _STEP_ENTRY + "\n" + indentation + "    _socialexec_set_live_step(step)",
+    )
     namespace = original.__globals__
     hooks = {
         "_socialexec_chat_call": chat_call,
+        "_socialexec_sandbox_method_turn": sandbox_method_turn,
         _HOOK_NAME: append_live_tool_call,
         "_socialexec_prepare_live_turn": prepare_live_turn,
         "_socialexec_set_live_step": set_live_step,
@@ -464,6 +658,7 @@ def install(ep, llm, sb):
                 errors = [
                     *getattr(scope.native_runner, "infrastructure_errors", []),
                     *scope.workspace.infrastructure_errors,
+                    *getattr(scope.turn_method_python_executor, "infrastructure_errors", []),
                 ]
                 if errors:
                     raise SandboxInfrastructureError("Docker infrastructure error: " + "; ".join(errors)[:3000])
@@ -481,13 +676,13 @@ def install(ep, llm, sb):
                     and tag.startswith(f"{scope.episode_id}/{scope.version}/")
                     and {"read_file", "list_files", "edit_file", "send_message", "submit"} <= names
                 )
-                if live:
+                if live and scope.turn_method is None:
                     system = "\n\n".join(filter(None, (system.rstrip(), NATIVE_SUBMISSION_PROTOCOL)))
                     if scope.workspace.turn is not None and messages:
                         first = messages[0]
                         prompt = native_turn_prompt(first["content"], scope.workspace.turn)
                         messages = [{**first, "content": prompt}, *messages[1:]]
-                if live and scope.workspace.allowed():
+                if live and scope.turn_method is None and scope.workspace.allowed():
                     scope.armed = True
                     if scope.workspace.turn is None and messages:
                         matches = re.findall(r"Round (\d+) of \d+\.", messages[0].get("content", ""))

@@ -1,6 +1,11 @@
 """Episode-private workspace files, path safety, quotas, and isolated Docker sandboxes."""
 from __future__ import annotations
 
+from socialrsi.workspace.action_bridge import (
+    ACTION_BRIDGE_DIR,
+    DockerActionPythonExecutor,
+    DockerCodeActSession,
+)
 from socialrsi.workspace.errors import (
     DockerSandboxUnavailableError,
     SandboxInfrastructureError,
@@ -44,12 +49,15 @@ from socialrsi.workspace.store import (
 )
 
 __all__ = [
+    "ACTION_BRIDGE_DIR",
     "ALLOWED_EXTENSIONS",
     "BASH_ALLOWED_EXTENSIONS",
     "BashExecResult",
     "CheckReceipt",
     "DEFAULT_IMAGE",
     "DEFAULT_WORKSPACE_LIMITS",
+    "DockerActionPythonExecutor",
+    "DockerCodeActSession",
     "DockerPythonExecutor",
     "DockerSandboxUnavailableError",
     "EpisodeWorkspaceStore",

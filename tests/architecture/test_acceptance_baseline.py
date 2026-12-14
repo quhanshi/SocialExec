@@ -24,9 +24,10 @@ FROZEN_RUNS = {
 
 def test_experiment_registry_covers_all_17_historical_phases() -> None:
     records = list_experiments(ROOT)
-    assert len(records) == 18
+    assert len(records) == 19
     assert lookup_experiment("workspace/fixed_opening_v1", root=ROOT).status == "runnable"
     assert lookup_experiment("workspace/perspective_simulation_v1", root=ROOT).status == "runnable"
+    assert lookup_experiment("baselines/external_methods", root=ROOT).status == "runnable"
     covered_phases = {p for rec in records for p in rec.legacy_phases}
     assert covered_phases == set(range(1, 18))
     assert lookup_experiment("phase17", root=ROOT).experiment_id == "workspace/social_interaction"
