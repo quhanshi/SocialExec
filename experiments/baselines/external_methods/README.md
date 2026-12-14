@@ -12,8 +12,8 @@ Implements the Chapter 5 external comparison methods from `docs/reports/socialex
 | `exec` | Reference | Yes | `private_list/read/write` (+ sync/publish in sandbox) | `private_run_python` | `DualWorkspace` under unified `strict_tool_v2` |
 | `self_refine` | External | Off by default (`--use-skill` opt-in) | None | None | `SelfRefineMethod` (`Generate -> Feedback -> Refine`, `self_refine_v2.1`) |
 | `codeact` | External | Off by default (`--use-skill` opt-in) | None (turn-local REPL only) | Per-turn `DockerCodeActSession` | `CodeActMethod` (`codeact_v2.1`, Route A) |
-| `voi_text` | External | Off by default (`--use-skill` opt-in) | None | None | `VoIMethod(backend="text")` (`voi_v2.1`) |
-| `voi_exec` | External | Off by default (`--use-skill` opt-in) | None | Ephemeral `execute_oneshot` Bayes solver | `VoIMethod(backend="exec")` (`voi_v2.1`) |
+| `voi_text` | External | Off by default (`--use-skill` opt-in) | None | None | `VoIMethod(backend="text")` (`voi_v2.2`) |
+| `voi_exec` | External | Off by default (`--use-skill` opt-in) | None | Ephemeral `execute_oneshot` Bayes solver | `VoIMethod(backend="exec")` (`voi_v2.2`) |
 
 ### Unified Strict Budget Ceilings
 
@@ -44,11 +44,34 @@ $pilot = @(
 uv run --no-sync python -X utf8 -m socialrsi baselines check-openings @pilot
 if ($LASTEXITCODE -ne 0) { throw "Opening replay failed" }
 # Paid pilot. Repeat this command with identical arguments to resume.
-uv run --no-sync python -X utf8 -m socialrsi baselines run @pilot --fixed-openings --run-id pilot_ext_24_v2 --max-balance-drop 2
-uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_ext_24_v2
+uv run --no-sync python -X utf8 -m socialrsi baselines run @pilot --fixed-openings --run-id pilot_ext_24_v3 --max-balance-drop 2
+uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_ext_24_v3
 ```
 
 VoI recommendation rates use valid decisions. Fallback rates use all turns. Means use the reported counts of valid decisions with a numeric value for the respective field. A missing mean or recommendation rate indicates no eligible observations. Inspection adoption requires a successful call with the recommended name and arguments. Free-form recommendations require offline review. Python counts track dispatched execution attempts, including failed attempts.
+
+#### Targeted VoI retest after the v2.2 update
+
+Use a fresh run ID to keep v2.1 traces separate. The following paid retest uses the same three chat scenarios and seed as the eight-arm pilot. It verifies six branches before dispatch.
+
+```powershell
+$voi = @(
+    '--stage', 'all', '--environment', 'chat', '--seeds', '0',
+    '--dimensions', 'sharing_and_seeking_information', 'keeping_the_team_on_track', 'emotional_intelligence',
+    '--scenarios', 'n_tamponade_alternans', 'h_l_db_restore_source', 'h2_l_ctg_resigned_junior',
+    '--arms', 'voi_text', 'voi_exec'
+)
+uv run --no-sync python -X utf8 -m socialrsi baselines check-openings @voi
+if ($LASTEXITCODE -ne 0) { throw "Opening replay failed" }
+uv run --no-sync python -X utf8 -m socialrsi baselines run @voi --fixed-openings --run-id pilot_voi_6_v22 --max-balance-drop 1
+uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_voi_6_v22
+```
+
+VoI v2.2 quotes the scenario as data during private modeling. Each backend may rebuild an invalid or truncated model once from the original observations within the same turn budget. Every request counts toward the method totals. Review these fields under `process_metrics[arm]`.
+
+- `voi.first_failure_reasons` separates non-JSON replies, malformed JSON, truncation and schema errors before retry. `retry_turns` counts dispatched retries and `retry_recovered_turns` counts those that produced a validated model. A later evaluation can still fail. `fallback_reasons` counts the final failure once per turn.
+- `truncated_calls` includes all recorded method calls that stopped at the output limit, including retries. The per-call ceiling remains 4,096 tokens.
+- `codeact.step_kinds` separates direct environment calls (`action_only`), successful steps containing arithmetic, comparisons, comprehensions or common aggregation calls (`computation`), `other` and `failed`. This static estimate cannot prove that a computed value affected the public action. Older episode summaries lack these classifications.
 
 ### 3. Formal Full Runs (`social60` Chat w/ Fixed Openings + `social60` Sandbox)
 

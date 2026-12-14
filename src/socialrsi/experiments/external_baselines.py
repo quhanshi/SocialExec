@@ -7,6 +7,8 @@ and RuntimeMonitor.
 """
 from __future__ import annotations
 
+import ast
+from collections import Counter
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
@@ -455,6 +457,36 @@ def preview(
     }
 
 
+def _codeact_step_kind(entry: dict[str, Any]) -> str:
+    """Conservative static indicators on successful steps. Never execute trace code."""
+    if not entry.get("ok"):
+        return "failed"
+    try:
+        tree = ast.parse(str(entry.get("code") or "").strip())
+    except (SyntaxError, ValueError, RecursionError):
+        return "other"
+    actions = {a.get("name") for a in entry.get("actions") or []}
+    # Only plain calls to observed environment actions with literal/name arguments.
+    if tree.body and all(
+        isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id in actions
+        and all(isinstance(node, (ast.Name, ast.Constant, ast.Load, ast.keyword, ast.List, ast.Tuple, ast.Dict))
+                for arg in [*stmt.value.args, *stmt.value.keywords] for node in ast.walk(arg))
+        for stmt in tree.body
+    ):
+        return "action_only"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.BinOp, ast.AugAssign, ast.Compare, ast.BoolOp, ast.comprehension)):
+            return "computation"
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in {"sum", "min", "max", "round", "abs", "pow", "sorted", "len"}:
+                return "computation"
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in {"math", "statistics"}:
+                return "computation"
+    return "other"
+
+
 def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str, Any]:
     model_calls = 0
     subcalls = 0
@@ -474,6 +506,8 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
     sr_refine_skipped_count = 0
 
     # CodeAct 6 diagnostic counters
+    codeact_step_kinds: Counter[str] = Counter()
+    truncated_calls = 0
     codeact_exec_steps = 0
     codeact_env_actions = 0
     codeact_zero_code_turns = 0
@@ -484,6 +518,9 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
     codeact_fallback_turns = 0
 
     # VoI diagnostic counters
+    voi_first_failures: Counter[str] = Counter()
+    voi_retry_turns = 0
+    voi_retry_recovered_turns = 0
     voi_elicit_ok_turns = 0
     voi_validation_failed_turns = 0
     voi_eval_ok_turns = 0
@@ -508,6 +545,10 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
         budget_rejections += int(budget.get("budget_rejections") or 0)
         python_exec_calls += int(turn.get("python_exec_calls", budget.get("python_exec_calls")) or 0)
 
+        truncated_calls += sum(
+            call.get("finish_reason") in ("length", "max_tokens", "max_output_tokens")
+            for call in turn.get("call_records") or []
+        )
         trace = turn.get("method_trace") or []
         for entry in trace:
             stage = entry.get("stage")
@@ -526,6 +567,8 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
                     sr_refine_changed_count += 1
             elif stage == "refine_skipped":
                 sr_refine_skipped_count += 1
+            elif stage == "code_step":
+                codeact_step_kinds[_codeact_step_kind(entry)] += 1
             elif stage == "codeact_summary":
                 codeact_exec_steps += int(entry.get("code_steps") or 0)
                 codeact_env_actions += int(entry.get("code_env_actions") or 0)
@@ -542,6 +585,12 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
                 if entry.get("fallback"):
                     codeact_fallback_turns += 1
             elif stage == "elicit":
+                attempts = entry.get("attempts") or []
+                if attempts and attempts[0].get("failure_reason"):
+                    voi_first_failures[attempts[0]["failure_reason"]] += 1
+                if len(attempts) > 1:
+                    voi_retry_turns += 1
+                    voi_retry_recovered_turns += int(bool(entry.get("validation_ok")))
                 if entry.get("validation_ok"):
                     voi_elicit_ok_turns += 1
                 else:
@@ -578,6 +627,7 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
     return {
         "method_turns": len(turn_outcomes),
         "method_model_calls": model_calls,
+        "method_truncated_calls": truncated_calls,
         "method_subcalls": subcalls,
         "method_input_tokens": input_tokens,
         "method_output_tokens": output_tokens,
@@ -593,6 +643,7 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
         "sr_refine_skipped_count": sr_refine_skipped_count,
         "self_refine_revisions": sr_refine_count,
         "codeact_exec_steps": codeact_exec_steps,
+        "codeact_step_kinds": dict(codeact_step_kinds),
         "codeact_env_actions": codeact_env_actions,
         "codeact_zero_code_turns": codeact_zero_code_turns,
         "codeact_code_action_turns": codeact_code_action_turns,
@@ -600,6 +651,9 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
         "codeact_plain_text_turns": codeact_plain_text_turns,
         "codeact_exec_failure_turns": codeact_exec_failure_turns,
         "codeact_fallback_turns": codeact_fallback_turns,
+        "voi_first_failure_reasons": dict(voi_first_failures),
+        "voi_retry_turns": voi_retry_turns,
+        "voi_retry_recovered_turns": voi_retry_recovered_turns,
         "voi_elicit_ok_turns": voi_elicit_ok_turns,
         "voi_validation_failed_turns": voi_validation_failed_turns,
         "voi_eval_ok_turns": voi_eval_ok_turns,

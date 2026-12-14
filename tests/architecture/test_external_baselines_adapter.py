@@ -337,7 +337,7 @@ def test_voi_exec_math_and_text_vs_exec_modes() -> None:
     # 2. Malformed elicit JSON falls back gracefully without crashing
     def broken_elicit_model(model, system, messages, tools=None, **kwargs):
         if "voi_elicit" in str(kwargs.get("tag") or ""):
-            return {"text": "not valid json at all", "usage": _usage()}
+            return {"text": "{bad json}", "usage": _usage()}
         return {"text": "Fallback action", "usage": _usage()}
 
     chat_adapter = CIChatTurnAdapter(
@@ -1588,3 +1588,139 @@ def test_exec_chat_counts_dispatched_python(monkeypatch):
         dual_adapter.CURRENT.reset(token)
     assert calls == ["private_run_python"]
     assert eb._extract_method_metrics(scope.turn_outcomes)["python_exec_calls"] == 1
+
+
+@pytest.mark.parametrize("backend", ["text", "exec"])
+@pytest.mark.parametrize("invalid,finish,reason", [
+    ("Team, send the report.", "stop", "elicit_non_json"),
+    ('{"hidden_states":', "length", "elicit_truncated"),
+    ("Team, here is my reply: {}", "stop", "elicit_malformed_json"),
+    ("{}", "stop", "validation_failed:missing_or_empty_hidden_states,missing_or_empty_direct_actions"),
+])
+def test_voi_private_retry_is_metered_and_counted_once(backend, invalid, finish, reason):
+    adapter = CIChatTurnAdapter(
+        seat_name="Alice", seat_role="evaluated", round_no=1, max_rounds=3,
+        system_prompt="Private constraint: deadline tomorrow. Speak briefly.",
+        messages=[{"role": "user", "content": "Post a message now."}],
+        history_messages=[{"kind": "partner", "round": 1, "seat": "B", "text": "Please check."}],
+    )
+    spec = {
+        "hidden_states": [{"id": "s", "prior": 1}],
+        "direct_actions": [{"id": "a", "description": "Review", "utility_by_state": {"s": 1}}],
+        "info_actions": [],
+    }
+    executor = _LocalPythonExecutor()
+
+    def model(model, system, messages, tools=None, **kwargs):
+        stage = kwargs["tag"].split("/")[-1]
+        content = messages[-1]["content"]
+        if stage.startswith("voi_elicit"):
+            assert tools is None and "PRIVATE" in system
+            scenario = json.loads(content.splitlines()[1])
+            assert "deadline tomorrow" in scenario["actor_instructions_and_private_facts"]
+            assert "Please check." in scenario["visible_history"]
+            assert scenario["current_turn"] == "Post a message now."
+            assert "JSON" in content.split("End of scenario data.")[-1]
+            if stage == "voi_elicit":
+                return {"text": invalid, "finish_reason": finish, "usage": _usage()}
+            assert "Team, send the report." not in content
+            return {"text": json.dumps(spec), "usage": _usage()}
+        if stage == "voi_eval_text":
+            return {"text": '{"selected_mode":"act_directly","selected_id":"a"}', "usage": _usage()}
+        assert stage == "voi_act" and "Team, send the report." not in content
+        return {"text": "Final public action", "usage": _usage()}
+
+    decision = VoIMethod(backend=backend).run_turn(
+        adapter, build_ci_turn_services(call_model=model, model="m", budget_policy=STRICT_POLICY, python_executor=executor),
+    )
+    assert decision.final_text == "Final public action"
+    assert len(decision.action_receipts) == 1
+    assert executor.oneshot_calls == int(backend == "exec")
+    metrics = eb._extract_method_metrics([vars(decision)])
+    assert metrics["method_model_calls"] == (4 if backend == "text" else 3)
+    assert metrics["method_truncated_calls"] == int(finish == "length")
+    assert metrics["voi_first_failure_reasons"] == {reason: 1}
+    assert metrics["voi_retry_turns"] == metrics["voi_retry_recovered_turns"] == 1
+    assert metrics["voi_elicit_ok_turns"] == metrics["voi_eval_ok_turns"] == 1
+    assert metrics["voi_fallback_turns"] == metrics["voi_validation_failed_turns"] == 0
+
+
+@pytest.mark.parametrize("limit,expected_attempts", [(2, 1), (3, 1), (4, 2)])
+def test_voi_failed_retry_preserves_public_call_and_fallback_denominator(limit, expected_attempts):
+    from dataclasses import replace
+
+    adapter = CIChatTurnAdapter(
+        seat_name="A", seat_role="evaluated", round_no=1, max_rounds=2,
+        system_prompt="Role", messages=[{"role": "user", "content": "Question"}],
+    )
+
+    def model(model, system, messages, **kwargs):
+        if "voi_elicit" in kwargs["tag"]:
+            return {"text": "Incomplete", "stop_reason": "max_tokens", "usage": _usage()}
+        return {"text": "Public", "usage": _usage()}
+
+    policy = replace(STRICT_POLICY, max_model_calls_per_turn=limit)
+    decision = VoIMethod().run_turn(adapter, build_ci_turn_services(call_model=model, model="m", budget_policy=policy))
+    assert decision.final_text == "Public"
+    metrics = eb._extract_method_metrics([vars(decision)])
+    assert metrics["method_model_calls"] == expected_attempts + 1
+    assert metrics["voi_retry_turns"] == expected_attempts - 1
+    assert metrics["voi_fallback_reasons"] == {"elicit_truncated": 1}
+    assert metrics["voi_validation_failed_turns"] == metrics["voi_fallback_turns"] == 1
+    assert metrics["voi_retry_recovered_turns"] == metrics["voi_act_directly_turns"] == 0
+
+
+def test_codeact_computation_vs_direct_actions_and_summary(tmp_path, monkeypatch):
+    from socialrsi.analysis import external_baselines as analysis
+
+    steps = [
+        ("post_message(text='sum([1, 2])')", True),
+        ("post_message('done')", True),
+        ("total = sum([1, 2])", True),
+        ("post_message(str(3 * 4))", True),
+        ("print('no calculation')", True),
+        ("print(1 / 0)", False),
+    ]
+    trace = [{"stage": "code_step", "code": code, "ok": ok, "actions": [{"name": "post_message"}]}
+             for code, ok in steps]
+    trace.append({"stage": "codeact_summary", "code_steps": len(steps)})
+    metrics = eb._extract_method_metrics([{"method_trace": trace}])
+    assert metrics["codeact_step_kinds"] == {"action_only": 2, "computation": 2, "failed": 1, "other": 1}
+    monkeypatch.setattr(analysis, "load_valid_episodes", lambda _: {1: {"arm": "codeact", **metrics}})
+    monkeypatch.setattr(analysis, "load_manifest", lambda _: {})
+    result = analysis.summarize_external_baselines(tmp_path)["process_metrics"]["codeact"]["codeact"]
+    assert result["classified_steps"] == len(steps)
+    assert result["computation_steps"] == result["action_only_steps"] == 2
+
+
+def test_voi_text_truncated_evaluation_is_not_a_recommendation(monkeypatch, tmp_path):
+    from socialrsi.analysis import external_baselines as analysis
+
+    adapter = CIChatTurnAdapter(
+        seat_name="A", seat_role="evaluated", round_no=1, max_rounds=2,
+        system_prompt="Role", messages=[{"role": "user", "content": "Question"}],
+    )
+
+    def model(model, system, messages, **kwargs):
+        stage = kwargs["tag"].split("/")[-1]
+        if stage == "voi_elicit":
+            return {"text": "Reply to the team", "usage": _usage()}
+        if stage == "voi_elicit_retry":
+            return {"text": json.dumps({
+                "hidden_states": [{"id": "s", "prior": 1}],
+                "direct_actions": [{"id": "a", "description": "Wait", "utility_by_state": {"s": 1}}],
+            }), "usage": _usage()}
+        if stage == "voi_eval_text":
+            return {"text": '{"selected_mode":', "finish_reason": "length", "usage": _usage()}
+        return {"text": "Public", "usage": _usage()}
+
+    decision = VoIMethod().run_turn(adapter, build_ci_turn_services(call_model=model, model="m", budget_policy=STRICT_POLICY))
+    metrics = eb._extract_method_metrics([vars(decision)])
+    monkeypatch.setattr(analysis, "load_valid_episodes", lambda _: {1: {"arm": "voi_text", **metrics}})
+    monkeypatch.setattr(analysis, "load_manifest", lambda _: {})
+    result = analysis.summarize_external_baselines(tmp_path)["process_metrics"]["voi_text"]
+    assert result["truncated_calls"] == 1
+    assert result["voi"]["retry_recovered_turns"] == result["voi"]["retry_turns"] == 1
+    assert result["voi"]["first_failure_reasons"] == {"elicit_non_json": 1}
+    assert result["voi"]["fallback_reasons"] == {"text_voi_truncated": 1}
+    assert result["voi"]["valid_recommendations"] == 0

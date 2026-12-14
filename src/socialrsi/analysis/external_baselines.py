@@ -4,7 +4,7 @@ Strictly offline: never imports agents, experiments, model adapters, or SDKs.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -58,8 +58,12 @@ def summarize_external_baselines(
         n = len(items)
         turns = max(1, sum(int(r.get("method_turns") or 0) for r in items))
 
+        step_kinds: Counter[str] = Counter()
+        first_failures: Counter[str] = Counter()
         voi_fb_reasons: dict[str, int] = defaultdict(int)
         for r in items:
+            step_kinds.update(r.get("codeact_step_kinds") or {})
+            first_failures.update(r.get("voi_first_failure_reasons") or {})
             for k, v in (r.get("voi_fallback_reasons") or {}).items():
                 voi_fb_reasons[str(k)] += int(v)
 
@@ -93,6 +97,10 @@ def summarize_external_baselines(
 
         process_metrics[arm] = {
             "mean_method_turns": round(sum(float(r.get("method_turns") or 0) for r in items) / n, 3),
+            "truncated_calls": (
+                sum(r["method_truncated_calls"] for r in items)
+                if all("method_truncated_calls" in r for r in items) else None
+            ),
             "mean_model_calls": round(sum(float(r.get("method_model_calls") or 0) for r in items) / n, 3),
             "mean_input_tokens": round(sum(float(r.get("method_input_tokens") or 0) for r in items) / n, 1),
             "mean_output_tokens": round(sum(float(r.get("method_output_tokens") or 0) for r in items) / n, 1),
@@ -110,6 +118,10 @@ def summarize_external_baselines(
                 "refine_skipped_count": sr_skip,
             },
             "codeact": {
+                "classified_steps": sum(step_kinds.values()),
+                "computation_steps": step_kinds["computation"] if step_kinds else None,
+                "action_only_steps": step_kinds["action_only"] if step_kinds else None,
+                "step_kinds": dict(step_kinds),
                 "mean_code_steps": round(sum(float(r.get("codeact_exec_steps") or 0) for r in items) / n, 3),
                 "mean_env_actions": round(sum(float(r.get("codeact_env_actions") or 0) for r in items) / n, 3),
                 "zero_code_rate": round(ca_zero / turns, 4),
@@ -120,6 +132,9 @@ def summarize_external_baselines(
                 "fallback_rate": round(ca_fall / turns, 4),
             },
             "voi": {
+                "first_failure_reasons": dict(first_failures),
+                "retry_turns": sum(int(r.get("voi_retry_turns") or 0) for r in items),
+                "retry_recovered_turns": sum(int(r.get("voi_retry_recovered_turns") or 0) for r in items),
                 "modeling_success_rate": round(voi_elicit_ok / turns, 4),
                 "validation_failure_rate": round(voi_val_fail / turns, 4),
                 "voi_eval_success_rate": round(voi_eval_ok / turns, 4),
