@@ -77,11 +77,17 @@ def test_plotext6_real_chart(monkeypatch):
     monkeypatch.setattr(monitor,"_plt",plt)
     monkeypatch.setenv("SOCIALEXEC_UI_ASCII","0")
     mon=RuntimeMonitor("test",[])
+    thread_rates=[42.0,38.0,55.0,70.0,35.0,88.0,64.0,51.0,82.0,60.0,72.0,49.0]
     chart=mon._chart([1200,850,1600,2500,1000,4200,2800,1750,3900,2500,3100,1400],
-                     {4},92,6)
+                     {4},92,10,thread_rates=thread_rates)
     assert mon.chart_error is None, mon.chart_error
     assert mon.chart_backend.startswith("plotext 6.")
     assert any("\u2801" <= c <= "\u28ff" for c in chart.plain)
+    # Verify 4 evenly spaced ticks (2 rows per tick) on the left Y-axis at height=10
+    lines=chart.plain.splitlines()
+    tick_rows=[idx for idx, ln in enumerate(lines) if "-" in ln.split("│", 1)[0] and ln.split("│", 1)[0].strip().rstrip("-").replace(".", "").replace("k", "").isdigit()]
+    assert len(tick_rows) == 4, (tick_rows, lines)
+    assert [tick_rows[i+1] - tick_rows[i] for i in range(3)] == [2, 2, 2], (tick_rows, lines)
     # Redraw with different data and no limit marker to exercise clear().
     chart=mon._chart([0]*12,set(),80,6)
     assert mon.chart_error is None, mon.chart_error
