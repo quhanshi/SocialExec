@@ -1,6 +1,6 @@
 # 实验 A　固定开场后，跨轮保存笔记能否改善协作
 
-**状态**　已完成离线重放与模拟调用验证，等待真实模型运行。开发集筛查使用 DeepSeek Flash low。主比较为 Notes 减 Scratch 的官方严格通过率，单位为百分点。
+**状态**　[正式运行已完成](../../../docs/research/README.md#实验-a)，132 局有效。Notes 通过 17/33，Scratch 通过 18/33。开发集筛查使用 DeepSeek Flash low。主比较为 Notes 减 Scratch 的官方严格通过率，单位为百分点。
 
 ## 运行
 

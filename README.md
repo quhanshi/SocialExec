@@ -1,10 +1,12 @@
 # SocialExec
 
-[实验 A 的运行命令和设计](experiments/workspace/fixed_opening_v1/README.md) · 固定 33 个信息共享开场，对比 Skill、Reflection、Scratch、Notes，共 132 局。
+**[研究地图 · 六页讲解版](SocialRSI_研究地图.html)**　拉取后双击打开，可离线演示或打印。在线阅读请看[研究总览与最新结论](docs/research/README.md)。
+
+[实验 A · 跨轮笔记](experiments/workspace/fixed_opening_v1/README.md) 和 [实验 B · 换位模拟](experiments/workspace/perspective_simulation_v1/README.md) 已分别完成 132 局和 360 局。双反应组的 120 局复盘包含在实验 B 内。
 
 研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。保留 `socialrsi` 导入名和旧阶段兼容入口。
 
-- **按功能索引与实验入口**：[experiments/README.md](experiments/README.md) · [研究总览](docs/research/README.md) · [工作区证据与配对数据](docs/research/workspace.md) · [重构设计基线](docs/research/refactor.md) · [待验证实验](docs/research/plan.md)
+- **按功能索引与实验入口**：[experiments/README.md](experiments/README.md) · [研究总览](docs/research/README.md) · [工作区证据与配对数据](docs/research/workspace.md) · [重构设计基线](docs/research/refactor.md) · [下一步与历史设计](docs/research/plan.md)
 - **核心架构模块（`src/socialrsi/` 与 `resources/`）**：
   - `core/`：最小场景、席位可见观测、动作、事件、协议版本化 `BudgetPolicy`（`legacy_chat_v1` / `strict_tool_v2`）与协议（零外部/基准/阶段依赖）
   - `workspace/`：统一的局内私有文件存储 `EpisodeWorkspaceStore`（由 CI `DualWorkspace` 直接委托）、路径与归档校验、隔离 Docker Bash/Python 沙箱（不可用时失败关闭，禁止回退宿主机）
@@ -54,7 +56,7 @@ uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/memory
 # 7. Docker Desktop 就绪后执行容器隔离、同步、显式发布与观测冒烟测试（api_calls = 0）
 uv run --no-sync python -X utf8 -m socialrsi smoke
 
-# 8. 实验 B：同模型换位模拟与 Python 工具（20 场景 × 3 种子 × 4 组 = 240 局）
+# 8. 实验 B 的默认四组示例（240 局）。研究地图采用六组 360 局，参数见上方实验 B 链接。
 uv run --no-sync python -X utf8 -m socialrsi perspective preview
 uv run --no-sync python -X utf8 -m socialrsi perspective check
 uv run --no-sync python -X utf8 -m socialrsi perspective smoke
