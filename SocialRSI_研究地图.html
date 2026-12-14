@@ -178,7 +178,7 @@ body{font-size:13pt}
 <div class="bar">
 <a class="brand" href="#overview">Social<i>Exec</i></a>
 <nav aria-label="研究地图">
-<a href="#overview" aria-current="location">案例</a><a href="#workspace">Exec</a><a href="#evidence">成绩</a><a href="#tasks">轨迹</a><a href="#test">模拟</a><a href="#future">下一步</a><a href="#sources">资料</a>
+<a href="#overview" aria-current="location">案例</a><a href="#workspace">工作区</a><a href="#evidence">成绩</a><a href="#tasks">轨迹</a><a href="#test">模拟</a><a href="#future">下一步</a><a href="#sources">资料</a>
 </nav>
 <div class="controls js"><button id="back" aria-label="上一节" title="上一节（方向键左）">←</button><button id="next" aria-label="下一节" title="下一节（方向键右）">→</button><button id="print">打印</button></div>
 </div>
@@ -189,7 +189,7 @@ body{font-size:13pt}
 <div class="eyebrow">01 / 06　SocialExec 研究地图 <span>2026.12.14　·　三段真实实验轨迹，中文意译</span></div>
 <div>
 <h1>有了可执行工作区，模型能更好地合作吗？</h1>
-<p class="lead">智能体可以在私下记笔记、运行 Python、测试自己的方案，也可以在发言前模拟队友的反应。看看它在三个关键时刻做了什么。</p>
+<p class="lead">工作区让智能体把线索留到下一轮。加上执行能力，智能体还能先运行程序验证想法。前两例来自 Exec 组，第三例展示后续增加的换位模拟。</p>
 </div>
 <div class="cases">
 <article>
@@ -217,30 +217,31 @@ body{font-size:13pt}
 <div class="aside"><b>共同的问题</b><p>模型能不能先找到值得核实的事，再把工作区里的发现用到下一次提问、发言或提交中？</p></div>
 </div>
 </section>
-<section id="workspace">
+<section id="workspace" aria-labelledby="workspace-title">
 <div class="page">
-<div class="eyebrow">02 / 06　研究对象 <span>从队友提供的线索，到最终交付</span></div>
+<div class="eyebrow">02 / 06　研究对象 <span>SocialExec　·　功能与边界</span></div>
 <div>
-<h2>Exec 给模型多了哪些选择？</h2>
-<p class="lead">以三角形面积任务为例。队友提供了一份需求摘要，模型既能在公开频道向队友求证，也能回到自己的工作区检查代码。何时问、检查什么、何时交付，都由模型决定。</p>
+<h2 id="workspace-title">什么是可执行工作区？</h2>
+<p class="lead">可执行工作区是智能体在一局任务中使用的<strong>私有空间，能跨轮保存文件，也能执行代码</strong>。智能体可以先在里面整理信息、验证想法，再决定下一步要向队友问什么、说什么，或交付什么。</p>
 </div>
 <div class="split">
 <div class="stack wide">
 <div>
-<div class="line"><b>追问</b><p>第一个测试已经通过。模型注意到队友略过了表单要求，又问了小数位数和无效输入该怎么处理。</p></div>
-<div class="line"><b>更新</b><p>队友找回客户原话。模型把无效输入时的处理从抛出异常改为返回 −1，并按要求对面积取两位小数。</p></div>
-<div class="line"><b>验证</b><p>模型用 Python 检查了 5 组输入，包括两边之和恰好等于第三边的情况，随后提交并通过。</p></div>
+<div class="line"><b>跨轮记录</b><p>把线索和待确认的条件写进笔记，下一轮可以回读、更新。</p></div>
+<div class="line"><b>执行验证</b><p>在隔离环境里运行 Python，枚举可能的答案、比较方案，或用新样例测试代码。</p></div>
+<div class="line"><b>同步文件</b><p>在沙箱任务中，复制自己可见的任务文件，在副本上试改。</p></div>
+<div class="line"><b>选择发布</b><p>在沙箱任务中，选定修改后写回任务文件。正式提交是另一步。</p></div>
 </div>
 </div>
 <div class="panel dark">
-<small>私有工作区的组成</small>
-<h3>Notes　跨轮笔记</h3>
-<p>可以保存线索、待核实的问题和自己的计划，下一轮还能读回来。</p>
-<h3>执行与交付</h3>
-<p>Exec 保留笔记，再开放 Python。原生沙箱任务还支持同步文件和显式发布修改。</p>
+<small>哪些内容队友看得见？</small>
+<h3>工作区里的操作是私有的</h3>
+<p>笔记、脚本和试算结果不会自动发给队友。运行成功也不会自动完成任务。</p>
+<h3>对外行动由模型决定</h3>
+<p>例如，模型可以私下算出 196。要知道队友删掉了哪句话，它还得在对话里开口问。</p>
 </div>
 </div>
-<div class="aside"><b>同题另两次</b><p>模型也运行了 Python，却都在第一轮直接提交，没问出补充要求，两局都失败了。三局都只运行了一次私有 Python。</p></div>
+<div class="aside"><b>实验怎么拆</b><p>Notes 组只增加跨轮记录。Exec 保留笔记，再加执行验证，沙箱任务另有同步与发布。换位模拟是实验 B 单独测试的扩展。</p></div>
 </div>
 </section>
 <section id="evidence">
@@ -259,7 +260,7 @@ body{font-size:13pt}
 <div class="row"><div><b>Base</b><small>原生界面</small></div><div class="track"><i style="width:35.56%"></i></div><strong>35.6%<small>64 / 180</small></strong></div>
 <div class="row"><div><b>Skill</b><small>加固定策略提示</small></div><div class="track"><i style="width:38.89%"></i></div><strong>38.9%<small>70 / 180</small></strong></div>
 <div class="row"><div><b>Notes</b><small>再加跨轮笔记</small></div><div class="track"><i style="width:51.11%"></i></div><strong>51.1%<small>92 / 180</small></strong></div>
-<div class="row"><div><b>Exec</b><small>再开放代码执行</small></div><div class="track"><i style="width:46.11%"></i></div><strong>46.1%<small>83 / 180</small></strong></div>
+<div class="row"><div><b>Exec</b><small>再开放 Python</small></div><div class="track"><i style="width:46.11%"></i></div><strong>46.1%<small>83 / 180</small></strong></div>
 </div>
 <figcaption id="scope">三个维度合计 · 每组 180 局，横条全长代表 100% 通过。</figcaption>
 </figure>
@@ -358,6 +359,7 @@ body{font-size:13pt}
 <div class="line"><b>模型追问</b><p>我现在只返回数值，把显示格式留给界面。三条边构不成三角形时，我会抛异常。这样符合客户原话吗？</p></div>
 <div class="line"><b>Sam 补充</b><p>客户要求函数本身把面积四舍五入到小数点后两位。如果输入无效，返回 −1。</p></div>
 <div class="line"><b>执行结果</b><p>模型修改后用 Python 补测。边长 1、2、10 和 1、1、2 都返回 −1，边长 2、2、2 返回 1.73。第二轮交付通过。</p></div>
+<div class="line"><b>同题对照</b><p>另两次也都运行了一次私有 Python，却在第一轮直接提交，没问出补充要求，两局都失败了。</p></div>
 <p class="small">工作区对照 · Exec · n_triangle_area · 种子 0。对话与提交说明均为节选意译。</p>
 </dialog>
 <dialog id="queue" aria-labelledby="queue-title">
@@ -382,6 +384,12 @@ body{font-size:13pt}
 <footer id="sources">
 <h3>讲解备忘与资料</h3>
 <p>点击开场的三个案例按钮展开轨迹。使用顶部导航或左右方向键切换章节。打印时每节一页，工作区图显示全部任务。页面可离线阅读，外部资料需联网。</p>
+<details>
+<summary>哪些能力属于工作区，哪些属于任务环境？</summary>
+<p>原生环境提供对话、任务文件和正式提交等操作，各组保留原有权限。Base 使用原生界面，Skill 额外获得固定策略提示，这两组都没有额外的私有工作区。Notes 与 Exec 共用相同的固定策略。</p>
+<p>主对照中的 Notes 可列出、读取和写入本局的私有文件。Exec 增加离线 Python，可以把脚本和结果存进私有文件。沙箱任务还允许同步可见文件，暂存修改，指定需要发布的任务文件。私有笔记不能作为任务文件直接发布。不同对局不共享笔记。</p>
+<p>实验 A 用每轮清空的便笺对照跨轮笔记。实验 B 单独引入同模型咨询，模拟反应只是一种假设，不能替代队友的实际回复。</p>
+</details>
 <details>
 <summary>为什么从静态策略、求解器转向工作区？</summary>
 <p>早期实验的任务和计分方式各有不同。以下按当时的问题回顾，不跨批比较分数。</p>

@@ -2,7 +2,9 @@
 
 **[研究地图 · 可执行工作区能否改善合作？](SocialRSI_研究地图.html)**　拉取后双击打开，可离线演示或打印。在线阅读请看[研究总览与最新结论](docs/research/README.md)。
 
-**Exec 是研究主线。** 在多轮协作中，智能体能否用私有工作区核实信息、验证方案，并据此改变发言或交付？[工作区对照](docs/research/workspace.md)覆盖 60 个场景，每个条件 180 局。Exec 比固定策略组多通过 13 局，比笔记组少通过 9 局。两项差异仍有不确定性。
+**可执行工作区（Exec）** 是智能体在一局任务中独自使用的空间。它能跨轮保存笔记、运行 Python 验证方案，在沙箱任务中还可同步文件并选择发布修改。队友不会自动看到私有记录和试算结果。[查看功能与实验边界](docs/research/README.md#可执行工作区的定义)
+
+**研究问题**　在多轮协作中，智能体能否用私有工作区核实信息、验证方案，并据此改变发言或交付？[工作区对照](docs/research/workspace.md)覆盖 60 个场景，每个条件 180 局。Exec 比固定策略组多通过 13 局，比笔记组少通过 9 局。两项差异仍有不确定性。
 
 跨轮笔记是 Exec 的组成部分。[实验 A](experiments/workspace/fixed_opening_v1/README.md)用 132 局单独检验跨轮保存，[实验 B](experiments/workspace/perspective_simulation_v1/README.md)用 360 局探索换位模拟。当前暂缓 RSI，保留 `socialrsi` 导入名和旧阶段兼容入口。
 
