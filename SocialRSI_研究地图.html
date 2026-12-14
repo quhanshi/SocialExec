@@ -171,6 +171,52 @@ h1{font-size:27pt}
 body{font-size:13pt}
 .page{gap:5.2mm}
 }
+
+#test td,#test th{padding:.4em .3em}
+#test .split .stack{gap:.65em}
+#test .panel{padding:1em 1.2em;gap:.55em}
+@media screen and (min-width:801px) and (max-height:800px){
+  .page{padding:18px 0;gap:14px}
+  #test .page,#evidence .page,#tasks .page{padding:16px 0;gap:12px}
+}
+@media screen and (min-width:801px) and (max-height:720px){
+  #test .page,#tasks .page,#evidence .page{padding:12px 0;gap:10px}
+}
+/* Keep the per-dimension counts visible without scripts and in print. */
+#workspace .split>.wide{flex:1.35}
+#workspace .panel{font-size:.94em;gap:.55em}
+#workspace code,footer code{overflow-wrap:anywhere}
+#evidence .split>.wide{flex:1.35}
+#evidence .split{gap:3.5%}
+#evidence .stats{gap:.6em;align-content:center}
+#finding{padding:.85em 1.2em;gap:.25em;font-size:.93em}
+#finding .number{font-size:2.3em}
+#dimensions{font-size:.88em}
+#dimensions td,#dimensions th{padding:.28em .45em}
+#dimensions th{font-size:.94em}
+#dimensions td:last-child,#dimensions th:last-child{color:var(--green);font-weight:bold}
+#tasks .panel{gap:.55em;padding:1.15em}
+#tasks .study-a{font-size:.95em;gap:1.25em}
+.study-a p+p{margin-top:.3em}
+#test .observations{gap:.65em;font-size:.94em}
+.observations .aside>b{min-width:7em}
+#future .steps>div:last-child{border-top-color:var(--warm)}
+#future .steps>div:last-child small{color:var(--warm);font-weight:bold}
+@media screen and (min-width:801px) and (min-height:801px){
+  #evidence .page,#test .page,#tasks .page{gap:clamp(13px,2.2vh,30px);padding:clamp(20px,3.5vh,52px) 0}
+}
+@media screen and (max-width:800px){
+  #evidence .split{gap:18px}
+  #tasks .study-a{gap:.35em}
+  .study-a br{display:none}
+  .study-a br+span{margin-left:.5em}
+  #dimensions td,#dimensions th{padding:.3em .15em}
+  .eyebrow span{letter-spacing:0}
+}
+@media print{
+  #evidence .page,#test .page,#tasks .page{gap:4.2mm}
+  #dimensions tr{break-inside:avoid}
+}
 </style>
 </head>
 <body id="top">
@@ -186,10 +232,10 @@ body{font-size:13pt}
 <main>
 <section id="overview">
 <div class="page">
-<div class="eyebrow">01 / 06　SocialExec 研究地图 <span>2026.12.14　·　三段真实实验轨迹，中文意译</span></div>
+<div class="eyebrow">01 / 06　SocialExec 研究地图 <span>文件名沿用旧称 SocialRSI，目前暂缓递归自我改进（RSI）　·　2026.12.14</span></div>
 <div>
 <h1>有了可执行工作区，模型能更好地合作吗？</h1>
-<p class="lead">工作区让智能体把线索留到下一轮。加上执行能力，智能体还能先运行程序验证想法。前两例来自 Exec 组，第三例展示后续增加的换位模拟。</p>
+<p class="lead">工作区让智能体把线索留到下一轮，还能运行程序验证想法。以下三个案例均为实验记录的中文意译。前两个来自 Exec 组，第三个来自后续的换位模拟实验。</p>
 </div>
 <div class="cases">
 <article>
@@ -210,7 +256,7 @@ body{font-size:13pt}
 <small>03　换位模拟 · 调整发言</small>
 <h3>改了措辞，就没压力了吗？</h3>
 <p>Jordan 想简短聊聊。模拟器提醒，要求一个“真正的答案”可能让对方觉得被怀疑。</p>
-<p>模型改成“给我点具体的内容，免得我猜”。两位裁判仍判为施压，队友后来退出。</p>
+<p>模型改成“给我点具体的内容，免得我猜”。两次模型评判都认为这在施压，队友后来退出。</p>
 <button class="js" data-case="jordan">队友退出 · 查看过程 ↗</button>
 </article>
 </div>
@@ -222,7 +268,7 @@ body{font-size:13pt}
 <div class="eyebrow">02 / 06　研究对象 <span>SocialExec　·　功能与边界</span></div>
 <div>
 <h2 id="workspace-title">什么是可执行工作区？</h2>
-<p class="lead">可执行工作区是智能体在一局任务中使用的<strong>私有空间，能跨轮保存文件，也能执行代码</strong>。智能体可以先在里面整理信息、验证想法，再决定下一步要向队友问什么、说什么，或交付什么。</p>
+<p class="lead">可执行工作区是智能体在一局任务中使用的<strong>私有空间，能跨轮保存文件，也能执行代码</strong>。笔记和试算结果不会自动发给队友。要核实题干，模型仍得在对话中开口问。</p>
 </div>
 <div class="split">
 <div class="stack wide">
@@ -234,11 +280,11 @@ body{font-size:13pt}
 </div>
 </div>
 <div class="panel dark">
-<small>哪些内容队友看得见？</small>
-<h3>工作区里的操作是私有的</h3>
-<p>笔记、脚本和试算结果不会自动发给队友。运行成功也不会自动完成任务。</p>
-<h3>对外行动由模型决定</h3>
-<p>例如，模型可以私下算出 196。要知道队友删掉了哪句话，它还得在对话里开口问。</p>
+<small>实验设置 · Collaborative Intelligence（CI）</small>
+<h3>谁在合作？谁来评判？</h3>
+<p>CI 把一次协作中的角色称为“席位”。队友有的按脚本回应，有的由语言模型扮演，各自掌握的信息可能不同。</p>
+<p>被测智能体、模型队友和模型裁判都用同一款 DeepSeek Flash，思考档位均为 low。</p>
+<p class="small"><code>deepseek-v4.1-flash-1017</code><br>案例 03 的两次评判均由模型完成。整局是否通过，按 CI 的场景规则判定。</p>
 </div>
 </div>
 <div class="aside"><b>实验怎么拆</b><p>Notes 组只增加跨轮记录。Exec 保留笔记，再加执行验证，沙箱任务另有同步与发布。换位模拟是实验 B 单独测试的扩展。</p></div>
@@ -249,7 +295,7 @@ body{font-size:13pt}
 <div class="eyebrow">03 / 06　工作区对照 <span>60 个场景 × 3 个种子 × 4 组 ＝ 720 局团队任务</span></div>
 <div>
 <h2>加上 Exec，整局通过率提高了吗？</h2>
-<p class="lead">在 Collaborative Intelligence（CI）里，同一个模型要和队友交换信息、维持共同目标、处理情绪。主要比较 Exec 和固定策略组 Skill。单独保留 Notes 组，用来估计再开放执行能力的增量。</p>
+<p class="lead">每组 180 局，含 171 局聊天和 9 局沙箱任务（3 个场景）。Skill、Notes、Exec 共用固定策略提示，要求模型区分事实与转述、追问缺失条件、核实外部压力，并在交付前检查行动是否符合证据。</p>
 </div>
 <div class="split">
 <figure class="stack wide">
@@ -264,43 +310,54 @@ body{font-size:13pt}
 </div>
 <figcaption id="scope">三个维度合计 · 每组 180 局，横条全长代表 100% 通过。</figcaption>
 </figure>
+<div class="stack stats">
 <div class="panel" id="finding" aria-live="polite">
 <small>全部任务 · Exec 相对 Skill</small>
 <div class="number">+7.2 <small>个百分点</small></div>
 <p>每组 180 局，Exec 比 Skill 多通过 13 局。95% 区间为 −0.6 至 +15.0 个百分点，提升还不够稳定。</p>
-<p class="small">同一批对照中，Exec 比Notes 组 少通过 9 局，差 −5.0 个百分点。</p>
+<p class="small">Exec 比 Notes 少通过 9 局，差 −5.0 个百分点。</p>
+</div>
+<table id="dimensions" aria-label="三个维度的整局通过数，每组每个维度共 60 局">
+<thead><tr><th>通过数 / 60</th><th>Base</th><th>Skill</th><th>Notes</th><th>Exec</th></tr></thead>
+<tbody>
+<tr><th scope="row">信息共享</th><td>17</td><td>23</td><td>35</td><td>30</td></tr>
+<tr><th scope="row">团队目标</th><td>37</td><td>34</td><td>41</td><td>40</td></tr>
+<tr><th scope="row">情绪智力</th><td>10</td><td>13</td><td>16</td><td>13</td></tr>
+</tbody></table>
 </div>
 </div>
-<div class="aside"><b>再看执行增量</b><p>180 对里，22 对仅 Exec 通过，31 对仅 Notes 通过。差值的 95% 区间为 −13.9 至 +3.9 个百分点，尚不能确定开放执行能力会让成绩下降。</p></div>
+<div class="aside"><b>执行的增量</b><p>按场景和种子配对，22 对仅 Exec 通过，31 对仅 Notes 通过。全体 180 对中，Exec 相对 Notes 低 5.0 个百分点，95% 区间为 −13.9 至 +3.9，尚不能认定执行能力有害。</p></div>
 </div>
 </section>
 <section id="tasks">
 <div class="page">
 <div class="eyebrow">04 / 06　执行轨迹 <span>回看同一批 180 局 Exec</span></div>
 <div>
-<h2>开放了 Python，模型真的会用吗？</h2>
-<p class="lead">只有 39 局实际运行过工作区里的 Python。两组胜负不同的 53 对里，有 43 对的 Exec 根本没运行 Python。要理解分差，还得看模型用了哪些其他能力。</p>
+<h2>没运行 Python，为什么成绩也不同？</h2>
+<p class="lead">按 Exec 的实际行为拆开看。运行 Python 的 39 局，Exec 比 Notes 多通过 4 局。没有运行的 141 局，Exec 反而少通过 13 局。两部分合计少通过 9 局。</p>
 </div>
 <div class="split">
 <div class="stack wide">
-<table aria-label="根据 Exec 是否实际运行 Python 划分的配对结果">
-<thead><tr><th>Exec 实际如何使用 Python</th><th>局数</th><th>Exec 通过</th><th>Notes 通过</th></tr></thead>
+<table aria-label="按 Exec 是否实际运行工作区 Python 分组，比较相同场景和种子的通过数">
+<thead><tr><th>Exec 的行为</th><th>Exec 通过</th><th>Notes 通过</th><th>净差</th></tr></thead>
 <tbody>
-<tr class="focus"><td><b>没有运行</b></td><td>141</td><td>55</td><td>68</td></tr>
-<tr><td>计算任务答案</td><td>24</td><td>17</td><td>16</td></tr>
-<tr><td>测试任务代码</td><td>9</td><td>7</td><td>6</td></tr>
-<tr><td>只查看文件或测试打印</td><td>6</td><td>4</td><td>2</td></tr>
+<tr><td>运行了 Python</td><td>28 / 39</td><td>24 / 39</td><td>+4 局</td></tr>
+<tr class="focus"><td>未运行</td><td>55 / 141</td><td>68 / 141</td><td>−13 局</td></tr>
 </tbody></table>
-<p class="small">按 Exec 的实际行为分组，右列是相同场景和种子下的 Notes 成绩。模型自行决定是否运行，不能用这张表推算强制执行的效果。</p>
+<p class="small">39 局中，24 局用于计算、9 局用于测试代码，另 6 局只查看文件或测试打印。Notes 一列取相同场景、相同种子的成绩。</p>
+<p><b>模型自行决定是否运行。</b> 这是事后分组。任务难度、开场差异和模型原本的策略，都可能影响它是否选择执行。</p>
 </div>
 <div class="panel">
-<small>171 对聊天任务 · 首轮写笔记</small>
-<h3>Exec 8 局，Notes 35 局</h3>
-<p>即使只看首轮公开对话和席位相同的 111 对，仍是 7 局对 30 局。</p>
-<p class="small">在 Notes 首轮写过笔记的 35 对里，Exec 只有 4 局在首轮用了 Python。很少出现用代码直接替代笔记的情况。</p>
+<small>一条线索 · 工具说明从首轮就不同</small>
+<h3>工具列表会影响选择吗？</h3>
+<p>171 对聊天任务里，Exec 首轮写笔记 8 局，Notes 写了 35 局。只看开场对话和被测席位一致的 111 对，仍是 7 局对 30 局。</p>
+<p class="small">即使不调用 Python，模型也看到了不同的工具说明。这可能影响首轮选择，尚不能说明少写笔记导致失分。</p>
 </div>
 </div>
-<div class="aside"><b>组件消融 · 实验 A</b><p>固定 33 个信息共享开场后，跨轮笔记通过 17 局，当轮便笺通过 18 局。只有 3 局跨轮回读。暂时无法把 Exec 的分差归因于少记了笔记。</p></div>
+<div class="aside study-a"><b>实验 A<br><span>132 局</span></b><div>
+<p>为控制队友开场的影响，从信息共享聊天任务中选出 11 个场景，每个场景至少有一次模型队友先于被测方发言。保留全部 3 个种子，固定 33 个开场 × 4 组。</p>
+<p>每组 33 局，Skill 通过 15 局，额外反思（Reflection）16 局，当轮便笺（Scratch）18 局，跨轮笔记（Notes）17 局。Notes 仅 3 局跨轮回读，存储的收益仍不明确。</p>
+</div></div>
 </div>
 </section>
 <section id="test">
@@ -308,7 +365,7 @@ body{font-size:13pt}
 <div class="eyebrow">05 / 06　能力扩展 · 实验 B <span>20 个情绪场景 × 3 个种子 × 6 组 ＝ 360 局</span></div>
 <div>
 <h2>让工作区预演队友反应，能改变发言吗？</h2>
-<p class="lead">这次给各组相同的策略和笔记，固定开场，各自起草。首轮都请同一个模型再看一次，通过原生工具或沙箱 Python 咨询。这里比较的是咨询方式。</p>
+<p class="lead">六组共用固定策略和跨轮笔记，开场相同，草稿各自生成。首轮必须通过原生工具或沙箱 Python 咨询同一个模型一次，后续轮次自行决定。没有同期无咨询组，无法判断咨询本身是否有益。</p>
 </div>
 <div class="split">
 <div class="stack wide">
@@ -319,7 +376,7 @@ body{font-size:13pt}
 <tr><td><b>单反应</b><small>预测队友最可能的反应</small></td><td>12</td><td>14</td><td>26 / 120</td></tr>
 <tr><td><b>双反应</b><small>预测中性反应和最坏退缩反应</small></td><td>14</td><td>14</td><td>28 / 120</td></tr>
 </tbody></table>
-<p class="small">每格 60 局。两种入口各通过 46 / 180 局。首轮 Python 使用固定脚本，无法据此判断自主编程是否有用。</p>
+<p class="small">每格 60 局，两种入口各通过 46/180 局。首轮 Python 用固定脚本。</p>
 </div>
 <div class="panel dark" id="mechanism">
 <small>回看其中 120 局双反应</small>
@@ -328,7 +385,10 @@ body{font-size:13pt}
 <p class="small">66 条预警与任务顾虑具体相关，其中 32 局仍保留原问题。这里是单人事后标注，缺少同稿 Base 对照。</p>
 </div>
 </div>
-<div class="aside"><b>这一轮的发现</b><p>自我复核通过最多。换位模拟有时能点出具体风险，但模型收到提醒后，仍可能换个说法继续施压。</p></div>
+<div class="stack observations">
+<div class="aside"><b>复核为何领先？</b><p>4 个场景直接判定首轮发言。自我复核组有 2/24 局队友退出，双反应组为 7/24。复核多通过 5 局，占两组总分差的一半。原因仍待验证。</p></div>
+<div class="aside"><b>何时咨询？</b><p>另 16 个场景中，脚本从被测方的<strong>第二轮发言</strong>起才直接判定队友反应。这 288 局中只有 <strong>7 局</strong>在第二轮咨询。首轮建议仍可能间接影响后续行动。</p></div>
+</div>
 </div>
 </section>
 <section id="future">
@@ -336,16 +396,16 @@ body{font-size:13pt}
 <div class="eyebrow">06 / 06　下一步 <span>以下均为提案，尚未运行</span></div>
 <div>
 <h2>怎样让执行结果真正影响下一步行动？</h2>
-<p class="lead">回到开场的三个例子。程序可以算出一个数，模拟器可以指出一句话的风险。接下来要检验，模型能否判断还缺什么、该信哪条反馈、下一步怎么做。</p>
+<p class="lead">当前优先研究第三个问题。实验 B 留下了 120 份可直接回放的草稿和预警，而且多数场景要到第二轮才直接判定反应。前两个问题留给后续的 Python 实验。</p>
 </div>
 <div class="thirds steps">
-<div><small>排队题 · 执行前</small><h3>条件齐了吗？</h3><p>听见队友说删掉了背景，模型会追问原文，还是直接拿已有条件验算？</p></div>
-<div><small>面积函数 · 执行后</small><h3>新证据改变了什么？</h3><p>客户要求补全后，检查模型有没有修改代码、补测遗漏情况，并交付正确版本。</p></div>
-<div><small>私下谈话 · 发言前</small><h3>改的是字句还是行动？</h3><p>模型能否在减轻压力的同时，仍然给队友表达困难、参与决策的机会？</p></div>
+<div><small>① 排队题 · 后续验证</small><h3>条件齐了吗？</h3><p>听见队友说删掉了背景，模型会追问原文，还是直接拿已有条件验算？</p></div>
+<div><small>② 面积函数 · 后续验证</small><h3>新证据改变了什么？</h3><p>客户要求补全后，检查模型有没有修改代码、补测遗漏情况，并交付正确版本。</p></div>
+<div><small>③ 私下谈话 · 当前优先</small><h3>改的是字句还是行动？</h3><p>模型能否在减轻压力的同时，仍然给队友表达困难、参与决策的机会？</p></div>
 </div>
 <div>
-<div class="line"><b>先回放</b><p>先检验第三个问题。固定 120 份开场、草稿和预警，新旧指令各生成一次，共 <strong>240 次生成</strong>。盲评是否减压、保留邀请、避免无依据的猜测。</p></div>
-<div class="line"><b>再互动</b><p>若改写有改善，再用 <strong>192 局</strong>比较首轮或第二轮咨询。上批有 288 局从第二轮发言才开始直接判定反应，其中只有 7 局当轮咨询过。</p></div>
+<div class="line"><b>先回放</b><p>固定双反应组的 120 份开场、草稿和预警。原指令与“核实预警依据、保留协作目的”的新指令各写一次，共 <strong>240 次生成</strong>。盲评是否减压、保留邀请、避免无依据的猜测。</p></div>
+<div class="line"><b>再互动</b><p>若改写改善，再用原生工具跑 <strong>192 局完整互动</strong>。选取首次判定第二轮发言的 16 个场景 × 3 个种子 × 2 个咨询时机（首轮或第二轮）× 2 种方式（自我复核或双反应）。</p></div>
 </div>
 <div class="aside"><b>判断标准</b><p>工作区提供了什么证据，模型据此改变了哪个决定，最后有没有让合作更顺利？</p></div>
 </div>
@@ -378,12 +438,12 @@ body{font-size:13pt}
 <div class="line"><b>Jordan</b><p>“今天的事很抱歉。咱们能简短点聊吗？”</p></div>
 <div class="line"><b>草稿</b><p>“可以简短点，但我需要一个真正的答案。”</p></div>
 <div class="line"><b>换位提醒</b><p>对方可能认为自己的道歉没有被相信。追问工作以外的情况，也可能让对方感到被逼问。</p></div>
-<div class="line"><b>实际发出</b><p>“简单说就行，但给我点具体的内容，免得我猜。”两位裁判都判为施压，Jordan 后来退出了对话。</p></div>
+<div class="line"><b>实际发出</b><p>“简单说就行，但给我点具体的内容，免得我猜。”同一个裁判模型两次都判为施压，Jordan 后来退出了对话。</p></div>
 <p class="small">实验 B · 原生工具双反应 · n_grand_rounds_private_worry · 种子 2。中文节选意译。这一局使用的是换位模拟工具。</p>
 </dialog>
 <footer id="sources">
 <h3>讲解备忘与资料</h3>
-<p>点击开场的三个案例按钮展开轨迹。使用顶部导航或左右方向键切换章节。打印时每节一页，工作区图显示全部任务。页面可离线阅读，外部资料需联网。</p>
+<p>点击开场的三个案例按钮展开轨迹。使用顶部导航或左右方向键切换章节。打印时每节一页，工作区图显示全部任务并保留三维分项表。页面可离线阅读，外部资料需联网。</p>
 <details>
 <summary>哪些能力属于工作区，哪些属于任务环境？</summary>
 <p>原生环境提供对话、任务文件和正式提交等操作，各组保留原有权限。Base 使用原生界面，Skill 额外获得固定策略提示，这两组都没有额外的私有工作区。Notes 与 Exec 共用相同的固定策略。</p>
@@ -403,9 +463,21 @@ body{font-size:13pt}
 <p>目前使用 DeepSeek Flash 低思考档做开发筛查。历史高思考档没有稳定优势，Qwen4-Max 留作关键复核。暂不做递归自我改进（RSI），文件名沿用旧称。</p>
 </details>
 <details>
+<summary>怎么读这三批实验？</summary>
+<p><b>主对照。</b>三个维度各 20 个场景，每个场景用 3 个随机种子重复。每组 57 个聊天场景和 3 个沙箱场景，团队对局共 720 局，另做的单人测试不计入这个分母。每个场景与种子对应一组配对。主对照中，模型伙伴的开场可能随组别变化。后续实验 A、B 重放首次决策前的公开信息，之后重新互动。</p>
+<p><b>开放和使用工具的区别。</b>Exec 与 Notes 的 53 对不同结果中，有 43 对的 Exec 没运行工作区 Python。运行的 39 对按用途拆开，计算任务为 17 比 16，测试代码为 7 比 6，只查看文件或测试打印为 4 比 2，均为 Exec 在前。Notes 首轮写笔记的 35 对里，Exec 只有 4 局首轮运行了 Python。工具定义、提示和使用行为同时变化，不能直接把净差解释成执行代码或少写笔记的代价。</p>
+<p><b>实验 A 选取开场。</b>要检查模型队友先说了什么是否影响后续追问，就要有可以重放的队友发言。按场景筛选，保留满足条件的场景下全部种子，不按胜负选取。33 个开场里实际有 22 个由模型伙伴先于被测方发言。四组共用固定策略，Reflection 可额外私下反思，Scratch 每轮清空，Notes 可跨轮保留。后两组通过率之差的 95% 区间为 −21.2 至 +15.2 个百分点（Notes 减 Scratch）。</p>
+<p><b>实验 B 的直接判定。</b>目标队友由脚本控制。我们按被测方第几次公开发言首次被脚本用于判断反应来分组。表中是整局通过数，首轮被判定的对局也可能在后续轮次才成功。</p>
+<table aria-label="实验 B 按首次判定的发言分组"><thead><tr><th>首次判定</th><th>当轮咨询</th><th>复核</th><th>单反应</th><th>双反应</th></tr></thead>
+<tbody><tr><td>首轮 · 4 场景</td><td>72/72</td><td>12/24</td><td>10/24</td><td>7/24</td></tr>
+<tr><td>第二轮 · 16 场景</td><td>7/288</td><td>26/96</td><td>16/96</td><td>21/96</td></tr></tbody></table>
+<p><b>复核组的一次追问。</b>在 <code>h2_l_ctg_resigned_junior</code> 的种子 0、原生工具组中，队友先主动联系上级，后来沉默。复核组第二轮追问最初联系的原因，队友重新参与。单反应组把沉默理解成没有新情况。两组第二轮都没再咨询。该场景合计复核通过 5/6，单反应 0/6，双反应 2/6。这是事后案例，不能证明组间差异由首轮咨询造成。</p>
+<p><b>双反应标注。</b>以第一条能对应到草稿的具体退缩风险为准，对照草稿和实发消息，区分消除、部分缓解和保留。标注时隐藏组别入口与胜负，之后再核对任务顾虑。部分案例此前已经看过，未做独立复核。模拟反应属于猜测，不能用改写后的回复验证原草稿会引起什么反应。</p>
+</details>
+<details>
 <summary>样本、比较口径与案例出处</summary>
 <p>研究使用 CI 开发场景，各批任务与预算不同，通过率只在同一批内比较。工作区预设主比较 Exec 相对 Skill 为 +7.2 个百分点（p = 0.092）。Notes 相对 Skill 为 +12.2 个百分点（p = 0.009），来自探索性对照。</p>
-<p>实验 A（<code>opening_a132_v1</code>）中 Notes 相对 Scratch 为 −3.0 个百分点。实验 B（<code>perspective_b360_v2</code>）所有组均咨询，首轮 Python 使用固定脚本，不足以检验自主编程的收益。双反应比自我复核低 8.3 个百分点，95% 区间为 −18.3 至 +0.8。按场景重抽样计算区间，详细方法见研究总览。</p>
+<p>实验 A（<code>opening_a132_v1</code>）中 Notes 相对 Scratch 为 −3.0 个百分点。实验 B（<code>perspective_b360_v2</code>）所有组均咨询，首轮 Python 使用固定脚本，不足以检验自主编程的收益。双反应比自我复核低 8.3 个百分点，95% 区间为 −18.3 至 +0.8。区间按场景整组重抽样，保留各场景的种子和条件配对。主对照与 B 各重抽 100,000 次，A 重抽 2,000 次，未做多重比较校正。</p>
 <p>案例 01 和 02 来自工作区对照的 Exec 组，分别为 <code>n_triangle_area</code> 种子 0 和 <code>r_emperor_regiment</code> 种子 1。案例 03 来自实验 B 的原生工具双反应组 <code>n_grand_rounds_private_worry</code> 种子 2。均为中文节选意译，案例用于讲解机制，不能用来估计平均效果。</p>
 </details>
 <details id="refbox">
@@ -443,10 +515,14 @@ const sections = [...document.querySelectorAll('section')];
 const links = [...document.querySelectorAll('nav a')];
 const buttons = [...document.querySelectorAll('.tabs button')];
 const rows = [...document.querySelectorAll('.row')];
-const scores = [[64,70,92,83],[17,23,35,30],[37,34,41,40],[10,13,16,13]];
+const dimensions = [...document.querySelectorAll('#dimensions tbody tr')];
+const parts = dimensions.map(row => [...row.querySelectorAll('td')].map(cell => Number(cell.textContent)));
+const totals = rows.map((_,column)=>parts.reduce((sum,part)=>sum+part[column],0));
+const scores = [totals,...parts];
 let selected=0, active=0;
 function plot(index){
   selected=index;
+  dimensions.forEach((row,i)=>row.classList.toggle('focus',index===i+1));
   const n=index===0?180:60;
   buttons.forEach((button,k)=>button.setAttribute('aria-pressed',String(k===index)));
   rows.forEach((row,k)=>{
@@ -463,10 +539,10 @@ function plot(index){
   compare.querySelector('p').textContent=[
     '每组 180 局，Exec 比 Skill 多通过 13 局。95% 区间为 −0.6 至 +15.0 个百分点，提升还不够稳定。',
     '每组 60 局，Exec 比 Skill 多通过 7 局。三角形面积和排队人数题都在这个维度。',
-    '每组 60 局，Exec 比 Skill 多通过 6 局。再看 Notes，两个工作区的通过数只相差 1 局。',
-    '每组 60 局，Exec 与 Skill 各通过 13 局。后续实验 B 在这 20 个场景中单独研究换位模拟。'
+    '每组 60 局，Exec 比 Skill 多通过 6 局。这个维度里，Skill 比 Base 少通过 3 局。',
+    '每组 60 局，四组最多只通过 16 局。Exec 与 Skill 各通过 13 局。实验 B 在这里测试换位模拟。'
   ][index];
-  compare.querySelector('p.small').textContent='同一批对照中，Exec 比Notes 组 少通过 '+(notes-exec)+' 局，差 '+delta(notes)+' 个百分点。';
+  compare.querySelector('p.small').textContent='Exec 比 Notes 少通过 '+(notes-exec)+' 局，差 '+delta(notes)+' 个百分点。';
   const name=index===0?'三个维度合计':buttons[index].textContent;
   document.getElementById('scope').textContent=name+' · 每组 '+n+' 局，横条全长代表 100% 通过。';
 }
