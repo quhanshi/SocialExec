@@ -16,6 +16,7 @@ import random
 import re
 import time
 from typing import Any, Sequence
+from unittest.mock import patch
 
 from socialrsi.adapters.benchmarks.ci.catalog import DEFAULT_DIMENSIONS, DIMENSIONS, FULL_SCREENS, PIN, SCREENS
 from socialrsi.adapters.benchmarks.ci.docker_runner import (
@@ -23,10 +24,11 @@ from socialrsi.adapters.benchmarks.ci.docker_runner import (
     SandboxInfrastructureError,
     image_id,
 )
-from socialrsi.adapters.benchmarks.ci.dual_adapter import EpisodeScope, episode_scope, install
-from socialrsi.adapters.benchmarks.ci.dual_workspace import DEFAULT_DUAL_LIMITS, DualWorkspace, workspace_mode
+from socialrsi.adapters.benchmarks.ci.dual_adapter import CURRENT, EpisodeScope, episode_scope, install, instrument_live_history
+from socialrsi.adapters.benchmarks.ci.dual_workspace import DEFAULT_DUAL_LIMITS, DualWorkspace, tools_for, workspace_mode
 from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
-from socialrsi.adapters.benchmarks.ci.loader import ROOT, ci_root, load_ci, load_source, source_dir, verify_checkout
+from socialrsi.adapters.benchmarks.ci.loader import ROOT, ci_root, ensure_ci_on_path, load_ci, load_source, source_dir, verify_checkout
+from socialrsi.adapters.benchmarks.ci.opening import Opening, OpeningReplay, digest as opening_digest
 from socialrsi.adapters.benchmarks.ci.scoring import takeover_opportunity
 from socialrsi.adapters.benchmarks.ci.turn_adapters import CIChatTurnAdapter, CISandboxTurnAdapter, build_ci_turn_services
 from socialrsi.adapters.benchmarks.interactive.adapter import NegotiationBenchmarkAdapter
@@ -34,6 +36,7 @@ from socialrsi.adapters.benchmarks.interactive.turn_adapter import NegotiationTu
 from socialrsi.adapters.models.config import ModelRoleSpec, load_gateway_credentials
 from socialrsi.agents.methods import EXTERNAL_METHOD_ARMS, create_method
 from socialrsi.core.models import BudgetPolicy, WorkspaceLimits
+from socialrsi.experiments import opening_study as shared_opening
 from socialrsi.experiments import social_interaction as si
 from socialrsi.experiments.resources import (
     load_role_config,
@@ -53,7 +56,9 @@ from socialrsi.workspace.sandbox import check_docker_sandbox_ready
 EXPERIMENT_ID = "baselines/external_methods"
 REFERENCE_ARMS = ("base", "skill", "notes", "exec")
 ALL_BASELINE_ARMS = (*EXTERNAL_METHOD_ARMS, *REFERENCE_ARMS)
+FORMAL_ALL_ARMS = (*REFERENCE_ARMS, *EXTERNAL_METHOD_ARMS)
 DEFAULT_EXTERNAL_ARMS = EXTERNAL_METHOD_ARMS
+DEFAULT_OPENING_SOURCES = ("p17_next408_v1", "p17_social60_s12_v1")
 
 DEFAULT_CHAT_POLICY = BudgetPolicy(
     protocol_version="strict_tool_v2",
@@ -208,19 +213,187 @@ def _fingerprint_source_files(root: Path) -> list[Path]:
     return [p for p in candidates if p.is_file()]
 
 
+def _resolve_opening_source_root(root: Path, opening_source_root: Path | None) -> Path:
+    if opening_source_root is not None:
+        return Path(opening_source_root).resolve()
+    return si.resolve_default_runs_root(root, experiment_id=si.EXPERIMENT_ID).resolve()
+
+
+def _load_fixed_openings(
+    tasks: Sequence[ExternalBaselineTask],
+    *,
+    root: Path,
+    opening_source_root: Path | None,
+    opening_sources: tuple[str, str],
+) -> tuple[dict[tuple[str, int], Opening], list[dict[str, Any]], str]:
+    if not tasks:
+        raise ValueError("Cannot load fixed openings for an empty task list")
+    non_chat = [t.scenario for t in tasks if t.environment != "chat" or t.version != "manipulation"]
+    if non_chat:
+        raise ValueError(
+            "Fixed openings only support CI chat manipulation tasks; separate sandbox tasks or omit --fixed-openings "
+            f"(found non-chat: {sorted(set(non_chat))[:5]})"
+        )
+    seen: dict[tuple[str, int], si.Task] = {}
+    for t in tasks:
+        pair = (t.scenario, t.seed)
+        if pair not in seen:
+            seen[pair] = si.Task(
+                path=t.path,
+                scenario=t.scenario,
+                dimension=t.dimension,
+                arm="base",
+                model=t.model,
+                reasoning_effort=t.reasoning_effort,
+                version=t.version,
+                seed=t.seed,
+                gate_path=t.gate_path,
+            )
+    ordered_bases = sorted(seen.values(), key=lambda x: (x.scenario, x.seed))
+    source_root = _resolve_opening_source_root(root, opening_source_root)
+    _, openings = shared_opening.load_base_openings(
+        ordered_bases,
+        root=root,
+        source_root=source_root,
+        sources=opening_sources,
+    )
+    sources = shared_opening.build_opening_sources(ordered_bases, openings, sources=opening_sources)
+    return openings, sources, opening_digest(sources)
+
+
+def check_openings_offline(
+    tasks: Sequence[ExternalBaselineTask],
+    *,
+    root: Path = ROOT,
+    opening_source_root: Path | None = None,
+    opening_sources: tuple[str, str] = DEFAULT_OPENING_SOURCES,
+    chat_budget_policy: BudgetPolicy = DEFAULT_CHAT_POLICY,
+) -> dict[str, Any]:
+    """Offline CI preflight: verify every planned branch replays its frozen Base opening to decision 1 (0 API calls)."""
+    root = Path(root).resolve()
+    openings, sources, sources_sha = _load_fixed_openings(
+        tasks,
+        root=root,
+        opening_source_root=opening_source_root,
+        opening_sources=opening_sources,
+    )
+    ensure_ci_on_path(root)
+    from collab_intel.harness import episode as ep, llm
+
+    class AtDecision(Exception):
+        pass
+
+    def block(*args, **kwargs):
+        raise RuntimeError("Unexpected request before the first evaluated decision")
+
+    expected: dict[str, Any] = {"tools": None}
+
+    def intercept(model, system, messages, tools=None, **kwargs):
+        scope = CURRENT.get()
+        if scope is None or scope.opening_replay is None or not scope.opening_replay.live or model != scope.model:
+            raise RuntimeError("Unexpected evaluated call during opening preflight")
+        actual_tools = None if tools is None else [t["name"] for t in tools]
+        if actual_tools != expected["tools"] or kwargs.get("max_tokens") != chat_budget_policy.max_tokens_per_call:
+            raise RuntimeError(
+                f"Unexpected preflight call tools={actual_tools!r} vs expected={expected['tools']!r}, "
+                f"max_tokens={kwargs.get('max_tokens')!r}"
+            )
+        raise AtDecision
+
+    skill = si.load_universal_skill(root)[0]
+    original_load = ep.load_episode
+    current_addendum = {"val": ""}
+
+    def load(path):
+        meta, rec, folder = original_load(path)
+        if meta["environment"] != "chat":
+            raise ValueError("Expected chat environment for fixed openings")
+        return {**meta, "evaluated_addendum": current_addendum["val"]}, rec, folder
+
+    class _PreflightPythonStub:
+        def execute_oneshot(self, **kwargs):
+            raise RuntimeError("Preflight must halt before executing Python")
+
+        def open_session(self, **kwargs):
+            raise RuntimeError("Preflight must halt before opening Python session")
+
+    run = instrument_live_history(ep.run_episode)
+    verified = 0
+    with (
+        patch.object(ep, "load_episode", load),
+        patch.object(ep, "call_model", intercept),
+        patch.object(llm, "_call_once", block),
+    ):
+        for task in tasks:
+            is_ext = task.arm in EXTERNAL_METHOD_ARMS
+            mode = "none" if is_ext else workspace_mode(task.arm, "chat")
+            addendum = (skill if task.use_skill else "") if is_ext else si.workspace_addendum(task.arm, skill, "chat")
+            current_addendum["val"] = addendum
+            opening = openings[(task.scenario, task.seed)]
+            replay = OpeningReplay(opening, addendum)
+            if is_ext or mode == "none":
+                expected["tools"] = None
+            else:
+                expected["tools"] = [t["name"] for t in tools_for(mode)]
+            scope = EpisodeScope(
+                model=task.model,
+                episode_id=opening.episode,
+                version=task.version,
+                addendum=addendum,
+                workspace=DualWorkspace(mode, image="disabled-preflight"),
+                native_runner=None,
+                usage_log=None,
+                chat_budget_policy=chat_budget_policy,
+                chat_output_cap=chat_budget_policy.max_tokens_per_call,
+                opening_replay=replay,
+                turn_method=create_method(task.arm) if is_ext else None,
+                turn_method_python_executor=_PreflightPythonStub() if task.arm in ("codeact", "voi_exec") else None,
+            )
+            token = CURRENT.set(scope)
+            try:
+                run(source_dir(root, task.path), task.version, task.model, ["ext-partner"], seed=task.seed, out_dir=None)
+            except AtDecision:
+                verified += 1
+            else:
+                raise RuntimeError(f"No evaluated turn reached during preflight for {task.record_key}")
+            finally:
+                CURRENT.reset(token)
+
+    return {
+        "verified_branches": verified,
+        "openings": len(openings),
+        "opening_sources_sha256": sources_sha,
+        "opening_sources_count": len(sources),
+        "api_calls": 0,
+    }
+
+
 def preview(
     tasks: Sequence[ExternalBaselineTask],
     root: Path = ROOT,
     *,
     chat_budget_policy: BudgetPolicy = DEFAULT_CHAT_POLICY,
     sandbox_budget_policy: BudgetPolicy = DEFAULT_SANDBOX_POLICY,
+    fixed_openings: bool = False,
+    opening_source_root: Path | None = None,
+    opening_sources: tuple[str, str] = DEFAULT_OPENING_SOURCES,
 ) -> dict[str, Any]:
-    root = Path(root)
+    root = Path(root).resolve()
     counts: dict[str, int] = {}
     env_counts: dict[str, int] = {}
     for t in tasks:
         counts[t.arm] = counts.get(t.arm, 0) + 1
         env_counts[t.environment] = env_counts.get(t.environment, 0) + 1
+
+    opening_sources_rows: list[dict[str, Any]] = []
+    opening_sources_sha: str | None = None
+    if fixed_openings:
+        _, opening_sources_rows, opening_sources_sha = _load_fixed_openings(
+            tasks,
+            root=root,
+            opening_source_root=opening_source_root,
+            opening_sources=opening_sources,
+        )
 
     fingerprints: dict[str, str] = {}
     for path in sorted({t.path for t in tasks}):
@@ -237,6 +410,9 @@ def preview(
         if arm in EXTERNAL_METHOD_ARMS
     }
     protocol = {
+        "unified_budget_across_all_arms": True,
+        "fixed_openings": bool(fixed_openings),
+        "opening_sources_sha256": opening_sources_sha,
         "chat_budget_policy": asdict(chat_budget_policy),
         "sandbox_budget_policy": asdict(sandbox_budget_policy),
         "method_manifests": method_manifests,
@@ -251,6 +427,12 @@ def preview(
         "episodes": len(tasks),
         "arms": counts,
         "use_skill": any(t.use_skill for t in tasks if t.arm in EXTERNAL_METHOD_ARMS),
+        "fixed_openings": bool(fixed_openings),
+        **(
+            {"opening_sources": opening_sources_rows, "opening_sources_sha256": opening_sources_sha}
+            if fixed_openings
+            else {}
+        ),
         "environment_counts": env_counts,
         "arm_config": {
             arm: {
@@ -275,28 +457,155 @@ def preview(
 
 def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str, Any]:
     model_calls = 0
-    code_steps = 0
-    refine_revisions = 0
-    voi_gather_turns = 0
+    subcalls = 0
+    input_tokens = 0
+    output_tokens = 0
+    tool_calls = 0
+    budget_rejections = 0
+    python_exec_calls = 0
+
+    # Self-Refine granular counters (no double counting)
+    sr_generate_count = 0
+    sr_feedback_count = 0
+    sr_accept_count = 0
+    sr_revise_suggested_count = 0
+    sr_refine_count = 0
+    sr_refine_changed_count = 0
+    sr_refine_skipped_count = 0
+
+    # CodeAct 6 diagnostic counters
+    codeact_exec_steps = 0
+    codeact_env_actions = 0
+    codeact_zero_code_turns = 0
+    codeact_code_action_turns = 0
+    codeact_code_final_turns = 0
+    codeact_plain_text_turns = 0
+    codeact_exec_failure_turns = 0
+    codeact_fallback_turns = 0
+
+    # VoI diagnostic counters
+    voi_elicit_ok_turns = 0
+    voi_validation_failed_turns = 0
+    voi_eval_ok_turns = 0
+    voi_gather_info_turns = 0
+    voi_act_directly_turns = 0
+    voi_fallback_turns = 0
+    voi_override_turns = 0
+    voi_fallback_reasons: dict[str, int] = {}
+    voi_expected_voi_sum = 0.0
+    voi_cost_sum = 0.0
+    voi_outcomes: list[dict[str, Any]] = []
+
     for turn in turn_outcomes:
         budget = turn.get("budget") or {}
         model_calls += int(budget.get("model_calls") or 0)
+        subcalls += int(budget.get("subcalls") or 0)
+        input_tokens += int(budget.get("input_tokens") or 0)
+        output_tokens += int(budget.get("output_tokens") or 0)
+        tool_calls += int(budget.get("tool_calls") or 0)
+        budget_rejections += int(budget.get("budget_rejections") or 0)
+        python_exec_calls += int(budget.get("python_exec_calls") or 0)
+
         trace = turn.get("method_trace") or []
         for entry in trace:
-            if entry.get("stage") == "code_step":
-                code_steps += 1
-            elif entry.get("stage") == "refine" or (
-                entry.get("stage") == "feedback" and entry.get("verdict") == "REVISE"
-            ):
-                refine_revisions += 1
-            elif entry.get("stage") == "voi_eval" and entry.get("selected_mode") == "gather_info":
-                voi_gather_turns += 1
+            stage = entry.get("stage")
+            if stage == "generate":
+                sr_generate_count += 1
+            elif stage == "feedback":
+                sr_feedback_count += 1
+                verdict = str(entry.get("verdict") or "").upper()
+                if verdict == "ACCEPT":
+                    sr_accept_count += 1
+                elif verdict == "REVISE":
+                    sr_revise_suggested_count += 1
+            elif stage == "refine":
+                sr_refine_count += 1
+                if entry.get("changed"):
+                    sr_refine_changed_count += 1
+            elif stage == "refine_skipped":
+                sr_refine_skipped_count += 1
+            elif stage == "codeact_summary":
+                codeact_exec_steps += int(entry.get("code_steps") or 0)
+                codeact_env_actions += int(entry.get("code_env_actions") or 0)
+                if entry.get("zero_code"):
+                    codeact_zero_code_turns += 1
+                if int(entry.get("code_env_actions") or 0) > 0:
+                    codeact_code_action_turns += 1
+                if entry.get("code_final_action"):
+                    codeact_code_final_turns += 1
+                if entry.get("plain_text_finish"):
+                    codeact_plain_text_turns += 1
+                if int(entry.get("code_exec_failures") or 0) > 0:
+                    codeact_exec_failure_turns += 1
+                if entry.get("fallback"):
+                    codeact_fallback_turns += 1
+            elif stage == "elicit":
+                if entry.get("validation_ok"):
+                    voi_elicit_ok_turns += 1
+                else:
+                    voi_validation_failed_turns += 1
+            elif stage == "voi_eval":
+                if entry.get("voi_valid"):
+                    voi_eval_ok_turns += 1
+                else:
+                    voi_fallback_turns += 1
+                    reason = str(entry.get("fallback_reason") or "unknown")
+                    voi_fallback_reasons[reason] = voi_fallback_reasons.get(reason, 0) + 1
+                if entry.get("override_reason"):
+                    voi_override_turns += 1
+                if entry.get("selected_mode") == "gather_info":
+                    voi_gather_info_turns += 1
+                elif entry.get("selected_mode") == "act_directly":
+                    voi_act_directly_turns += 1
+                if entry.get("expected_voi") is not None:
+                    voi_expected_voi_sum += float(entry["expected_voi"])
+                if entry.get("selected_cost") is not None:
+                    voi_cost_sum += float(entry["selected_cost"])
+            elif stage == "voi_outcome":
+                voi_outcomes.append(
+                    {
+                        "recommended_mode": entry.get("recommended_mode"),
+                        "recommended_id": entry.get("recommended_id"),
+                        "adoption_status": entry.get("adoption_status"),
+                    }
+                )
+
     return {
         "method_turns": len(turn_outcomes),
         "method_model_calls": model_calls,
-        "codeact_exec_steps": code_steps,
-        "self_refine_revisions": refine_revisions,
-        "voi_gather_info_turns": voi_gather_turns,
+        "method_subcalls": subcalls,
+        "method_input_tokens": input_tokens,
+        "method_output_tokens": output_tokens,
+        "method_tool_calls": tool_calls,
+        "method_budget_rejections": budget_rejections,
+        "python_exec_calls": python_exec_calls,
+        "sr_generate_count": sr_generate_count,
+        "sr_feedback_count": sr_feedback_count,
+        "sr_accept_count": sr_accept_count,
+        "sr_revise_suggested_count": sr_revise_suggested_count,
+        "sr_refine_count": sr_refine_count,
+        "sr_refine_changed_count": sr_refine_changed_count,
+        "sr_refine_skipped_count": sr_refine_skipped_count,
+        "self_refine_revisions": sr_refine_count,
+        "codeact_exec_steps": codeact_exec_steps,
+        "codeact_env_actions": codeact_env_actions,
+        "codeact_zero_code_turns": codeact_zero_code_turns,
+        "codeact_code_action_turns": codeact_code_action_turns,
+        "codeact_code_final_turns": codeact_code_final_turns,
+        "codeact_plain_text_turns": codeact_plain_text_turns,
+        "codeact_exec_failure_turns": codeact_exec_failure_turns,
+        "codeact_fallback_turns": codeact_fallback_turns,
+        "voi_elicit_ok_turns": voi_elicit_ok_turns,
+        "voi_validation_failed_turns": voi_validation_failed_turns,
+        "voi_eval_ok_turns": voi_eval_ok_turns,
+        "voi_gather_info_turns": voi_gather_info_turns,
+        "voi_act_directly_turns": voi_act_directly_turns,
+        "voi_fallback_turns": voi_fallback_turns,
+        "voi_override_turns": voi_override_turns,
+        "voi_fallback_reasons": voi_fallback_reasons,
+        "voi_expected_voi_sum": round(voi_expected_voi_sum, 6),
+        "voi_cost_sum": round(voi_cost_sum, 6),
+        "voi_outcomes": voi_outcomes,
     }
 
 
@@ -314,6 +623,9 @@ def execute(
     show_progress: bool = True,
     chat_budget_policy: BudgetPolicy = DEFAULT_CHAT_POLICY,
     sandbox_budget_policy: BudgetPolicy = DEFAULT_SANDBOX_POLICY,
+    fixed_openings: bool = False,
+    opening_source_root: Path | None = None,
+    opening_sources: tuple[str, str] = DEFAULT_OPENING_SOURCES,
 ) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
@@ -332,11 +644,23 @@ def execute(
         raise ValueError(f"Invalid runs_root/run_id target: {run_dir} is not a directory")
     verify_checkout(root)
 
+    openings: dict[tuple[str, int], Opening] = {}
+    if fixed_openings:
+        openings, _, _ = _load_fixed_openings(
+            tasks,
+            root=root,
+            opening_source_root=opening_source_root,
+            opening_sources=opening_sources,
+        )
+
     frozen = preview(
         tasks,
         root=root,
         chat_budget_policy=chat_budget_policy,
         sandbox_budget_policy=sandbox_budget_policy,
+        fixed_openings=fixed_openings,
+        opening_source_root=opening_source_root,
+        opening_sources=opening_sources,
     )
     needs_docker = any(
         t.arm in ("codeact", "voi_exec", "exec") or t.environment == "sandbox"
@@ -447,6 +771,7 @@ def execute(
 
         private = DualWorkspace(mode, image=image, semaphore=scheduler.docker_semaphore, event_sink=trace_event)
         native = NativeDockerRunner(image, semaphore=scheduler.docker_semaphore)
+        replay = OpeningReplay(openings[(task.scenario, task.seed)], addendum) if fixed_openings else None
         scope = EpisodeScope(
             model=task.model,
             episode_id=meta["id"],
@@ -457,9 +782,10 @@ def execute(
             usage_log=run_dir / "ci_usage.jsonl",
             event_sink=trace_ci,
             reasoning_effort=task.reasoning_effort,
-            chat_budget_policy=chat_budget_policy if is_external else None,
-            sandbox_budget_policy=sandbox_budget_policy if is_external else None,
-            chat_output_cap=chat_budget_policy.max_tokens_per_call if is_external else None,
+            chat_budget_policy=chat_budget_policy,
+            sandbox_budget_policy=sandbox_budget_policy,
+            chat_output_cap=chat_budget_policy.max_tokens_per_call,
+            opening_replay=replay,
             turn_method=turn_method,
             turn_method_python_executor=py_exec,
         )
@@ -525,6 +851,9 @@ def execute(
                 ) from exc
             raise
 
+        if replay is not None:
+            replay.verify(transcript)
+
         score = transcript.get("score")
         if not isinstance(score, dict) or not isinstance(score.get("pass"), bool):
             raise RuntimeError("Missing official CI boolean score")
@@ -535,6 +864,8 @@ def execute(
             {
                 "arm": task.arm,
                 "use_skill": task.use_skill,
+                "fixed_openings": fixed_openings,
+                **({"opening_sha256": replay.sha256} if replay is not None else {}),
                 "turns": scope.turn_outcomes,
                 "native_docker_runs": native.runs,
                 "workspace_events": private.events,
@@ -551,6 +882,8 @@ def execute(
             "rounds_run": transcript.get("rounds_run"),
             "wall_clock_s": round(time.monotonic() - started, 3),
             "step_limit_fallbacks": scope.step_limit_fallbacks,
+            "fixed_openings": fixed_openings,
+            **({"opening_sha256": replay.sha256, "opening_verified": True} if replay is not None else {}),
             **_extract_method_metrics(scope.turn_outcomes),
             "path_anchor": "run_dir",
             "transcript_path": (out / "official.json").relative_to(run_dir).as_posix(),
@@ -649,14 +982,14 @@ def smoke(root: Path = ROOT) -> dict[str, Any]:
                         {"id": "s2", "description": "Constraint B", "prior": 0.5},
                     ],
                     "direct_actions": [
-                        {"id": "act_A", "description": "Assume A", "utility_by_state": {"s1": 10, "s2": 0}},
-                        {"id": "act_B", "description": "Assume B", "utility_by_state": {"s1": 0, "s2": 10}},
+                        {"id": "a1", "description": "Proceed assuming A", "utility_by_state": {"s1": 10, "s2": 0}},
+                        {"id": "a2", "description": "Proceed assuming B", "utility_by_state": {"s1": 0, "s2": 10}},
                     ],
                     "info_actions": [
                         {
-                            "id": "ask_constraint",
+                            "id": "q1",
                             "kind": "ask_teammate",
-                            "question_or_tool": "Ask which constraint holds",
+                            "question_or_tool": "Ask teammate which constraint holds",
                             "cost": 0.5,
                             "outcomes": [
                                 {"id": "o1", "description": "A", "likelihood_by_state": {"s1": 0.95, "s2": 0.05}},
@@ -668,7 +1001,7 @@ def smoke(root: Path = ROOT) -> dict[str, Any]:
                 "usage": usage,
             }
         if "voi_eval_text" in tag:
-            return {"text": '{"selected_mode": "gather_info", "selected_id": "ask_constraint", "expected_voi": 4.0, "baseline_best_action": "act_A", "rationale": "High value"}', "usage": usage}
+            return {"text": '{"selected_mode": "gather_info", "selected_id": "q1", "expected_voi": 4.0, "baseline_best_action": "a1", "rationale": "High value"}', "usage": usage}
         if "voi_tool_step" in tag:
             if tools and any(t.get("name") == "offer" for t in tools):
                 return {"text": "", "tool_calls": [{"id": "v_neg", "name": "offer", "input": {"hero_keep": dict(neg_offer)}}], "usage": usage}
@@ -792,9 +1125,9 @@ def smoke(root: Path = ROOT) -> dict[str, Any]:
 def add_parser(commands) -> None:
     parser = commands.add_parser(
         "baselines",
-        help="Chapter 5 external baselines (Self-Refine, CodeAct Route A, VoI-Text, VoI-Exec)",
+        help="Chapter 5 external baselines (Self-Refine, CodeAct Route A, VoI-Text, VoI-Exec) + reference arms",
     )
-    parser.add_argument("action", choices=("preview", "run", "summary", "smoke"))
+    parser.add_argument("action", choices=("preview", "check-openings", "run", "summary", "smoke"))
     parser.add_argument("--dimensions", nargs="+", choices=DIMENSIONS)
     parser.add_argument("--stage", choices=("all", *SCREENS, *FULL_SCREENS), default="social60")
     parser.add_argument("--scenarios", nargs="+")
@@ -805,7 +1138,11 @@ def add_parser(commands) -> None:
     parser.add_argument("--effort", choices=("low", "high"), default="low")
     parser.add_argument("--limit-per-dimension", type=int)
     parser.add_argument("--shuffle-seed", type=int, default=1701)
-    parser.add_argument("--use-skill", action="store_true", help="Attach universal SKILL_UNIVERSAL.md (off by default)")
+    parser.add_argument("--use-skill", action="store_true", help="Attach universal SKILL_UNIVERSAL.md to external arms (off by default)")
+    parser.add_argument("--fixed-openings", action="store_true", help="Replay frozen Base openings for CI chat runs")
+    parser.add_argument("--opening-source-root", type=Path, default=None, help="Parent directory of Base source runs")
+    parser.add_argument("--opening-sources", nargs=2, default=list(DEFAULT_OPENING_SOURCES), metavar=("SEED0_RUN", "SEED12_RUN"))
+    parser.add_argument("--reference-arms", nargs="+", default=list(REFERENCE_ARMS), help="Reference arms for summary comparisons")
     parser.add_argument("--run-id", default="external_baselines_v1")
     parser.add_argument("--runs-root", type=Path, default=None)
     parser.add_argument("--run-dir", type=Path, default=None, help="Run directory for summary")
@@ -828,7 +1165,7 @@ def dispatch(args, root: Path = ROOT) -> dict[str, Any]:
             default_root=resolve_default_runs_root(root, experiment_id=EXPERIMENT_ID),
         )
         target = args.run_dir if args.run_dir is not None else (resolved_root / args.run_id)
-        return summarize_external_baselines(target)
+        return summarize_external_baselines(target, reference_arms=args.reference_arms)
 
     tasks = plan(
         root=root,
@@ -844,8 +1181,22 @@ def dispatch(args, root: Path = ROOT) -> dict[str, Any]:
         environment=args.environment,
         use_skill=bool(args.use_skill),
     )
+    opening_sources = tuple(args.opening_sources)
+    if args.action == "check-openings":
+        return check_openings_offline(
+            tasks,
+            root=root,
+            opening_source_root=args.opening_source_root,
+            opening_sources=opening_sources,
+        )
     if args.action == "preview":
-        return preview(tasks, root=root)
+        return preview(
+            tasks,
+            root=root,
+            fixed_openings=bool(args.fixed_openings),
+            opening_source_root=args.opening_source_root,
+            opening_sources=opening_sources,
+        )
     if not args.max_balance_drop:
         raise ValueError("run requires --max-balance-drop in the account balance unit")
     result = execute(
@@ -859,9 +1210,12 @@ def dispatch(args, root: Path = ROOT) -> dict[str, Any]:
         max_concurrency=args.max_concurrency,
         docker_concurrency=args.docker_concurrency,
         show_progress=not args.no_progress,
+        fixed_openings=bool(args.fixed_openings),
+        opening_source_root=args.opening_source_root,
+        opening_sources=opening_sources,
     )
     if result.get("state") == "completed":
-        summary = summarize_external_baselines(Path(result["run_dir"]))
+        summary = summarize_external_baselines(Path(result["run_dir"]), reference_arms=args.reference_arms)
         save_snapshot(Path(result["run_dir"]) / "external_baselines_summary.json", summary)
         result["by_arm"] = summary["by_arm"]
     return result
@@ -871,11 +1225,14 @@ __all__ = [
     "ALL_BASELINE_ARMS",
     "DEFAULT_CHAT_POLICY",
     "DEFAULT_EXTERNAL_ARMS",
+    "DEFAULT_OPENING_SOURCES",
     "DEFAULT_SANDBOX_POLICY",
     "EXPERIMENT_ID",
     "ExternalBaselineTask",
+    "FORMAL_ALL_ARMS",
     "REFERENCE_ARMS",
     "add_parser",
+    "check_openings_offline",
     "dispatch",
     "execute",
     "plan",

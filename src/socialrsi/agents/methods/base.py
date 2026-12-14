@@ -15,6 +15,7 @@ from socialrsi.agents.tool_loop import (
     _append_user_instruction,
     _make_turn_helpers,
 )
+from socialrsi.core.models import Action
 from socialrsi.core.turn_protocol import (
     ActionReceipt,
     ActionSpec,
@@ -183,8 +184,12 @@ class TurnExecutionContext:
     posts: list[str] = field(default_factory=list)
     ended_episode: bool = False
     end_reason: str | None = None
+    turn_closed: bool = False
+    python_exec_calls: int = 0
+    _specs_by_name: dict[str, ActionSpec] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
+        self._specs_by_name = {s.name: s for s in self.obs.action_specs}
         self.tracker = TurnBudgetTracker(policy=self.services.budget_policy)
         (
             self._strict,
@@ -287,6 +292,20 @@ class TurnExecutionContext:
         opts["tag"] = f"{base_tag}/{stage}"
         return self._invoke(sys_prompt, convo, None, opts, reserved, child=False, stage=stage)
 
+    def check_action_budget(self, name: str) -> str | None:
+        """Check strict tool/turn-closure budget BEFORE executing an environment action."""
+        if self.turn_closed or self.ended_episode:
+            return "turn_already_closed"
+        policy = self.services.budget_policy
+        if not policy.is_strict or policy.max_tool_calls_per_turn is None:
+            return None
+        spec = self._specs_by_name.get(name)
+        is_turn_ending = bool(spec is not None and spec.ends_turn)
+        reserve = 1 if (policy.reserve_public_closing and not is_turn_ending) else 0
+        if self.tracker.tool_calls + 1 + reserve > policy.max_tool_calls_per_turn:
+            return "tool_call_budget_exceeded"
+        return None
+
     def record_receipt(self, receipt: ActionReceipt) -> None:
         self.tracker.tool_calls += 1
         self.receipts.append(receipt)
@@ -294,6 +313,8 @@ class TurnExecutionContext:
             post_txt = str(receipt.metadata.get("post_text") or "").strip()
             if post_txt:
                 self.posts.append(post_txt)
+        if receipt.ended_turn:
+            self.turn_closed = True
         if receipt.ended_episode:
             self.ended_episode = True
             self.end_reason = str(receipt.metadata.get("end_reason") or receipt.action.name)
@@ -304,6 +325,33 @@ class TurnExecutionContext:
         name: str,
         arguments: dict[str, Any],
     ) -> ActionReceipt:
+        reason = self.check_action_budget(name)
+        if reason is not None:
+            self.tracker.budget_rejections += 1
+            blocked_act = Action(
+                kind="budget_blocked",
+                seat=self.obs.seat_name,
+                name=name,
+                payload=dict(arguments or {}),
+                round_no=self.obs.round_no,
+                step=len(self.receipts),
+            )
+            msg = (
+                "ERROR: Turn already ended; no further environment actions allowed."
+                if reason == "turn_already_closed"
+                else "ERROR: tool_call_budget_exceeded; finalize your turn now."
+            )
+            emit_event(
+                self.services,
+                {
+                    "kind": "method_action_blocked",
+                    "round": self.obs.round_no,
+                    "name": name,
+                    "reason": reason,
+                },
+            )
+            return ActionReceipt(action=blocked_act, ok=False, output=msg, metadata={"reason": reason})
+
         with emit_activity(self.services, name):
             receipt = adapter.execute_action(name, arguments)
         self.record_receipt(receipt)
@@ -354,7 +402,7 @@ class TurnExecutionContext:
             method_name=method_name,
             method_trace=list(self.trace),
             call_records=list(self.call_records),
-            budget=self.tracker.to_dict(),
+            budget={**self.tracker.to_dict(), "python_exec_calls": self.python_exec_calls},
             total_cost_usd=self.tracker.cost_usd,
             steps_taken=steps_taken,
             step_limit_fallback=self.tracker.step_limit_fallback,

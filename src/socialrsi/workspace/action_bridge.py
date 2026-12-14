@@ -56,6 +56,7 @@ def _guest_env_actions_source(action_specs: Sequence[ActionSpec]) -> str:
         }
         for s in action_specs
     ]
+    inner_json = json.dumps(specs_payload, ensure_ascii=False).replace("'", "\\u0027")
     return f'''"""Host-bridged environment action wrappers inside the isolated Python REPL."""
 from __future__ import annotations
 
@@ -68,7 +69,7 @@ _PROTO_OUT = None
 _NONCE = ""
 _SEQ = 0
 _MAX_BYTES = {int(MAX_ACTION_MSG_BYTES)}
-_SPECS = {json.dumps(specs_payload, ensure_ascii=False)}
+_SPECS = json.loads({json.dumps(inner_json)})
 
 
 class _TurnEndedSignal(BaseException):

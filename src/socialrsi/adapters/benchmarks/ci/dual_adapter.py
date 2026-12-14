@@ -14,6 +14,7 @@ import inspect
 import re
 import textwrap
 import threading
+import uuid
 
 from socialrsi.adapters.benchmarks.ci.dual_workspace import (
     CHAT_STEPS,
@@ -36,7 +37,7 @@ from socialrsi.adapters.benchmarks.ci.turn_adapters import (
     build_ci_turn_services,
 )
 from socialrsi.agents.registry import ToolRegistry
-from socialrsi.agents.tool_loop import run_forced_first_chat_turn, run_private_chat_turn
+from socialrsi.agents.tool_loop import TurnBudgetTracker, run_forced_first_chat_turn, run_private_chat_turn
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity, pulse
 from socialrsi.runtime.storage import append_jsonl_atomic
@@ -132,6 +133,7 @@ class EpisodeScope:
     turn_method_python_executor: object = None
     turn_method_episode_state: dict = field(default_factory=dict)
     sandbox_budget_policy: BudgetPolicy | None = None
+    _active_sandbox_tracker: object = None
 
 
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
@@ -147,6 +149,21 @@ def prepare_live_turn(prompt, messages, seat, round_no, max_rounds, max_steps, s
         scope.evaluated_seat = seat["name"]
         scope.workspace.round_no = round_no
         scope.workspace.turn = TurnStatus(round_no, max_rounds, max_steps, submit_available)
+        if scope.turn_method is None and scope.sandbox_budget_policy is not None and scope.sandbox_budget_policy.is_strict:
+            tracker = TurnBudgetTracker(policy=scope.sandbox_budget_policy)
+            scope._active_sandbox_tracker = tracker
+            scope.turn_outcomes.append(
+                {
+                    "round": round_no,
+                    "turn_id": uuid.uuid4().hex[:12],
+                    "method_name": f"native_{scope.workspace.mode}",
+                    "budget": tracker.to_dict(),
+                    "call_records": [],
+                    "method_trace": [],
+                }
+            )
+        else:
+            scope._active_sandbox_tracker = None
         pulse("turn_progress", round_no=round_no, max_rounds=max_rounds, step=0, max_steps=max_steps)
         if scope.workspace.observations is not None:
             scope.workspace.observations.read_channel(messages)
@@ -654,6 +671,8 @@ def install(ep, llm, sb):
 
         def call_model(model, system, messages, tools=None, **kwargs):
             scope = CURRENT.get()
+            sb_tracker = None
+            sb_call_kwargs = dict(kwargs)
             if scope is not None:
                 errors = [
                     *getattr(scope.native_runner, "infrastructure_errors", []),
@@ -664,7 +683,7 @@ def install(ep, llm, sb):
                     raise SandboxInfrastructureError("Docker infrastructure error: " + "; ".join(errors)[:3000])
                 scope.armed = False
                 names = {t.get("name") for t in (tools or [])}
-                tag = kwargs.get("tag", "")
+                tag = sb_call_kwargs.get("tag", "")
                 if (
                     model == scope.model
                     and tag.startswith(f"{scope.episode_id}/{scope.version}/")
@@ -689,10 +708,37 @@ def install(ep, llm, sb):
                         if matches:
                             scope.workspace.round_no = int(matches[-1])
                     tools = [*tools, *tools_for(scope.workspace.mode)]
-            response = original_call(model, system, messages, tools=tools, **kwargs)
+                if (
+                    scope.turn_method is None
+                    and scope._active_sandbox_tracker is not None
+                    and model == scope.model
+                    and tag.startswith(f"{scope.episode_id}/{scope.version}/")
+                ):
+                    sb_tracker = scope._active_sandbox_tracker
+                    is_status = tag.endswith("/status")
+                    reserve = 1 if (not is_status and sb_tracker.policy.reserve_public_closing) else 0
+                    max_mc = sb_tracker.policy.max_model_calls_per_turn
+                    max_tt = sb_tracker.policy.max_total_tokens_per_turn
+                    over_calls = max_mc is not None and (sb_tracker.model_calls + 1 + reserve > max_mc)
+                    over_tokens = max_tt is not None and sb_tracker.total_tokens >= max_tt
+                    if not is_status and (over_calls or over_tokens):
+                        sb_tracker.budget_rejections += 1
+                        if scope.turn_outcomes:
+                            scope.turn_outcomes[-1]["budget"] = sb_tracker.to_dict()
+                        return {"text": "", "tool_calls": [], "cost_usd": 0.0, "usage": {"input_tokens": 0, "output_tokens": 0}}
+                    caps = [n for n in (sb_call_kwargs.get("max_tokens"), sb_tracker.policy.max_tokens_per_call) if n is not None]
+                    if caps:
+                        sb_call_kwargs["max_tokens"] = min(int(n) for n in caps)
+                    sb_tracker.start_request(is_subcall=False)
+            call_target = _bounded_chat_call(original_call) if sb_tracker is not None else original_call
+            response = call_target(model, system, messages, tools=tools, **sb_call_kwargs)
+            if sb_tracker is not None:
+                sb_tracker.record_model_response(response)
+                if scope.turn_outcomes:
+                    scope.turn_outcomes[-1]["budget"] = sb_tracker.to_dict()
             if scope is not None and scope.event_sink is not None:
                 scope.event_sink(
-                    {"kind": "model_response", "model": model, "tag": kwargs.get("tag"), "response": response}
+                    {"kind": "model_response", "model": model, "tag": sb_call_kwargs.get("tag"), "response": response}
                 )
             return response
 
@@ -718,20 +764,45 @@ def install(ep, llm, sb):
 
             sb.Sandbox.run_tests = run_tests
 
+        def _check_sb_tool_budget(scope, instance, *, is_private: bool):
+            if scope is None or scope.turn_method is not None or instance is not scope.native:
+                return None
+            sb_tracker = scope._active_sandbox_tracker
+            if sb_tracker is None or sb_tracker.policy.max_tool_calls_per_turn is None:
+                return None
+            reserve = 1 if sb_tracker.policy.reserve_public_closing else 0
+            if sb_tracker.tool_calls + 1 + reserve > sb_tracker.policy.max_tool_calls_per_turn:
+                sb_tracker.budget_rejections += 1
+                if scope.turn_outcomes:
+                    scope.turn_outcomes[-1]["budget"] = sb_tracker.to_dict()
+                if is_private:
+                    return '{"ok": false, "error": "tool_call_budget_exceeded; call send_message or submit now."}'
+                return "ERROR: tool_call_budget_exceeded; call send_message or submit now."
+            sb_tracker.tool_calls += 1
+            if scope.turn_outcomes:
+                scope.turn_outcomes[-1]["budget"] = sb_tracker.to_dict()
+            return None
+
         def native_call(instance, name, args):
             if name not in PRIVATE_TOOLS:
+                scope = CURRENT.get()
+                blocked = _check_sb_tool_budget(scope, instance, is_private=False)
+                if blocked is not None:
+                    return blocked
                 try:
                     output = original_native(instance, name, args)
                 finally:
                     if name == "edit_file":
                         invalidate(instance, args.get("path"))
-                scope = CURRENT.get()
                 if scope is not None and scope.event_sink is not None and instance is scope.native:
                     scope.event_sink({"kind": "native_tool", "name": name, "args": args, "output": output})
                 return output
             scope = CURRENT.get()
             if scope is None or not scope.armed or instance is not scope.native:
                 raise PermissionError("Private tools are restricted to the live evaluated role")
+            blocked = _check_sb_tool_budget(scope, instance, is_private=True)
+            if blocked is not None:
+                return blocked
             if scope.event_sink is not None:
                 scope.event_sink({"kind": "private_tool_start", "name": name, "args": args})
             if scope.pending_publications:

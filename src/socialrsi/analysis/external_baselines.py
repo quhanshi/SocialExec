@@ -6,19 +6,22 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from socialrsi.analysis.loader import load_manifest, load_valid_episodes
 from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary
 from socialrsi.runtime.accounting import usage_report
 
+DEFAULT_REFERENCE_ARMS = ("base", "skill", "notes", "exec")
+
 
 def summarize_external_baselines(
     run_dir: Path,
     *,
-    baseline_arm: str = "base",
+    baseline_arm: str | None = None,
+    reference_arms: Sequence[str] = DEFAULT_REFERENCE_ARMS,
 ) -> dict[str, Any]:
-    """Summarize completed episodes, per-arm/dimension/environment rates, and paired comparisons."""
+    """Summarize completed episodes, per-arm/dimension/environment rates, diagnostics, and paired comparisons."""
     run_dir = Path(run_dir)
     manifest = load_manifest(run_dir) or {}
     valid = load_valid_episodes(run_dir)
@@ -27,7 +30,7 @@ def summarize_external_baselines(
     by_arm: dict[str, dict[str, int | float | None]] = {}
     by_dimension: dict[str, dict[str, dict[str, int | float | None]]] = defaultdict(dict)
     by_environment: dict[str, dict[str, dict[str, int | float | None]]] = defaultdict(dict)
-    process_metrics: dict[str, dict[str, float]] = {}
+    process_metrics: dict[str, dict[str, Any]] = {}
 
     grouped_arm: dict[str, list[dict[str, Any]]] = defaultdict(list)
     grouped_dim_arm: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -53,13 +56,76 @@ def summarize_external_baselines(
     for arm, items in sorted(grouped_arm.items()):
         by_arm[arm] = _rate(items)
         n = len(items)
+        turns = max(1, sum(int(r.get("method_turns") or 0) for r in items))
+
+        voi_fb_reasons: dict[str, int] = defaultdict(int)
+        for r in items:
+            for k, v in (r.get("voi_fallback_reasons") or {}).items():
+                voi_fb_reasons[str(k)] += int(v)
+
+        sr_gen = sum(int(r.get("sr_generate_count") or 0) for r in items)
+        sr_fb = sum(int(r.get("sr_feedback_count") or 0) for r in items)
+        sr_acc = sum(int(r.get("sr_accept_count") or 0) for r in items)
+        sr_rev_sug = sum(int(r.get("sr_revise_suggested_count") or 0) for r in items)
+        sr_ref = sum(int(r.get("sr_refine_count") or 0) for r in items)
+        sr_chg = sum(int(r.get("sr_refine_changed_count") or 0) for r in items)
+        sr_skip = sum(int(r.get("sr_refine_skipped_count") or 0) for r in items)
+
+        ca_zero = sum(int(r.get("codeact_zero_code_turns") or 0) for r in items)
+        ca_act = sum(int(r.get("codeact_code_action_turns") or 0) for r in items)
+        ca_fin = sum(int(r.get("codeact_code_final_turns") or 0) for r in items)
+        ca_plain = sum(int(r.get("codeact_plain_text_turns") or 0) for r in items)
+        ca_fail = sum(int(r.get("codeact_exec_failure_turns") or 0) for r in items)
+        ca_fall = sum(int(r.get("codeact_fallback_turns") or 0) for r in items)
+
+        voi_elicit_ok = sum(int(r.get("voi_elicit_ok_turns") or 0) for r in items)
+        voi_val_fail = sum(int(r.get("voi_validation_failed_turns") or 0) for r in items)
+        voi_eval_ok = sum(int(r.get("voi_eval_ok_turns") or 0) for r in items)
+        voi_gather = sum(int(r.get("voi_gather_info_turns") or 0) for r in items)
+        voi_direct = sum(int(r.get("voi_act_directly_turns") or 0) for r in items)
+        voi_fall = sum(int(r.get("voi_fallback_turns") or 0) for r in items)
+        voi_over = sum(int(r.get("voi_override_turns") or 0) for r in items)
+
         process_metrics[arm] = {
             "mean_method_turns": round(sum(float(r.get("method_turns") or 0) for r in items) / n, 3),
             "mean_model_calls": round(sum(float(r.get("method_model_calls") or 0) for r in items) / n, 3),
-            "mean_code_steps": round(sum(float(r.get("codeact_exec_steps") or 0) for r in items) / n, 3),
-            "mean_refine_revisions": round(sum(float(r.get("self_refine_revisions") or 0) for r in items) / n, 3),
-            "mean_voi_gather_turns": round(sum(float(r.get("voi_gather_info_turns") or 0) for r in items) / n, 3),
+            "mean_input_tokens": round(sum(float(r.get("method_input_tokens") or 0) for r in items) / n, 1),
+            "mean_output_tokens": round(sum(float(r.get("method_output_tokens") or 0) for r in items) / n, 1),
+            "mean_tool_calls": round(sum(float(r.get("method_tool_calls") or 0) for r in items) / n, 3),
+            "mean_budget_rejections": round(sum(float(r.get("method_budget_rejections") or 0) for r in items) / n, 3),
+            "mean_python_exec_calls": round(sum(float(r.get("python_exec_calls") or 0) for r in items) / n, 3),
             "mean_wall_clock_s": round(sum(float(r.get("wall_clock_s") or 0) for r in items) / n, 3),
+            "self_refine": {
+                "generate_count": sr_gen,
+                "feedback_count": sr_fb,
+                "accept_count": sr_acc,
+                "revise_suggested_count": sr_rev_sug,
+                "refine_count": sr_ref,
+                "refine_changed_count": sr_chg,
+                "refine_skipped_count": sr_skip,
+            },
+            "codeact": {
+                "mean_code_steps": round(sum(float(r.get("codeact_exec_steps") or 0) for r in items) / n, 3),
+                "mean_env_actions": round(sum(float(r.get("codeact_env_actions") or 0) for r in items) / n, 3),
+                "zero_code_rate": round(ca_zero / turns, 4),
+                "code_action_rate": round(ca_act / turns, 4),
+                "code_final_action_rate": round(ca_fin / turns, 4),
+                "plain_text_finish_rate": round(ca_plain / turns, 4),
+                "execution_failure_rate": round(ca_fail / turns, 4),
+                "fallback_rate": round(ca_fall / turns, 4),
+            },
+            "voi": {
+                "modeling_success_rate": round(voi_elicit_ok / turns, 4),
+                "validation_failure_rate": round(voi_val_fail / turns, 4),
+                "voi_eval_success_rate": round(voi_eval_ok / turns, 4),
+                "recommend_gather_rate": round(voi_gather / turns, 4),
+                "recommend_direct_rate": round(voi_direct / turns, 4),
+                "fallback_rate": round(voi_fall / turns, 4),
+                "override_rate": round(voi_over / turns, 4),
+                "mean_expected_voi": round(sum(float(r.get("voi_expected_voi_sum") or 0.0) for r in items) / turns, 4),
+                "mean_selected_cost": round(sum(float(r.get("voi_cost_sum") or 0.0) for r in items) / turns, 4),
+                "fallback_reasons": dict(voi_fb_reasons),
+            },
         }
 
     for (dim, arm), items in sorted(grouped_dim_arm.items()):
@@ -68,7 +134,6 @@ def summarize_external_baselines(
     for (env, arm), items in sorted(grouped_env_arm.items()):
         by_environment[env][arm] = _rate(items)
 
-    # Paired comparisons against reference arm when available on shared (scenario, seed, model, effort).
     indexed: dict[tuple[str, Any, str, str, str], dict[str, Any]] = {}
     for r in rows:
         key = (
@@ -80,9 +145,11 @@ def summarize_external_baselines(
         )
         indexed[key] = r
 
+    refs = [baseline_arm] if baseline_arm is not None else list(reference_arms)
     comparisons: dict[str, dict[str, Any]] = {}
-    ref_arm = baseline_arm if baseline_arm in grouped_arm else None
-    if ref_arm is not None:
+    for ref_arm in refs:
+        if ref_arm not in grouped_arm:
+            continue
         for arm in sorted(grouped_arm):
             if arm == ref_arm:
                 continue
@@ -107,6 +174,7 @@ def summarize_external_baselines(
     return {
         "experiment_id": manifest.get("experiment_id", "baselines/external_methods"),
         "run_dir": str(run_dir),
+        "fixed_openings": bool(manifest.get("fixed_openings")),
         "valid_episodes": len(rows),
         "by_arm": by_arm,
         "by_dimension": dict(by_dimension),
@@ -117,4 +185,4 @@ def summarize_external_baselines(
     }
 
 
-__all__ = ["summarize_external_baselines"]
+__all__ = ["DEFAULT_REFERENCE_ARMS", "summarize_external_baselines"]

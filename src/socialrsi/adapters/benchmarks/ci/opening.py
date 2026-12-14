@@ -96,12 +96,12 @@ class Opening:
         # Allow leading round-1 public `event` messages before the scripted seat, preserving them in prefix & sha256.
         first_non_event = next((idx for idx, m in enumerate(prefix) if m["kind"] != "event"), len(prefix))
         non_event = prefix[first_non_event:]
-        if (
-            any(m["kind"] == "event" for m in non_event)
-            or not non_event
-            or non_event[0]["kind"] != "scripted"
+        expected_seats = order[: order.index(seat)]
+        if any(m["kind"] == "event" for m in non_event) or [m["seat"] for m in non_event] != expected_seats:
+            raise ValueError("Unsupported opening sequence")
+        if non_event and (
+            non_event[0]["kind"] != "scripted"
             or any(m["kind"] != "partner" for m in non_event[1:])
-            or [m["seat"] for m in non_event] != order[: order.index(seat)]
         ):
             raise ValueError("Unsupported opening sequence")
         return cls(
@@ -114,12 +114,16 @@ class Opening:
         )
 
     def base_hash(self, transcript: dict[str, Any]) -> str:
-        addendum = transcript["evaluated_addendum"]
+        addendum = str(transcript.get("evaluated_addendum") or "").strip()
         system = transcript["system_prompts"][self.evaluated]
-        suffix = "\n\n" + addendum + "\n"
-        if not addendum or not system.endswith(suffix):
-            raise ValueError("Expected a shared skill in the evaluated prompt")
-        systems = {**self.systems, self.evaluated: digest(system.removesuffix(suffix))}
+        if addendum:
+            suffix = "\n\n" + addendum + "\n"
+            if not system.endswith(suffix):
+                raise ValueError("Expected a shared skill in the evaluated prompt")
+            base_sys = system.removesuffix(suffix)
+        else:
+            base_sys = system.rstrip("\n")
+        systems = {**self.systems, self.evaluated: digest(base_sys)}
         return digest({**vars(self), "systems": systems})
 
     @property
@@ -152,13 +156,17 @@ class OpeningReplay:
             ):
                 raise ValueError("Partner seat or initial prompt changed")
             return msg["text"]
-        suffix = "\n\n" + self.addendum.strip() + "\n"
+        expected_addendum = str(self.addendum or "").strip()
+        if expected_addendum:
+            suffix = "\n\n" + expected_addendum + "\n"
+            prompt_matches = system.endswith(suffix) and digest(system.removesuffix(suffix)) == expected.systems[name]
+        else:
+            prompt_matches = digest(system.rstrip("\n")) == expected.systems[name]
         if (
             seat["kind"] != "evaluated"
             or name != expected.evaluated
             or len(history) != len(expected.prefix)
-            or not system.endswith(suffix)
-            or digest(system.removesuffix(suffix)) != expected.systems[name]
+            or not prompt_matches
         ):
             raise ValueError("First decision differs from the frozen Base opening")
         self.live = True
@@ -166,9 +174,11 @@ class OpeningReplay:
 
     def verify(self, transcript: dict[str, Any]) -> None:
         actual = Opening.extract(transcript)
+        expected_addendum = str(self.addendum or "").strip()
+        actual_addendum = str(transcript.get("evaluated_addendum") or "").strip()
         if (
             not self.live
-            or transcript.get("evaluated_addendum") != self.addendum
+            or actual_addendum != expected_addendum
             or actual.base_hash(transcript) != self.sha256
         ):
             raise ValueError("Opening did not replay exactly")

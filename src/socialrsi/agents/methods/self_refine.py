@@ -1,7 +1,7 @@
 """Self-Refine (Madaan et al., NeurIPS 2023) implemented as a scenario-agnostic TurnMethod.
 
 Single-turn Generate -> Feedback -> Refine loop with zero Python execution and
-zero cross-turn private storage. Works identically on chat and multi-tool sandbox
+zero cross-turn private storage. Works identically on chat and multi-tool
 scenarios via ScenarioTurnAdapter.
 """
 from __future__ import annotations
@@ -29,8 +29,9 @@ from socialrsi.core.turn_protocol import (
 
 FEEDBACK_SYSTEM = (
     "You are performing a Self-Refine critique step from the current actor's perspective. "
-    "You see ONLY the turn instructions, visible history, and one unsent candidate draft (or action). "
-    "Check whether the draft misses critical unresolved questions, ignores instructions or constraints, "
+    "You see the actor's legitimate role instructions/constraints, current turn prompt, visible history, "
+    "and one unsent candidate draft (or action). "
+    "Check whether the draft misses critical unresolved questions, violates role instructions or constraints, "
     "makes unverified assumptions, or risks alienating teammates. "
     'Respond ONLY with a JSON object: {"verdict": "ACCEPT" or "REVISE", "critique": "...", "suggestions": ["..."]}. '
     "Keep the critique concise (under 140 words) and do not invent hidden facts or output tool calls."
@@ -77,7 +78,7 @@ class SelfRefineMethod(TurnMethod):
     """NeurIPS 2023 Self-Refine: Generate -> Feedback -> Refine within each turn."""
 
     max_refine_iters: int = 1
-    version: str = "self_refine_v1"
+    version: str = "self_refine_v2"
 
     @property
     def name(self) -> str:
@@ -108,16 +109,21 @@ class SelfRefineMethod(TurnMethod):
         tool_summary: str = "",
     ) -> dict[str, Any]:
         obs = ctx.obs
-        history_txt = format_visible_history(obs.visible_messages)
         parts = [
-            f"Seat: {obs.seat_name} ({obs.seat_role})",
-            f"Round {obs.round_no} of {obs.max_rounds}",
-            f"Turn instructions:\n{obs.turn_prompt}",
-            f"Visible channel history:\n{history_txt}",
+            f"[ACTOR ROLE, OBJECTIVE, AND LEGITIMATE PRIVATE CONSTRAINTS]\n{obs.system_prompt}",
+            f"[TURN METADATA]\nSeat: {obs.seat_name} ({obs.seat_role})\nRound {obs.round_no} of {obs.max_rounds}",
         ]
+        if obs.visible_messages:
+            missing_in_prompt = any(
+                str(m.get("text") or "").strip() and str(m.get("text") or "").strip() not in obs.turn_prompt
+                for m in obs.visible_messages
+            )
+            if missing_in_prompt:
+                parts.append(f"[VISIBLE CHANNEL HISTORY]\n{format_visible_history(obs.visible_messages)}")
+        parts.append(f"[CURRENT TURN PROMPT]\n{obs.turn_prompt}")
         if tool_summary:
-            parts.append(f"Observations from your workspace actions this turn:\n{tool_summary}")
-        parts.append(f"Unsent candidate action/message to critique:\n{candidate_label}")
+            parts.append(f"[OBSERVATIONS FROM YOUR WORKSPACE ACTIONS THIS TURN]\n{tool_summary}")
+        parts.append(f"[UNSENT CANDIDATE ACTION/MESSAGE TO CRITIQUE]\n{candidate_label}")
         out = ctx.call_submodel(
             sub_system=FEEDBACK_SYSTEM,
             sub_messages=[{"role": "user", "content": "\n\n".join(parts)}],
@@ -147,13 +153,14 @@ class SelfRefineMethod(TurnMethod):
             if not draft:
                 break
             if not ctx.can_invoke_subcall() or not ctx.can_continue_private():
+                ctx.trace.append({"stage": "refine_skipped", "iter": it, "reason": "budget_before_feedback"})
                 break
             ctx.report_step(step_idx)
             step_idx += 1
             try:
                 fb = self._request_feedback(ctx, candidate_label=draft, iter_idx=it)
             except ToolBudgetExceededError as exc:
-                ctx.trace.append({"stage": "feedback_skipped", "iter": it, "reason": str(exc)})
+                ctx.trace.append({"stage": "refine_skipped", "iter": it, "reason": str(exc)})
                 break
             ctx.trace.append({"stage": "feedback", "iter": it, **fb})
             emit_event(
@@ -163,6 +170,7 @@ class SelfRefineMethod(TurnMethod):
             if fb["verdict"] == "ACCEPT":
                 break
             if not ctx.can_continue_private():
+                ctx.trace.append({"stage": "refine_skipped", "iter": it, "reason": "budget_before_refine"})
                 break
             ctx.report_step(step_idx)
             step_idx += 1
@@ -181,9 +189,10 @@ class SelfRefineMethod(TurnMethod):
                     reserve_closing=False,
                 )
                 revised = str(ref_out.get("text") or "").strip()
+                changed = bool(revised) and (revised != draft)
                 if revised:
                     draft = revised
-                ctx.trace.append({"stage": "refine", "iter": it, "draft": draft})
+                ctx.trace.append({"stage": "refine", "iter": it, "changed": changed, "draft": draft})
             except ToolBudgetExceededError as exc:
                 ctx.trace.append({"stage": "refine_skipped", "iter": it, "reason": str(exc)})
                 break
@@ -206,12 +215,19 @@ class SelfRefineMethod(TurnMethod):
         convo = [dict(m) for m in obs.messages]
         tool_summaries: list[str] = []
         pending_end_call: tuple[str, dict[str, Any]] | None = None
+        awaiting_refine: tuple[int, str] | None = None
+        generate_recorded = False
         refine_done = 0
         loop_step = 0
 
         while True:
             ctx.report_step(loop_step)
             if not ctx.can_continue_private():
+                if awaiting_refine is not None:
+                    ctx.trace.append(
+                        {"stage": "refine_skipped", "iter": awaiting_refine[0], "reason": "budget_before_refine"}
+                    )
+                    awaiting_refine = None
                 break
             try:
                 out = ctx.call_main(
@@ -221,18 +237,46 @@ class SelfRefineMethod(TurnMethod):
                     stage=f"self_refine_step_{loop_step}",
                     reserve_closing=True,
                 )
-            except ToolBudgetExceededError:
+            except ToolBudgetExceededError as exc:
+                if awaiting_refine is not None:
+                    ctx.trace.append({"stage": "refine_skipped", "iter": awaiting_refine[0], "reason": str(exc)})
+                    awaiting_refine = None
                 break
 
             calls = out.get("tool_calls") or []
             if not calls:
                 candidate_text = str(out.get("text") or "").strip()
-                if (
-                    candidate_text
-                    and refine_done < self.max_refine_iters
-                    and ctx.can_invoke_subcall()
-                    and ctx.can_continue_private()
-                ):
+                if awaiting_refine is not None:
+                    it_idx, prev_desc = awaiting_refine
+                    ctx.trace.append(
+                        {
+                            "stage": "refine",
+                            "iter": it_idx,
+                            "changed": bool(candidate_text) and (candidate_text != prev_desc),
+                            "candidate": candidate_text,
+                        }
+                    )
+                    awaiting_refine = None
+                    return ctx.build_decision(
+                        method_name=self.name,
+                        final_text=candidate_text,
+                        steps_taken=loop_step + 1,
+                    )
+
+                if not generate_recorded and candidate_text:
+                    generate_recorded = True
+                    ctx.trace.append({"stage": "generate", "draft": candidate_text})
+
+                if candidate_text and refine_done < self.max_refine_iters:
+                    if not ctx.can_invoke_subcall() or not ctx.can_continue_private():
+                        ctx.trace.append(
+                            {"stage": "refine_skipped", "iter": refine_done, "reason": "budget_before_feedback"}
+                        )
+                        return ctx.build_decision(
+                            method_name=self.name,
+                            final_text=candidate_text,
+                            steps_taken=loop_step + 1,
+                        )
                     try:
                         fb = self._request_feedback(
                             ctx,
@@ -240,11 +284,17 @@ class SelfRefineMethod(TurnMethod):
                             iter_idx=refine_done,
                             tool_summary="\n".join(tool_summaries[-6:]),
                         )
-                    except ToolBudgetExceededError:
-                        return ctx.build_decision(method_name=self.name, final_text=candidate_text, steps_taken=loop_step + 1)
-                    refine_done += 1
-                    ctx.trace.append({"stage": "feedback", "iter": refine_done - 1, **fb})
+                    except ToolBudgetExceededError as exc:
+                        ctx.trace.append({"stage": "refine_skipped", "iter": refine_done, "reason": str(exc)})
+                        return ctx.build_decision(
+                            method_name=self.name,
+                            final_text=candidate_text,
+                            steps_taken=loop_step + 1,
+                        )
+                    ctx.trace.append({"stage": "feedback", "iter": refine_done, **fb})
                     if fb["verdict"] == "REVISE":
+                        awaiting_refine = (refine_done, candidate_text)
+                        refine_done += 1
                         convo.append({"role": "assistant", "content": candidate_text})
                         convo.append(
                             {
@@ -260,11 +310,26 @@ class SelfRefineMethod(TurnMethod):
                         )
                         loop_step += 1
                         continue
+                    refine_done += 1
                 return ctx.build_decision(method_name=self.name, final_text=candidate_text, steps_taken=loop_step + 1)
 
             convo.append({"role": "assistant", "content": out.get("text", ""), "tool_calls": calls})
             results: list[dict[str, str]] = []
-            held_for_refine = False
+
+            if awaiting_refine is not None:
+                it_idx, prev_desc = awaiting_refine
+                new_desc = "; ".join(
+                    f"{tc.get('name')}({json.dumps(tc.get('input') or {}, ensure_ascii=False)})" for tc in calls
+                )
+                ctx.trace.append(
+                    {
+                        "stage": "refine",
+                        "iter": it_idx,
+                        "changed": new_desc != prev_desc,
+                        "candidate": new_desc,
+                    }
+                )
+                awaiting_refine = None
 
             for tc in calls:
                 tc_id = str(tc["id"])
@@ -276,40 +341,50 @@ class SelfRefineMethod(TurnMethod):
                     continue
 
                 if spec.ends_turn:
-                    if (
-                        refine_done < self.max_refine_iters
-                        and ctx.can_invoke_subcall()
-                        and ctx.can_continue_private()
-                    ):
-                        # Hold the first proposed turn-ending action as a private candidate for critique.
-                        candidate_desc = f"{name}({json.dumps(args, ensure_ascii=False)})"
-                        try:
-                            fb = self._request_feedback(
-                                ctx,
-                                candidate_label=candidate_desc,
-                                iter_idx=refine_done,
-                                tool_summary="\n".join(tool_summaries[-6:]),
+                    candidate_desc = f"{name}({json.dumps(args, ensure_ascii=False)})"
+                    if not generate_recorded:
+                        generate_recorded = True
+                        ctx.trace.append({"stage": "generate", "draft": candidate_desc})
+
+                    if refine_done < self.max_refine_iters:
+                        if not ctx.can_invoke_subcall() or not ctx.can_continue_private():
+                            ctx.trace.append(
+                                {"stage": "refine_skipped", "iter": refine_done, "reason": "budget_before_feedback"}
                             )
-                        except ToolBudgetExceededError:
-                            fb = {"verdict": "ACCEPT", "critique": "", "suggestions": []}
-                        refine_done += 1
-                        ctx.trace.append({"stage": "feedback", "iter": refine_done - 1, "candidate": candidate_desc, **fb})
-                        if fb["verdict"] == "REVISE":
-                            held_for_refine = True
-                            pending_end_call = (name, args)
-                            results.append(
-                                {
-                                    "id": tc_id,
-                                    "content": (
-                                        "[SELF-REFINE FEEDBACK — action NOT sent yet]\n"
-                                        f"Proposed: {candidate_desc}\n"
-                                        f"Critique: {fb['critique']}\n"
-                                        f"Suggestions: {json.dumps(fb['suggestions'], ensure_ascii=False)}\n"
-                                        "You may run more workspace tools or submit a revised send_message / submit."
-                                    ),
-                                }
-                            )
-                            continue
+                        else:
+                            try:
+                                fb = self._request_feedback(
+                                    ctx,
+                                    candidate_label=candidate_desc,
+                                    iter_idx=refine_done,
+                                    tool_summary="\n".join(tool_summaries[-6:]),
+                                )
+                            except ToolBudgetExceededError as exc:
+                                ctx.trace.append({"stage": "refine_skipped", "iter": refine_done, "reason": str(exc)})
+                                fb = None
+                            if fb is not None:
+                                ctx.trace.append(
+                                    {"stage": "feedback", "iter": refine_done, "candidate": candidate_desc, **fb}
+                                )
+                                if fb["verdict"] == "REVISE":
+                                    awaiting_refine = (refine_done, candidate_desc)
+                                    refine_done += 1
+                                    pending_end_call = (name, args)
+                                    results.append(
+                                        {
+                                            "id": tc_id,
+                                            "content": (
+                                                "[SELF-REFINE FEEDBACK — action NOT sent yet]\n"
+                                                f"Proposed: {candidate_desc}\n"
+                                                f"Critique: {fb['critique']}\n"
+                                                f"Suggestions: {json.dumps(fb['suggestions'], ensure_ascii=False)}\n"
+                                                "You may run more workspace tools or submit a revised action."
+                                            ),
+                                        }
+                                    )
+                                    continue
+                                refine_done += 1
+
                     receipt = ctx.execute_adapter_action(adapter, name, args)
                     tool_summaries.append(f"{name} -> {receipt.output[:300]}")
                     results.append({"id": tc_id, "content": receipt.output})
@@ -326,11 +401,8 @@ class SelfRefineMethod(TurnMethod):
                     results.append({"id": tc_id, "content": receipt.output})
 
             convo.append({"role": "tool_results", "results": results})
-            if held_for_refine:
-                ctx.trace.append({"stage": "held_for_refine", "pending": pending_end_call[0] if pending_end_call else None})
             loop_step += 1
 
-        # Step/budget cap reached without committing a turn-ending action: use reserved plain-text closing.
         ctx.tracker.step_limit_fallback = True
         ctx.report_step(loop_step)
         close_out = ctx.call_closing(

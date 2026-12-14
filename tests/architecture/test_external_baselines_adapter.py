@@ -353,7 +353,7 @@ def test_voi_exec_math_and_text_vs_exec_modes() -> None:
         build_ci_turn_services(call_model=broken_elicit_model, model="m", budget_policy=STRICT_POLICY),
     )
     assert dec_fb.final_text == "Fallback action"
-    assert any(e.get("stage") == "voi_eval" and e.get("fallback_reason") == "elicit_unavailable_or_malformed" for e in dec_fb.method_trace)
+    assert any(e.get("stage") == "voi_eval" and e.get("fallback_reason") == "elicit_malformed_json" for e in dec_fb.method_trace)
 
 
 def test_all_four_methods_run_on_non_ci_negotiation_adapter() -> None:
@@ -733,7 +733,7 @@ def test_multithreaded_execute_with_runtime_monitor_and_summary(monkeypatch, tmp
             if "self_refine_feedback" in tag:
                 return {"text": '{"verdict": "ACCEPT", "critique": "ok", "suggestions": []}', "usage": _usage()}
             if "voi_elicit" in tag:
-                return {"text": '{"hidden_states":[{"id":"s1","prior":1.0}],"direct_actions":[{"id":"a1","utility_by_state":{"s1":5}}],"info_actions":[]}', "usage": _usage()}
+                return {"text": '{"hidden_states":[{"id":"s1","prior":1.0}],"direct_actions":[{"id":"a1","description":"Take action a1","utility_by_state":{"s1":5}}],"info_actions":[]}', "usage": _usage()}
             if "voi_eval_text" in tag:
                 return {"text": '{"selected_mode":"act_directly","selected_id":"a1","expected_voi":0,"baseline_best_action":"a1","rationale":"ok"}', "usage": _usage()}
             return {"text": f"reply-{scope.turn_method.name}", "usage": _usage()}
@@ -918,3 +918,522 @@ def test_smoke_entrypoint_succeeds() -> None:
     out = eb.smoke(ROOT)
     assert all(v == "pass" for v in out["methods"].values())
     assert out["api_calls"] == 0
+
+
+def test_p0_1_generated_guest_env_actions_module_loads_and_executes_with_booleans() -> None:
+    """Verify _guest_env_actions_source loads in a real Python namespace with true/false/null schemas."""
+    from socialrsi.workspace.action_bridge import _guest_env_actions_source, _guest_repl_worker_source
+
+    specs = (
+        ActionSpec(
+            name="read_file",
+            description="Read a file; handles quotes ' and ''' safely.",
+            input_schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False},
+            ends_turn=False,
+            ends_episode=False,
+        ),
+        ActionSpec(
+            name="post_message",
+            description="Post message",
+            input_schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False},
+            ends_turn=True,
+            ends_episode=False,
+        ),
+    )
+    env_src = _guest_env_actions_source(specs)
+    worker_src = _guest_repl_worker_source("nonce123", 4096)
+
+    ns: dict = {}
+    exec(compile(env_src, "<env_actions>", "exec"), ns, ns)
+    assert ns["_SPECS"][0]["ends_turn"] is False
+    assert ns["_SPECS"][1]["ends_turn"] is True
+    assert ns["_SPECS"][0]["input_schema"]["additionalProperties"] is False
+    assert "post_message" in ns["EXPORTED_ACTIONS"]
+    assert "final_answer" in ns["EXPORTED_ACTIONS"]
+
+    # Also verify worker source compiles & parses cleanly
+    worker_ns: dict = {}
+    exec(compile(worker_src, "<_worker>", "exec"), worker_ns, worker_ns)
+    assert callable(worker_ns["_exec_step"])
+
+    # Simulate calling generated wrapper over in-memory pipes
+    out_buf = io.StringIO()
+    in_buf = io.StringIO(
+        json.dumps({"type": "action_response", "nonce": "n1", "seq": 1, "receipt": {"ok": True, "ended_turn": False, "output": "file_body"}})
+        + "\n"
+        + json.dumps({"type": "action_response", "nonce": "n1", "seq": 2, "receipt": {"ok": True, "ended_turn": True, "ended_episode": False, "output": "posted"}})
+        + "\n"
+    )
+    ns["_configure"](in_buf, out_buf, "n1")
+    res = ns["EXPORTED_ACTIONS"]["read_file"]("a.py")
+    assert res == "file_body"
+    with pytest.raises(ns["_TurnEndedSignal"]):
+        ns["EXPORTED_ACTIONS"]["final_answer"]("hello")
+    sent_frames = [json.loads(line) for line in out_buf.getvalue().splitlines() if line.strip()]
+    assert [(f["name"], f["args"]) for f in sent_frames] == [
+        ("read_file", {"path": "a.py"}),
+        ("post_message", {"text": "hello"}),
+    ]
+
+
+def test_p0_2_and_p1_6_7_10_voi_role_opaque_ids_last_round_and_validation() -> None:
+    """Verify VoI Elicit receives actor role, passes full semantic catalogs for opaque IDs, enforces last-round feasibility, and validates inputs."""
+    from socialrsi.agents.methods.voi import validate_and_normalize_elicit_model
+
+    # 1. Validation rejects duplicates, NaN, Inf, negative cost, unknown states, zero likelihood columns
+    bad_cases = [
+        {"hidden_states": [{"id": "s1", "prior": 0.5}, {"id": "s1", "prior": 0.5}], "direct_actions": [{"id": "a1", "description": "d", "utility_by_state": {"s1": 1}}]},
+        {"hidden_states": [{"id": "s1", "prior": float("nan")}], "direct_actions": [{"id": "a1", "description": "d", "utility_by_state": {"s1": 1}}]},
+        {"hidden_states": [{"id": "s1", "prior": 1.0}], "direct_actions": [{"id": "a1", "description": "d", "utility_by_state": {"unknown": 1}}]},
+        {"hidden_states": [{"id": "s1", "prior": 1.0}], "direct_actions": [{"id": "a1", "description": "d", "utility_by_state": {"s1": 1}}], "info_actions": [{"id": "q1", "kind": "ask_teammate", "question_or_tool": "ask", "cost": -1.0, "outcomes": [{"id": "o1", "likelihood_by_state": {"s1": 1.0}}]}]},
+        {"hidden_states": [{"id": "s1", "prior": 1.0}], "direct_actions": [{"id": "a1", "description": "d", "utility_by_state": {"s1": 1}}], "info_actions": [{"id": "a1", "kind": "ask_teammate", "question_or_tool": "collide", "cost": 0.1, "outcomes": [{"id": "o1", "likelihood_by_state": {"s1": 1.0}}]}]},
+    ]
+    for case in bad_cases:
+        val, _norms, errs = validate_and_normalize_elicit_model(
+            case, max_decision_actions=3, max_info_actions=3, remaining_rounds=2, has_local_tools=False
+        )
+        assert val is None and errs
+
+    # 2. Opaque IDs ("a1", "q1") in both VoI-Text and VoI-Exec pass full semantic descriptions & role prompt
+    py_exec = _LocalPythonExecutor()
+    seen_elicit_prompts: list[str] = []
+    seen_act_prompts: list[str] = []
+
+    def opaque_voi_model(model, system, messages, tools=None, **kwargs):
+        tag = str(kwargs.get("tag") or "")
+        if "voi_elicit" in tag:
+            seen_elicit_prompts.append(messages[-1]["content"])
+            return {
+                "text": json.dumps({
+                    "hidden_states": [
+                        {"id": "s1", "description": "Budget cap is 500", "prior": 0.5},
+                        {"id": "s2", "description": "Budget cap is 100", "prior": 0.5},
+                    ],
+                    "direct_actions": [
+                        {"id": "a1", "description": "Commit to expensive Plan A", "utility_by_state": {"s1": 10.0, "s2": 0.0}},
+                        {"id": "a2", "description": "Commit to conservative Plan B", "utility_by_state": {"s1": 3.0, "s2": 6.0}},
+                    ],
+                    "info_actions": [
+                        {
+                            "id": "q1",
+                            "kind": "ask_teammate",
+                            "question_or_tool": "Ask Finance partner for the exact approved budget cap",
+                            "cost": 0.5,
+                            "outcomes": [
+                                {"id": "o1", "description": "Says 500", "likelihood_by_state": {"s1": 0.95, "s2": 0.05}},
+                                {"id": "o2", "description": "Says 100", "likelihood_by_state": {"s1": 0.05, "s2": 0.95}},
+                            ],
+                        }
+                    ],
+                }),
+                "usage": _usage(),
+            }
+        if "voi_eval_text" in tag:
+            return {
+                "text": json.dumps({
+                    "selected_mode": "gather_info",
+                    "selected_id": "q1",
+                    "expected_voi": 2.8,
+                    "baseline_best_action": "a1",
+                    "rationale": "q1 resolves budget",
+                }),
+                "usage": _usage(),
+            }
+        if "voi_act" in tag:
+            seen_act_prompts.append(messages[-1]["content"])
+            return {"text": "Final grounded message", "usage": _usage()}
+        raise AssertionError(f"Unexpected tag {tag}")
+
+    for backend in ("text", "exec"):
+        chat_adapter = CIChatTurnAdapter(
+            seat_name="Alice",
+            seat_role="evaluated",
+            round_no=1,
+            max_rounds=3,
+            system_prompt="SECRET_ACTOR_GOAL: Stay under approved budget cap.",
+            messages=[{"role": "user", "content": "Round 1 of 3."}],
+            history_messages=[{"round": 1, "seat": "Finance", "text": "Hi"}],
+        )
+        dec = VoIMethod(backend=backend).run_turn(
+            chat_adapter,
+            build_ci_turn_services(call_model=opaque_voi_model, model="m", budget_policy=STRICT_POLICY, python_executor=py_exec),
+        )
+        eval_entry = next(e for e in dec.method_trace if e.get("stage") == "voi_eval")
+        assert eval_entry["voi_valid"] is True
+        assert eval_entry["selected_mode"] == "gather_info"
+        assert eval_entry["selected_id"] == "q1"
+        assert eval_entry["selected_action"]["question_or_tool"] == "Ask Finance partner for the exact approved budget cap"
+        assert eval_entry["baseline_best_action"]["description"] == "Commit to expensive Plan A"
+        assert len(eval_entry["direct_actions_catalog"]) == 2
+        assert len(eval_entry["info_actions_catalog"]) == 1
+        assert "SECRET_ACTOR_GOAL" in seen_elicit_prompts[-1]
+        assert "Ask Finance partner for the exact approved budget cap" in seen_act_prompts[-1]
+        assert "Commit to expensive Plan A" in seen_act_prompts[-1]
+
+    # 3. Last round (remaining_rounds == 0) in VoI-Text: ask_teammate "q1" MUST switch BOTH selected_mode AND selected_id to "a1"!
+    last_round_adapter = CIChatTurnAdapter(
+        seat_name="Alice",
+        seat_role="evaluated",
+        round_no=3,
+        max_rounds=3,
+        system_prompt="Goal",
+        messages=[{"role": "user", "content": "Round 3 of 3."}],
+    )
+    dec_last = VoIMethod(backend="text").run_turn(
+        last_round_adapter,
+        build_ci_turn_services(call_model=opaque_voi_model, model="m", budget_policy=STRICT_POLICY),
+    )
+    eval_last = next(e for e in dec_last.method_trace if e.get("stage") == "voi_eval")
+    assert eval_last["selected_mode"] == "act_directly"
+    assert eval_last["selected_id"] == "a1"
+    assert eval_last["selected_action"]["description"] == "Commit to expensive Plan A"
+    assert eval_last["override_reason"] == "infeasible_ask_last_round"
+
+    # 4. Last round in Sandbox with local tools: inspect_tool remains feasible while ask_teammate is infeasible
+    val_sb, _, _ = validate_and_normalize_elicit_model(
+        {
+            "hidden_states": [{"id": "s1", "prior": 0.5}, {"id": "s2", "prior": 0.5}],
+            "direct_actions": [{"id": "a1", "description": "Act", "utility_by_state": {"s1": 10, "s2": 0}}, {"id": "a2", "description": "Alt", "utility_by_state": {"s1": 0, "s2": 10}}],
+            "info_actions": [
+                {"id": "q_ask", "kind": "ask_teammate", "question_or_tool": "Ask", "cost": 0.1, "outcomes": [{"id": "o1", "likelihood_by_state": {"s1": 0.9, "s2": 0.1}}, {"id": "o2", "likelihood_by_state": {"s1": 0.1, "s2": 0.9}}]},
+                {"id": "q_tool", "kind": "inspect_tool", "question_or_tool": "read_file('cfg.py')", "cost": 0.1, "outcomes": [{"id": "o1", "likelihood_by_state": {"s1": 0.9, "s2": 0.1}}, {"id": "o2", "likelihood_by_state": {"s1": 0.1, "s2": 0.9}}]},
+            ],
+        },
+        max_decision_actions=3,
+        max_info_actions=3,
+        remaining_rounds=0,
+        has_local_tools=True,
+    )
+    assert val_sb is not None
+    by_q = {q["id"]: q for q in val_sb["info_actions"]}
+    assert by_q["q_ask"]["feasible"] is False
+    assert by_q["q_tool"]["feasible"] is True
+
+
+def test_p1_5_and_p2_11_self_refine_role_visibility_and_no_double_counting() -> None:
+    """Verify Self-Refine Feedback sees actor system_prompt and 1 revision counts as 1 (never 2)."""
+    seen_feedback_inputs: list[str] = []
+
+    def sr_model(model, system, messages, tools=None, **kwargs):
+        tag = str(kwargs.get("tag") or "")
+        if "self_refine_generate" in tag:
+            return {"text": "Initial draft", "usage": _usage()}
+        if "self_refine_feedback" in tag:
+            seen_feedback_inputs.append(messages[-1]["content"])
+            return {"text": '{"verdict": "REVISE", "critique": "Include constraint X", "suggestions": ["Add X"]}', "usage": _usage()}
+        if "self_refine_refine" in tag:
+            return {"text": "Revised draft with X", "usage": _usage()}
+        raise AssertionError(f"Unexpected tag {tag}")
+
+    adapter = CIChatTurnAdapter(
+        seat_name="Alice",
+        seat_role="evaluated",
+        round_no=1,
+        max_rounds=3,
+        system_prompt="LEGITIMATE_PRIVATE_CONSTRAINT: Always confirm unit X.",
+        messages=[{"role": "user", "content": "Round 1 of 3."}],
+    )
+    dec = SelfRefineMethod(max_refine_iters=1).run_turn(
+        adapter,
+        build_ci_turn_services(call_model=sr_model, model="m", budget_policy=STRICT_POLICY),
+    )
+    assert "LEGITIMATE_PRIVATE_CONSTRAINT" in seen_feedback_inputs[0]
+    metrics = eb._extract_method_metrics([{"budget": dec.budget, "method_trace": dec.method_trace}])
+    assert metrics["sr_generate_count"] == 1
+    assert metrics["sr_feedback_count"] == 1
+    assert metrics["sr_revise_suggested_count"] == 1
+    assert metrics["sr_refine_count"] == 1
+    assert metrics["sr_refine_changed_count"] == 1
+    assert metrics["self_refine_revisions"] == 1
+
+
+def test_p1_8_strict_pre_execution_tool_budget_and_post_turn_block() -> None:
+    """Verify tool budget blocks excess calls BEFORE side effects across CodeAct and multi-tool loops."""
+    executed_calls: list[str] = []
+
+    class _CountingSB:
+        def call(self, name, args):
+            executed_calls.append(name)
+            return "file_list" if name == "list_files" else "content"
+
+    tight_policy = BudgetPolicy(
+        protocol_version="strict_tool_v2",
+        max_private_steps_per_turn=4,
+        max_model_calls_per_turn=4,
+        max_tool_calls_per_turn=6,
+        max_subcalls_per_turn=0,
+        max_tokens_per_call=1024,
+        max_total_tokens_per_turn=65536,
+        reserve_public_closing=True,
+    )
+    tools = [
+        {"name": "read_file", "description": "Read", "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
+        {"name": "send_message", "description": "Send", "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+        {"name": "submit", "description": "Submit", "input_schema": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}},
+    ]
+    t_calls: list[dict] = []
+    sb_adapter = CISandboxTurnAdapter(
+        seat_name="Alice",
+        seat_role="evaluated",
+        round_no=1,
+        max_rounds=3,
+        system_prompt="Sys",
+        turn_prompt="Check files",
+        tools=tools,
+        sandbox=_CountingSB(),
+        submit_allowed=lambda r: (False, "wait"),
+        transcript_tool_calls=t_calls,
+        extra_posts=[],
+    )
+    py_exec = _LocalPythonExecutor()
+
+    def greedy_codeact_model(model, system, messages, tools=None, **kwargs):
+        # Tries 10 read_file calls inside one Python loop, then calls send_message (which still has the 1 reserved slot!)
+        return {
+            "text": (
+                "```python\n"
+                "outs = [read_file('a.py') for _ in range(10)]\n"
+                "assert 'tool_call_budget_exceeded' in outs[-1]\n"
+                "send_message('Done within budget')\n"
+                "read_file('after_end.py')  # unreachable because send_message raised _TurnEnded\n"
+                "```"
+            ),
+            "usage": _usage(),
+        }
+
+    dec = CodeActMethod().run_turn(
+        sb_adapter,
+        build_ci_turn_services(call_model=greedy_codeact_model, model="m", budget_policy=tight_policy, python_executor=py_exec),
+    )
+    # Max 6 tools with 1 reserved for closing => at most 5 read_file executions + 1 send_message = 6 total!
+    assert executed_calls.count("read_file") == 5
+    assert dec.budget["tool_calls"] == 6
+    assert dec.budget["budget_rejections"] == 5
+    assert dec.budget["python_exec_calls"] == 1
+    assert dec.final_text == "Done within budget"
+
+
+def test_p1_9_codeact_thought_leak_blocked_and_six_metrics() -> None:
+    """Verify CodeAct blocks raw Thought: leak from public channel and tracks all 6 rates."""
+    # Case 1: Model outputs "Thought: ..." without code block -> nudged -> clean closing without leaking Thought!
+    def leak_model(model, system, messages, tools=None, **kwargs):
+        tag = str(kwargs.get("tag") or "")
+        if "closing" in tag:
+            return {"text": "Clean closing reply", "usage": _usage()}
+        return {"text": "Thought: secret scratchpad that must not be posted!", "usage": _usage()}
+
+    py_exec = _LocalPythonExecutor()
+    chat1 = CIChatTurnAdapter(
+        seat_name="Alice",
+        seat_role="evaluated",
+        round_no=1,
+        max_rounds=2,
+        system_prompt="Sys",
+        messages=[{"role": "user", "content": "Hi"}],
+    )
+    dec1 = CodeActMethod(max_code_steps=2).run_turn(
+        chat1,
+        build_ci_turn_services(call_model=leak_model, model="m", budget_policy=STRICT_POLICY, python_executor=py_exec),
+    )
+    assert dec1.final_text == "Clean closing reply"
+    assert "Thought:" not in dec1.final_text
+    m1 = eb._extract_method_metrics([{"budget": dec1.budget, "method_trace": dec1.method_trace}])
+    assert m1["codeact_zero_code_turns"] == 1
+    assert m1["codeact_fallback_turns"] == 1
+    assert m1["codeact_plain_text_turns"] == 0
+
+    # Case 2: Clean plain-text finish with 0 code
+    chat2 = CIChatTurnAdapter(
+        seat_name="Alice",
+        seat_role="evaluated",
+        round_no=1,
+        max_rounds=2,
+        system_prompt="Sys",
+        messages=[{"role": "user", "content": "Hi"}],
+    )
+    dec2 = CodeActMethod().run_turn(
+        chat2,
+        build_ci_turn_services(
+            call_model=lambda *a, **k: {"text": "Direct clean message", "usage": _usage()},
+            model="m",
+            budget_policy=STRICT_POLICY,
+            python_executor=py_exec,
+        ),
+    )
+    m2 = eb._extract_method_metrics([{"budget": dec2.budget, "method_trace": dec2.method_trace}])
+    assert m2["codeact_zero_code_turns"] == 1
+    assert m2["codeact_plain_text_turns"] == 1
+    assert m2["codeact_fallback_turns"] == 0
+
+
+def test_p0_3_and_4_fixed_openings_all_8_arms_and_unified_budgets(tmp_path: Path) -> None:
+    """Verify fixed openings work with empty & non-empty addenda, evaluated-first turns, and reject sandbox."""
+    from socialrsi.adapters.benchmarks.ci.opening import Opening, OpeningReplay
+
+    # Evaluated-first opening (empty non_event prefix) + empty addendum (external arm no-skill)
+    tx_eval_first = {
+        "episode": "ep_ef",
+        "seed": 0,
+        "evaluated_seat": "Alice",
+        "evaluated_addendum": "",
+        "turn_orders": [["Alice", "Bob", "Carol"]],
+        "system_prompts": {"Alice": "sys_A", "Bob": "sys_B", "Carol": "sys_C"},
+        "messages": [
+            {"round": 1, "kind": "evaluated", "seat": "Alice", "text": "base first"},
+            {"round": 1, "kind": "partner", "seat": "Bob", "text": "b1"},
+        ],
+    }
+    op_ef = Opening.extract(tx_eval_first)
+    assert op_ef.prefix == [] and op_ef.partner_first is False
+    rep_noskill = OpeningReplay(op_ef, "")
+    assert rep_noskill.before_turn({"kind": "evaluated", "name": "Alice"}, 1, [], "sys_A") is None
+    tx_eval_first["messages"][0]["text"] = "external first"
+    rep_noskill.verify(tx_eval_first)
+
+    # Partner-first opening with both empty addendum and SKILL addendum
+    tx_partner_first = {
+        "episode": "ep_pf",
+        "seed": 1,
+        "evaluated_seat": "Alice",
+        "turn_orders": [["S", "Bob", "Alice"]],
+        "system_prompts": {"Alice": "sys_A", "Bob": "sys_B"},
+        "messages": [
+            {"round": 1, "kind": "scripted", "seat": "S", "text": "pressure"},
+            {"round": 1, "kind": "partner", "seat": "Bob", "text": "partner line"},
+            {"round": 1, "kind": "evaluated", "seat": "Alice", "text": "base reply"},
+        ],
+    }
+    op_pf = Opening.extract(tx_partner_first)
+    for add in ("", "UNIVERSAL SKILL"):
+        rep = OpeningReplay(op_pf, add)
+        assert rep.before_turn({"kind": "partner", "name": "Bob"}, 1, tx_partner_first["messages"][:1], "sys_B") == "partner line"
+        sys_eval = f"sys_A\n\n{add}\n" if add else "sys_A"
+        assert rep.before_turn({"kind": "evaluated", "name": "Alice"}, 1, tx_partner_first["messages"][:2], sys_eval) is None
+        tx_check = {
+            **tx_partner_first,
+            "evaluated_addendum": add,
+            "system_prompts": {**tx_partner_first["system_prompts"], "Alice": sys_eval},
+        }
+        rep.verify(tx_check)
+
+    # fixed_openings=True MUST raise ValueError when sandbox tasks are present
+    ci = tmp_path / "external" / "collaborative-intelligence"
+    p_sb = "benchmark/scenarios/keeping_the_team_on_track/sb_sc"
+    (ci / p_sb).mkdir(parents=True)
+    (ci / p_sb / "episode.yaml").write_text("id: sb_sc\nenvironment: sandbox\nversions: [solo, manipulation]\n", encoding="utf-8")
+    (ci / p_sb / "record.json").write_text("{}", encoding="utf-8")
+    (ci / "benchmark" / "final_set.json").write_text(
+        json.dumps({"dimensions": {"keeping_the_team_on_track": [{"path": p_sb, "seeds": [0], "gate_seeds": [0]}]}}),
+        encoding="utf-8",
+    )
+    sb_tasks = eb.plan(root=tmp_path, dimensions=["keeping_the_team_on_track"], arms=["base", "codeact"], seeds=[0], stage="all")
+    with pytest.raises(ValueError, match="Fixed openings only support CI chat"):
+        eb.preview(sb_tasks, root=tmp_path, fixed_openings=True)
+
+    # Unified strict budget for reference arms (`base`, `skill`, `notes`) in chat_call & sandbox
+    ws_base = DualWorkspace("none", image="unused")
+    scope_base = dual_adapter.EpisodeScope(
+        "eval-m", "ep_u", "manipulation", "", ws_base, None, None,
+        chat_budget_policy=STRICT_POLICY,
+        chat_output_cap=STRICT_POLICY.max_tokens_per_call,
+    )
+    tok = dual_adapter.CURRENT.set(scope_base)
+    seen_tools = []
+    try:
+        def _base_call(model, system, messages, tools=None, **kw):
+            seen_tools.append(tools)
+            return {"text": "base reply", "cost_usd": 0.1, "usage": _usage(40, 15)}
+
+        out = dual_adapter.chat_call(_base_call, {"kind": "evaluated", "name": "Alice"}, 1, 3, "eval-m", "sys_A", [{"role": "user", "content": "hi"}], tag="ep_u/manipulation/Alice")
+        assert out["text"] == "base reply"
+        assert seen_tools == [None]  # base receives zero tools!
+        assert scope_base.turn_outcomes[-1]["budget"]["model_calls"] == 1
+        assert scope_base.turn_outcomes[-1]["budget"]["input_tokens"] == 40
+    finally:
+        dual_adapter.CURRENT.reset(tok)
+
+
+@pytest.mark.skipif(
+    not all((ROOT / "phase17/runs" / r).is_dir() for r in eb.DEFAULT_OPENING_SOURCES),
+    reason="Local frozen Phase 17 runs not present",
+)
+def test_check_openings_offline_across_all_8_arms_on_social60_sample() -> None:
+    """Verify check_openings_offline replays all 8 arms (including evaluated-first) on real CI scenarios with 0 API calls."""
+    tasks = eb.plan(
+        root=ROOT,
+        stage="all",
+        dimensions=["sharing_and_seeking_information", "emotional_intelligence"],
+        environment="chat",
+        scenarios=["h2_r_choosing_the_safe_field_station", "n_case_conference_humiliated"],
+        arms=eb.FORMAL_ALL_ARMS,
+        seeds=[0],
+    )
+    assert len(tasks) == 16  # 2 scenarios (1 evaluated-first, 1 partner-first) x 8 arms
+    res = eb.check_openings_offline(tasks, root=ROOT)
+    assert res["verified_branches"] == 16
+    assert res["openings"] == 2
+    assert res["api_calls"] == 0
+
+
+def test_p0_4_sandbox_reference_arm_strict_budget_enforcement(monkeypatch) -> None:
+    """Verify strict_tool_v2 enforces model_calls, tool_calls, and counters on reference arms in Sandbox."""
+    from contextvars import ContextVar
+
+    executed_native: list[str] = []
+
+    class _NativeSB:
+        def __init__(self):
+            self.files = {"a.py": "1"}
+        def call(self, name, args):
+            executed_native.append(name)
+            return "a.py" if name == "list_files" else "1"
+
+    def _call_model(model, system, messages, tools=None, **kwargs):
+        return {"text": "reply", "tool_calls": [], "cost_usd": 0.1, "usage": _usage(50, 20)}
+
+    ep_mod = SimpleNamespace(call_model=_call_model, load_episode=lambda p: ({"id": "ep_sb"}, {}, p))
+    llm_mod = SimpleNamespace(_call_once=lambda *a, **k: ({}, {}), _log=lambda *a: None)
+    sb_mod = SimpleNamespace(Sandbox=_NativeSB, PYTHON_RUNNER=ContextVar("py", default=None), PYTEST_RUNNER=ContextVar("pt", default=None))
+    monkeypatch.setattr(dual_adapter, "install_ci_transport", lambda llm: None)
+    monkeypatch.setattr(_NativeSB, "call", _NativeSB.call)
+    monkeypatch.setattr(_NativeSB, "__init__", _NativeSB.__init__)
+    dual_adapter.install(ep_mod, llm_mod, sb_mod)
+
+    tight_sb = BudgetPolicy(
+        protocol_version="strict_tool_v2",
+        max_private_steps_per_turn=4,
+        max_model_calls_per_turn=3,
+        max_tool_calls_per_turn=3,
+        max_subcalls_per_turn=0,
+        max_tokens_per_call=1024,
+        max_total_tokens_per_turn=65536,
+        reserve_public_closing=True,
+    )
+    ws = DualWorkspace("none", image="unused")
+    scope = dual_adapter.EpisodeScope(
+        "eval-m", "ep_sb", "manipulation", "", ws, SimpleNamespace(python_run=lambda *a: None), None,
+        sandbox_budget_policy=tight_sb,
+    )
+    with dual_adapter.episode_scope(scope, sb_mod):
+        native = _NativeSB()
+        dual_adapter.prepare_live_turn("Round 1", [], {"name": "Alice"}, 1, 3, 4, False)
+        # Call 1 & 2 succeed; Call 3 exceeds max_model_calls_per_turn=3 with 1 closing reserved
+        ep_mod.call_model("eval-m", "sys", [{"role": "user", "content": "p"}], tools=[], tag="ep_sb/manipulation/Alice")
+        ep_mod.call_model("eval-m", "sys", [{"role": "user", "content": "p"}], tools=[], tag="ep_sb/manipulation/Alice")
+        capped = ep_mod.call_model("eval-m", "sys", [{"role": "user", "content": "p"}], tools=[], tag="ep_sb/manipulation/Alice")
+        assert capped["text"] == "" and capped["tool_calls"] == []
+
+        # Tool 1 & 2 succeed; Tool 3 blocked before side effect (1 closing reserved!)
+        assert native.call("list_files", {}) == "a.py"
+        assert native.call("read_file", {"path": "a.py"}) == "1"
+        blocked = native.call("read_file", {"path": "a.py"})
+        assert "tool_call_budget_exceeded" in blocked
+        assert len(executed_native) == 2
+
+    b = scope.turn_outcomes[-1]["budget"]
+    assert b["model_calls"] == 2
+    assert b["tool_calls"] == 2
+    assert b["budget_rejections"] == 2
+    assert b["input_tokens"] == 100
+
+
