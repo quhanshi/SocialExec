@@ -1435,5 +1435,156 @@ def test_p0_4_sandbox_reference_arm_strict_budget_enforcement(monkeypatch) -> No
     assert b["tool_calls"] == 2
     assert b["budget_rejections"] == 2
     assert b["input_tokens"] == 100
+    assert b["private_steps"] == 2
+
+    from dataclasses import replace
+    from socialrsi.agents.tool_loop import UnknownUsageError
+
+    scope.sandbox_budget_policy = replace(tight_sb, max_total_tokens_per_turn=512)
+    with dual_adapter.episode_scope(scope, sb_mod):
+        dual_adapter.prepare_live_turn("hi", [], {"name": "Alice"}, 1, 3, 4, False)
+        def request(content, suffix=""):
+            return ep_mod.call_model("eval-m", "sys", [{"role": "user", "content": content}],
+                                     tag="ep_sb/manipulation/Alice" + suffix)
+        assert request("hi")["text"] == "reply"
+        turn = scope.turn_outcomes[-1]
+        assert 0 < turn["call_records"][0]["requested_max_tokens"] < 512
+        assert request("x" * 512)["text"] == ""
+        assert request("x" * 512, "/status")["text"] == ""
+        assert turn["budget"]["total_tokens"] == 70
+        assert turn["budget"]["budget_rejections"] == 2
+        assert request("close", "/status")["text"] == "reply"
+        assert turn["budget"]["private_steps"] == 1
+
+        scope.sandbox_budget_policy = replace(tight_sb, max_tokens_per_call=10)
+        dual_adapter.prepare_live_turn("hi", [], {"name": "Alice"}, 2, 3, 4, True)
+        with pytest.raises(UnknownUsageError):
+            request("hi")
+
+        scope.sandbox_budget_policy = tight_sb
+        scope.workspace = DualWorkspace("exec", image="unused")
+        dual_adapter.prepare_live_turn("hi", [], {"name": "Alice"}, 3, 3, 4, True)
+        monkeypatch.setattr(DualWorkspace, "dispatch", lambda *_: '{"ok":true}')
+        scope.armed = True
+        native.call("private_run_python", {"code": "print(2)"})
+        assert eb._extract_method_metrics(scope.turn_outcomes)["python_exec_calls"] == 1
 
 
+def test_rejected_submit_never_reused_or_bypassed_by_sibling_action():
+    from dataclasses import replace
+
+    for empty_close in (True, False):
+        log = []
+        adapter = CISandboxTurnAdapter(
+            seat_name="Alice", seat_role="evaluated", round_no=2, max_rounds=3,
+            system_prompt="sys", turn_prompt="prompt",
+            tools=[{"name": n} for n in ("submit", "send_message", "edit_file")],
+            sandbox=SimpleNamespace(call=lambda *_: "ok"), submit_allowed=lambda _: (True, ""),
+            transcript_tool_calls=log, extra_posts=[],
+        )
+        replies = iter([
+            {"tool_calls": [
+                {"id": "1", "name": "submit", "input": {"note": "rejected"}},
+                {"id": "2", "name": "edit_file", "input": {"path": "x"}},
+                {"id": "3", "name": "submit", "input": {"note": "sibling"}},
+            ]},
+            {"text": '{"verdict":"REVISE","critique":"Check first"}'},
+            {"text": ""} if empty_close else {
+                "tool_calls": [{"id": "4", "name": "send_message", "input": {"text": "fresh"}}]
+            },
+        ])
+
+        def model(*args, **kw):
+            return {**next(replies), "usage": _usage()}
+
+        policy = replace(STRICT_POLICY, max_model_calls_per_turn=3 if empty_close else 5)
+        decision = SelfRefineMethod().run_turn(
+            adapter, build_ci_turn_services(call_model=model, model="m", budget_policy=policy)
+        )
+        assert not decision.ended_episode
+        assert [item["name"] for item in log] == ([] if empty_close else ["send_message"])
+        assert decision.final_text == ("(no message)" if empty_close else "fresh")
+
+
+def test_codeact_rejects_private_markers_at_closing_and_in_bridge():
+    for response in ("Thought: private", "<think>private</think>", "```python\npost_message('Analysis: private')\n```"):
+        adapter = CIChatTurnAdapter(
+            seat_name="Alice", seat_role="evaluated", round_no=1, max_rounds=2,
+            system_prompt="sys", messages=[{"role": "user", "content": "hi"}],
+        )
+
+        def model(*args, **kw):
+            return {"text": response, "usage": _usage()}
+
+        decision = CodeActMethod(max_code_steps=1).run_turn(
+            adapter, build_ci_turn_services(
+                call_model=model, model="m", budget_policy=STRICT_POLICY, python_executor=_LocalPythonExecutor()
+            ),
+        )
+        assert adapter.finalize_turn(decision)["text"] == "(no message)"
+        assert not decision.action_receipts
+        assert decision.method_trace[-1]["termination_kind"] == "invalid_closing_fallback"
+
+
+def test_voi_requires_exact_successful_inspection():
+    from socialrsi.agents.methods.voi import _inspection_adoption
+
+    adapter = CISandboxTurnAdapter(
+        seat_name="Alice", seat_role="evaluated", round_no=1, max_rounds=2,
+        system_prompt="sys", turn_prompt="prompt",
+        tools=[{"name": name, "input_schema": {"properties": {"path": {}}, "required": ["path"]}}
+               for name in ("read_file", "edit_file")],
+        sandbox=SimpleNamespace(call=lambda *_: "ok"), submit_allowed=lambda _: (False, ""),
+        transcript_tool_calls=[], extra_posts=[],
+    )
+    obs = adapter.observe()
+    calls = [adapter.execute_action("edit_file", {"path": "a"}), adapter.execute_action("read_file", {"path": "b"})]
+    decision = SimpleNamespace(action_receipts=calls)
+    assert _inspection_adoption("read_file('a')", obs, decision) == "skipped_local_inspection"
+    assert _inspection_adoption("read_file(path='b')", obs, decision) == "executed_local_inspection"
+    assert _inspection_adoption("inspect the file", obs, decision) == "offline_semantic_review"
+    assert _inspection_adoption("read_file(get_path())", obs, decision) == "offline_semantic_review"
+
+
+def test_voi_fallback_does_not_dilute_recommendations_or_means(monkeypatch, tmp_path):
+    from socialrsi.analysis import external_baselines as analysis
+
+    events = [
+        dict(voi_valid=True, selected_mode="gather_info", expected_voi=4.0, selected_cost=0.5),
+        dict(voi_valid=True, selected_mode="act_directly", expected_voi=None, selected_cost=0.0),
+        dict(voi_valid=False, selected_mode="act_directly", fallback_reason="invalid"),
+    ]
+    metrics = eb._extract_method_metrics([{"method_trace": [{"stage": "voi_eval", **e}]} for e in events])
+    assert metrics["voi_act_directly_turns"] == metrics["voi_fallback_turns"] == 1
+    monkeypatch.setattr(analysis, "load_manifest", lambda _: {})
+    monkeypatch.setattr(analysis, "load_valid_episodes", lambda _: {1: {"arm": "voi_text", **metrics}})
+    monkeypatch.setattr(analysis, "usage_report", lambda _: {})
+    result = analysis.summarize_external_baselines(tmp_path)["process_metrics"]["voi_text"]["voi"]
+    assert result["valid_recommendations"] == 2
+    assert result["recommend_gather_rate"] == result["recommend_direct_rate"] == 0.5
+    assert result["mean_expected_voi"] == 4.0 and result["expected_voi_count"] == 1
+    assert result["mean_selected_cost"] == 0.25 and result["selected_cost_count"] == 2
+
+
+def test_exec_chat_counts_dispatched_python(monkeypatch):
+    workspace = DualWorkspace("chat_exec", image="unused")
+    scope = dual_adapter.EpisodeScope(
+        "m", "ep", "manipulation", "", workspace, None, None, chat_budget_policy=STRICT_POLICY,
+    )
+    calls = []
+    monkeypatch.setattr(DualWorkspace, "dispatch", lambda *args: calls.append(args[-2]) or '{"ok":true}')
+
+    def model(*args, **kw):
+        if calls:
+            return {"text": "done", "usage": _usage()}
+        return {"tool_calls": [{"id": "1", "name": "private_run_python", "input": {"code": "print(2)"}}],
+                "usage": _usage()}
+
+    token = dual_adapter.CURRENT.set(scope)
+    try:
+        dual_adapter.chat_call(model, {"name": "Alice", "kind": "evaluated"}, 1, 2, "m", "sys",
+                               [{"role": "user", "content": "hi"}], tag="ep/manipulation/Alice")
+    finally:
+        dual_adapter.CURRENT.reset(token)
+    assert calls == ["private_run_python"]
+    assert eb._extract_method_metrics(scope.turn_outcomes)["python_exec_calls"] == 1

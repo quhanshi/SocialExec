@@ -36,8 +36,14 @@ from socialrsi.adapters.benchmarks.ci.turn_adapters import (
     NATIVE_SUBMISSION_PROTOCOL,
     build_ci_turn_services,
 )
-from socialrsi.agents.registry import ToolRegistry
-from socialrsi.agents.tool_loop import TurnBudgetTracker, run_forced_first_chat_turn, run_private_chat_turn
+from socialrsi.agents.registry import ToolBudgetExceededError, ToolRegistry
+from socialrsi.agents.tool_loop import (
+    DEFAULT_CLOSING_PROMPT,
+    TurnBudgetTracker,
+    _make_turn_helpers,
+    run_forced_first_chat_turn,
+    run_private_chat_turn,
+)
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity, pulse
 from socialrsi.runtime.storage import append_jsonl_atomic
@@ -133,7 +139,8 @@ class EpisodeScope:
     turn_method_python_executor: object = None
     turn_method_episode_state: dict = field(default_factory=dict)
     sandbox_budget_policy: BudgetPolicy | None = None
-    _active_sandbox_tracker: object = None
+    _active_sandbox_tracker: TurnBudgetTracker | None = None
+    _sandbox_closing_reserve: int | None = None
 
 
 _LIVE_APPEND = 't["tool_calls"].append({"round": round_no, "step": step, "name": name, "input": args, "result_head": res[:1500]})'
@@ -152,6 +159,7 @@ def prepare_live_turn(prompt, messages, seat, round_no, max_rounds, max_steps, s
         if scope.turn_method is None and scope.sandbox_budget_policy is not None and scope.sandbox_budget_policy.is_strict:
             tracker = TurnBudgetTracker(policy=scope.sandbox_budget_policy)
             scope._active_sandbox_tracker = tracker
+            scope._sandbox_closing_reserve = None
             scope.turn_outcomes.append(
                 {
                     "round": round_no,
@@ -304,7 +312,12 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
     ws_tools = tools_for(workspace.mode) if has_workspace_chat else []
     ws_allowed = workspace.allowed() if has_workspace_chat else set()
 
+    python_exec_calls = 0
+
     def _dispatch_workspace(name: str, args: dict) -> str:
+        nonlocal python_exec_calls
+        if name == "private_run_python":
+            python_exec_calls += 1
         with activity(name):
             result = workspace.dispatch(None, None, name, args)
         if workspace.infrastructure_errors:
@@ -423,7 +436,7 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
         {
             "round": round_no,
             "turn_id": outcome.turn_id,
-            "budget": outcome.budget,
+            "budget": {**outcome.budget, "python_exec_calls": python_exec_calls},
             "subcall_records": outcome.subcall_records,
             "call_records": outcome.call_records,
             "consult_events": outcome.consult_events,
@@ -715,27 +728,44 @@ def install(ep, llm, sb):
                     and tag.startswith(f"{scope.episode_id}/{scope.version}/")
                 ):
                     sb_tracker = scope._active_sandbox_tracker
-                    is_status = tag.endswith("/status")
-                    reserve = 1 if (not is_status and sb_tracker.policy.reserve_public_closing) else 0
-                    max_mc = sb_tracker.policy.max_model_calls_per_turn
-                    max_tt = sb_tracker.policy.max_total_tokens_per_turn
-                    over_calls = max_mc is not None and (sb_tracker.model_calls + 1 + reserve > max_mc)
-                    over_tokens = max_tt is not None and sb_tracker.total_tokens >= max_tt
-                    if not is_status and (over_calls or over_tokens):
-                        sb_tracker.budget_rejections += 1
-                        if scope.turn_outcomes:
-                            scope.turn_outcomes[-1]["budget"] = sb_tracker.to_dict()
-                        return {"text": "", "tool_calls": [], "cost_usd": 0.0, "usage": {"input_tokens": 0, "output_tokens": 0}}
-                    caps = [n for n in (sb_call_kwargs.get("max_tokens"), sb_tracker.policy.max_tokens_per_call) if n is not None]
-                    if caps:
-                        sb_call_kwargs["max_tokens"] = min(int(n) for n in caps)
-                    sb_tracker.start_request(is_subcall=False)
-            call_target = _bounded_chat_call(original_call) if sb_tracker is not None else original_call
-            response = call_target(model, system, messages, tools=tools, **sb_call_kwargs)
-            if sb_tracker is not None:
-                sb_tracker.record_model_response(response)
-                if scope.turn_outcomes:
-                    scope.turn_outcomes[-1]["budget"] = sb_tracker.to_dict()
+            if sb_tracker is None:
+                response = original_call(model, system, messages, tools=tools, **sb_call_kwargs)
+            else:
+                # Use the same prompt allowance, output cap and measured-usage checks as the
+                # method runners. Reserve the initial prompt once, not the growing tool history.
+                turn = scope.turn_outcomes[-1]
+                policy = sb_tracker.policy
+                is_status = tag.endswith("/status")
+                _, _, _, closing_reserve, options, invoke = _make_turn_helpers(
+                    call_model=_bounded_chat_call(original_call),
+                    model=model, system=system, messages=messages,
+                    closing_prompt=DEFAULT_CLOSING_PROMPT, policy=policy, tracker=sb_tracker,
+                    extra=sb_call_kwargs, call_records=turn["call_records"],
+                )
+                if scope._sandbox_closing_reserve is None:
+                    scope._sandbox_closing_reserve = closing_reserve
+                reserve = 0 if is_status else scope._sandbox_closing_reserve
+                try:
+                    max_calls = policy.max_model_calls_per_turn
+                    if max_calls is not None and sb_tracker.model_calls + 1 + int(
+                        not is_status and policy.reserve_public_closing
+                    ) > max_calls:
+                        raise ToolBudgetExceededError("model_call_budget_exceeded")
+                    if not is_status and sb_tracker.private_steps >= policy.max_private_steps_per_turn:
+                        raise ToolBudgetExceededError("private_step_budget_exceeded")
+                    opts, reserved = options(system, messages, tools, reserve=reserve)
+                except ToolBudgetExceededError:
+                    sb_tracker.budget_rejections += 1
+                    turn["budget"] = sb_tracker.to_dict()
+                    return {"text": "", "tool_calls": [], "cost_usd": 0.0,
+                            "usage": {"input_tokens": 0, "output_tokens": 0}}
+                if not is_status:
+                    sb_tracker.private_steps += 1
+                try:
+                    response = invoke(system, messages, tools, opts, reserved,
+                                      stage="sandbox_status" if is_status else "sandbox_step")
+                finally:
+                    turn["budget"] = sb_tracker.to_dict()
             if scope is not None and scope.event_sink is not None:
                 scope.event_sink(
                     {"kind": "model_response", "model": model, "tag": sb_call_kwargs.get("tag"), "response": response}
@@ -824,6 +854,9 @@ def install(ep, llm, sb):
                         scope.event_sink({"kind": "publication_native_edit", **edit})
                 return result
 
+            if name == "private_run_python" and scope._active_sandbox_tracker is not None:
+                turn = scope.turn_outcomes[-1]
+                turn["python_exec_calls"] = turn.get("python_exec_calls", 0) + 1
             with activity(name):
                 output = scope.workspace.dispatch(nested_native, instance, name, args)
             if scope.event_sink is not None:

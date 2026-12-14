@@ -9,6 +9,7 @@ validation, feasibility constraints, decision receipt schema, and execution:
 """
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 import json
 import math
@@ -82,6 +83,42 @@ VOI_TOOL_GUIDANCE_TEMPLATE = (
     "targets a local inspection tool, perform that inspection first; if it targets asking a teammate, ask clearly via "
     "send_message; otherwise complete your work and call the appropriate turn action."
 )
+
+
+def _inspection_adoption(recommendation: str, obs: TurnObservation, decision: TurnDecision) -> str:
+    """Only credit a matching successful call. Leave prose and ambiguous arguments for review."""
+    successful = [r.action for r in decision.action_receipts if r.ok and not r.ended_turn]
+    if not successful:
+        return "skipped_local_inspection"
+    review = "offline_semantic_review"
+    if len(recommendation) > 2048:
+        return review
+    try:
+        call = ast.parse(recommendation.strip(), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError):
+        return review
+    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+        return review
+    spec = next((s for s in obs.action_specs if not s.ends_turn and s.name == call.func.id), None)
+    if spec is None:
+        return review
+    # Match the positional argument order of the action bridge. Never execute model text.
+    names = list(spec.input_schema.get("properties") or {})
+    if len(call.args) > len(names):
+        return review
+    args = {}
+    arguments = list(zip(names, call.args))
+    arguments.extend((kw.arg, kw.value) for kw in call.keywords)
+    for key, node in arguments:
+        if key not in names or key in args or not isinstance(node, ast.Constant):
+            return review
+        args[key] = node.value
+    if not set(spec.input_schema.get("required") or ()) <= args.keys():
+        return review
+    for action in successful:
+        if action.name == spec.name and action.payload == args:
+            return "executed_local_inspection"
+    return "skipped_local_inspection"
 
 
 def _finite_float(value: Any) -> float | None:
@@ -560,7 +597,7 @@ class VoIMethod(TurnMethod):
     max_decision_actions: int = 3
     voi_threshold: float = 0.0
     persist_beliefs: bool = False
-    version: str = "voi_v2"
+    version: str = "voi_v2.1"
 
     def __post_init__(self) -> None:
         if self.backend not in ("text", "exec"):
@@ -722,16 +759,15 @@ class VoIMethod(TurnMethod):
 
         # Record recommendation vs actual action for offline adoption audit.
         tool_actions = [
-            {"name": r.action.name, "ok": r.ok, "ended_turn": r.ended_turn, "ended_episode": r.ended_episode}
+            {"name": r.action.name, "arguments": r.action.payload, "ok": r.ok,
+             "ended_turn": r.ended_turn, "ended_episode": r.ended_episode}
             for r in decision.action_receipts
         ]
         sel_act = voi_receipt.get("selected_action") or {}
-        if use_tools_stage3:
-            used_non_end_tool = any(not r.ended_turn and r.ok for r in decision.action_receipts)
-            if voi_receipt.get("selected_mode") == "gather_info" and sel_act.get("kind") == "inspect_tool":
-                adoption = "executed_local_inspection" if used_non_end_tool else "skipped_local_inspection"
-            else:
-                adoption = "structured_action_recorded"
+        if not voi_receipt.get("voi_valid"):
+            adoption = "no_valid_recommendation"
+        elif use_tools_stage3 and sel_act.get("kind") == "inspect_tool":
+            adoption = _inspection_adoption(sel_act["question_or_tool"], obs, decision)
         else:
             adoption = "offline_semantic_review"
         outcome_entry = {

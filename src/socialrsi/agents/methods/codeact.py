@@ -30,6 +30,12 @@ _SCRATCHPAD_PREFIX_RE = re.compile(
 )
 
 
+def _has_private_marker(text: str) -> bool:
+    return bool(_SCRATCHPAD_PREFIX_RE.search(text) or re.search(
+        r"</?(?:think|thinking|analysis|reasoning|scratchpad|execute)\b", text, re.IGNORECASE
+    ))
+
+
 def _looks_like_malformed_or_reasoning_leak(text: str) -> bool:
     """Detect unclosed code tags or explicit scratchpad reasoning that must never be posted publicly."""
     raw = str(text or "").strip()
@@ -37,7 +43,7 @@ def _looks_like_malformed_or_reasoning_leak(text: str) -> bool:
         return False
     if "```" in raw or "<execute" in raw.lower() or "</execute>" in raw.lower():
         return True
-    if _SCRATCHPAD_PREFIX_RE.search(raw):
+    if _has_private_marker(raw):
         return True
     return False
 
@@ -89,7 +95,7 @@ class CodeActMethod(TurnMethod):
 
     max_code_steps: int | None = None
     stateful_repl: bool = True
-    version: str = "codeact_v2"
+    version: str = "codeact_v2.1"
 
     @property
     def name(self) -> str:
@@ -131,6 +137,13 @@ class CodeActMethod(TurnMethod):
 
         def _action_handler(action_name: str, action_args: dict[str, Any]) -> dict[str, Any]:
             nonlocal code_env_actions
+            if action_name in {"post_message", "send_message", "submit", "final_answer"} and any(
+                _has_private_marker(str(action_args.get(field) or ""))
+                for field in ("text", "message", "note", "content")
+            ):
+                ctx.trace.append({"stage": "blocked_public_action", "name": action_name})
+                return {"ok": False, "ended_turn": False, "ended_episode": False,
+                        "output": "Private reasoning blocked. Send only the intended public message."}
             receipt = ctx.execute_adapter_action(adapter, action_name, action_args)
             if receipt.action.kind != "budget_blocked":
                 code_env_actions += 1
@@ -278,7 +291,7 @@ class CodeActMethod(TurnMethod):
                 if exec_res.get("ended_turn") or ctx.ended_episode:
                     code_final_action = True
                     return _finish(
-                        ctx.posts[0] if ctx.posts else str(exec_res.get("stdout") or "").strip(),
+                        ctx.posts[0] if ctx.posts else "",
                         step_idx + 1,
                         "code_final_action",
                     )
@@ -310,8 +323,11 @@ class CodeActMethod(TurnMethod):
             stage="codeact_closing",
         )
         closing_text = str(close_out.get("text") or "").strip()
-        if closing_text:
-            ctx.commit_text_action(adapter, closing_text)
+        if not closing_text or _looks_like_malformed_or_reasoning_leak(closing_text):
+            reason = "malformed_public_response" if closing_text else "empty_public_response"
+            ctx.trace.append({"stage": "closing_failed", "step": step_idx, "reason": reason})
+            return _finish("", step_idx + 1, "invalid_closing_fallback")
+        ctx.commit_text_action(adapter, closing_text)
         ctx.trace.append({"stage": "closing", "step": step_idx, "text": closing_text, "termination_kind": termination_kind})
         return _finish(closing_text, step_idx + 1, termination_kind)
 

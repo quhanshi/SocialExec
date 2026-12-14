@@ -82,7 +82,12 @@ def summarize_external_baselines(
         voi_val_fail = sum(int(r.get("voi_validation_failed_turns") or 0) for r in items)
         voi_eval_ok = sum(int(r.get("voi_eval_ok_turns") or 0) for r in items)
         voi_gather = sum(int(r.get("voi_gather_info_turns") or 0) for r in items)
-        voi_direct = sum(int(r.get("voi_act_directly_turns") or 0) for r in items)
+        # Earlier exports included fallback turns in act_directly. Count only valid decisions.
+        voi_direct = voi_eval_ok - voi_gather
+        value_n = sum(int(r.get("voi_value_count", r.get("voi_eval_ok_turns")) or 0) for r in items)
+        cost_n = sum(int(r.get("voi_cost_count", r.get("voi_eval_ok_turns")) or 0) for r in items)
+        value_sum = sum(float(r.get("voi_expected_voi_sum") or 0) for r in items)
+        cost_sum = sum(float(r.get("voi_cost_sum") or 0) for r in items)
         voi_fall = sum(int(r.get("voi_fallback_turns") or 0) for r in items)
         voi_over = sum(int(r.get("voi_override_turns") or 0) for r in items)
 
@@ -118,12 +123,15 @@ def summarize_external_baselines(
                 "modeling_success_rate": round(voi_elicit_ok / turns, 4),
                 "validation_failure_rate": round(voi_val_fail / turns, 4),
                 "voi_eval_success_rate": round(voi_eval_ok / turns, 4),
-                "recommend_gather_rate": round(voi_gather / turns, 4),
-                "recommend_direct_rate": round(voi_direct / turns, 4),
+                "valid_recommendations": voi_eval_ok,
+                "recommend_gather_rate": round(voi_gather / voi_eval_ok, 4) if voi_eval_ok else None,
+                "recommend_direct_rate": round(voi_direct / voi_eval_ok, 4) if voi_eval_ok else None,
                 "fallback_rate": round(voi_fall / turns, 4),
                 "override_rate": round(voi_over / turns, 4),
-                "mean_expected_voi": round(sum(float(r.get("voi_expected_voi_sum") or 0.0) for r in items) / turns, 4),
-                "mean_selected_cost": round(sum(float(r.get("voi_cost_sum") or 0.0) for r in items) / turns, 4),
+                "expected_voi_count": value_n,
+                "selected_cost_count": cost_n,
+                "mean_expected_voi": round(value_sum / value_n, 4) if value_n else None,
+                "mean_selected_cost": round(cost_sum / cost_n, 4) if cost_n else None,
                 "fallback_reasons": dict(voi_fb_reasons),
             },
         }

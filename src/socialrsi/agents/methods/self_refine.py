@@ -78,7 +78,7 @@ class SelfRefineMethod(TurnMethod):
     """NeurIPS 2023 Self-Refine: Generate -> Feedback -> Refine within each turn."""
 
     max_refine_iters: int = 1
-    version: str = "self_refine_v2"
+    version: str = "self_refine_v2.1"
 
     @property
     def name(self) -> str:
@@ -214,7 +214,6 @@ class SelfRefineMethod(TurnMethod):
         tool_defs = action_specs_to_tool_defs(obs.action_specs)
         convo = [dict(m) for m in obs.messages]
         tool_summaries: list[str] = []
-        pending_end_call: tuple[str, dict[str, Any]] | None = None
         awaiting_refine: tuple[int, str] | None = None
         generate_recorded = False
         refine_done = 0
@@ -333,6 +332,10 @@ class SelfRefineMethod(TurnMethod):
 
             for tc in calls:
                 tc_id = str(tc["id"])
+                if awaiting_refine is not None:
+                    # Finish the tool protocol without executing siblings of a rejected draft.
+                    results.append({"id": tc_id, "content": "Skipped: a new decision is required after REVISE."})
+                    continue
                 name = str(tc["name"])
                 args = tc.get("input") if isinstance(tc.get("input"), dict) else {}
                 spec = specs_by_name.get(name)
@@ -369,7 +372,6 @@ class SelfRefineMethod(TurnMethod):
                                 if fb["verdict"] == "REVISE":
                                     awaiting_refine = (refine_done, candidate_desc)
                                     refine_done += 1
-                                    pending_end_call = (name, args)
                                     results.append(
                                         {
                                             "id": tc_id,
@@ -413,8 +415,8 @@ class SelfRefineMethod(TurnMethod):
         closing_text = str(close_out.get("text") or "").strip()
         if closing_text:
             ctx.commit_text_action(adapter, closing_text)
-        elif pending_end_call is not None:
-            ctx.execute_adapter_action(adapter, pending_end_call[0], pending_end_call[1])
+        else:
+            ctx.trace.append({"stage": "closing_failed", "reason": "empty_public_response"})
         return ctx.build_decision(method_name=self.name, final_text=closing_text, steps_taken=loop_step + 1)
 
 

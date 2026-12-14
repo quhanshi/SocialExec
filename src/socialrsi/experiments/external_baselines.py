@@ -494,6 +494,8 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
     voi_fallback_reasons: dict[str, int] = {}
     voi_expected_voi_sum = 0.0
     voi_cost_sum = 0.0
+    voi_value_count = 0
+    voi_cost_count = 0
     voi_outcomes: list[dict[str, Any]] = []
 
     for turn in turn_outcomes:
@@ -504,7 +506,7 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
         output_tokens += int(budget.get("output_tokens") or 0)
         tool_calls += int(budget.get("tool_calls") or 0)
         budget_rejections += int(budget.get("budget_rejections") or 0)
-        python_exec_calls += int(budget.get("python_exec_calls") or 0)
+        python_exec_calls += int(turn.get("python_exec_calls", budget.get("python_exec_calls")) or 0)
 
         trace = turn.get("method_trace") or []
         for entry in trace:
@@ -551,6 +553,7 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
                     voi_fallback_turns += 1
                     reason = str(entry.get("fallback_reason") or "unknown")
                     voi_fallback_reasons[reason] = voi_fallback_reasons.get(reason, 0) + 1
+                    continue
                 if entry.get("override_reason"):
                     voi_override_turns += 1
                 if entry.get("selected_mode") == "gather_info":
@@ -558,8 +561,10 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
                 elif entry.get("selected_mode") == "act_directly":
                     voi_act_directly_turns += 1
                 if entry.get("expected_voi") is not None:
+                    voi_value_count += 1
                     voi_expected_voi_sum += float(entry["expected_voi"])
                 if entry.get("selected_cost") is not None:
+                    voi_cost_count += 1
                     voi_cost_sum += float(entry["selected_cost"])
             elif stage == "voi_outcome":
                 voi_outcomes.append(
@@ -603,6 +608,8 @@ def _extract_method_metrics(turn_outcomes: Sequence[dict[str, Any]]) -> dict[str
         "voi_fallback_turns": voi_fallback_turns,
         "voi_override_turns": voi_override_turns,
         "voi_fallback_reasons": voi_fallback_reasons,
+        "voi_value_count": voi_value_count,
+        "voi_cost_count": voi_cost_count,
         "voi_expected_voi_sum": round(voi_expected_voi_sum, 6),
         "voi_cost_sum": round(voi_cost_sum, 6),
         "voi_outcomes": voi_outcomes,

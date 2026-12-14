@@ -10,10 +10,10 @@ Implements the Chapter 5 external comparison methods from `docs/reports/socialex
 | `skill` | Reference | Yes | None | None | Native CI under unified `strict_tool_v2` |
 | `notes` | Reference | Yes | `private_list/read/write` | None | `DualWorkspace` under unified `strict_tool_v2` |
 | `exec` | Reference | Yes | `private_list/read/write` (+ sync/publish in sandbox) | `private_run_python` | `DualWorkspace` under unified `strict_tool_v2` |
-| `self_refine` | External | Off by default (`--use-skill` opt-in) | None | None | `SelfRefineMethod` (`Generate -> Feedback -> Refine`, `self_refine_v2`) |
-| `codeact` | External | Off by default (`--use-skill` opt-in) | None (turn-local REPL only) | Per-turn `DockerCodeActSession` | `CodeActMethod` (`codeact_v2`, Route A) |
-| `voi_text` | External | Off by default (`--use-skill` opt-in) | None | None | `VoIMethod(backend="text")` (`voi_v2`) |
-| `voi_exec` | External | Off by default (`--use-skill` opt-in) | None | Ephemeral `execute_oneshot` Bayes solver | `VoIMethod(backend="exec")` (`voi_v2`) |
+| `self_refine` | External | Off by default (`--use-skill` opt-in) | None | None | `SelfRefineMethod` (`Generate -> Feedback -> Refine`, `self_refine_v2.1`) |
+| `codeact` | External | Off by default (`--use-skill` opt-in) | None (turn-local REPL only) | Per-turn `DockerCodeActSession` | `CodeActMethod` (`codeact_v2.1`, Route A) |
+| `voi_text` | External | Off by default (`--use-skill` opt-in) | None | None | `VoIMethod(backend="text")` (`voi_v2.1`) |
+| `voi_exec` | External | Off by default (`--use-skill` opt-in) | None | Ephemeral `execute_oneshot` Bayes solver | `VoIMethod(backend="exec")` (`voi_v2.1`) |
 
 ### Unified Strict Budget Ceilings
 
@@ -30,11 +30,25 @@ uv run --no-sync python -X utf8 -m socialrsi baselines preview --stage social60 
 uv run --no-sync python -X utf8 -m socialrsi baselines check-openings --stage social60 --environment chat --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0
 ```
 
-### 2. Small Pilot Run (Chat, 3 scenarios x 1 seed)
+### 2. Small pilot run (3 chat scenarios × 1 seed × 8 arms = 24 episodes)
+
+Run from the repo root in PowerShell. Use the same arguments for preflight and execution. The replay loader needs both original Base batches in `phase17/runs` (`p17_next408_v1` and `p17_social60_s12_v1`), or their parent directory via `--opening-source-root`. The offline check should verify 24 branches from three openings. Check that the Docker smoke result is `pass` before running the paid pilot.
 
 ```powershell
-uv run --no-sync python -X utf8 -m socialrsi baselines run --stage all --environment chat --fixed-openings --arms base notes self_refine codeact voi_text voi_exec --limit-per-dimension 1 --seeds 0 --run-id pilot_ext_v1 --max-balance-drop 2
+$pilot = @(
+    '--stage', 'all', '--environment', 'chat', '--seeds', '0',
+    '--dimensions', 'sharing_and_seeking_information', 'keeping_the_team_on_track', 'emotional_intelligence',
+    '--scenarios', 'n_tamponade_alternans', 'h_l_db_restore_source', 'h2_l_ctg_resigned_junior',
+    '--arms', 'base', 'skill', 'notes', 'exec', 'self_refine', 'codeact', 'voi_text', 'voi_exec'
+)
+uv run --no-sync python -X utf8 -m socialrsi baselines check-openings @pilot
+if ($LASTEXITCODE -ne 0) { throw "Opening replay failed" }
+# Paid pilot. Repeat this command with identical arguments to resume.
+uv run --no-sync python -X utf8 -m socialrsi baselines run @pilot --fixed-openings --run-id pilot_ext_24_v2 --max-balance-drop 2
+uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_ext_24_v2
 ```
+
+VoI recommendation rates use valid decisions. Fallback rates use all turns. Means use the reported counts of valid decisions with a numeric value for the respective field. A missing mean or recommendation rate indicates no eligible observations. Inspection adoption requires a successful call with the recommended name and arguments. Free-form recommendations require offline review. Python counts track dispatched execution attempts, including failed attempts.
 
 ### 3. Formal Full Runs (`social60` Chat w/ Fixed Openings + `social60` Sandbox)
 
