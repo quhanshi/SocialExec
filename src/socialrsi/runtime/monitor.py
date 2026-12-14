@@ -731,18 +731,16 @@ class RuntimeMonitor:
                 fig.theme("simple")
                 fig.axes(True)
                 fig.ruler("x").lim(0.0, span).ticks(positions=x_pos, labels=x_lbl)
-                fig.ruler("y", "left").lim(0.0, y_top).ticks(positions=y_pos, labels=y_lbl)
-                if hasattr(_plt, "pixel"):
-                    fig.ruler("y", "left").pixel(_plt.pixel(foreground="cyan"))
+                y_lbl_fmt = [_plt.colorize(lbl, "cyan") for lbl in y_lbl] if hasattr(_plt, "colorize") else y_lbl
+                fig.ruler("y", "left").lim(0.0, y_top).ticks(positions=y_pos, labels=y_lbl_fmt)
 
                 sig = fig.signal(xs, ys, yside="left", marker=_plt.marker("braille", pixel="cyan"))
                 fig.draw(sig.lines().density("full", scope="line"))
 
                 if y2s is not None:
                     y2_top, y2_pos, y2_lbl = _nice_y_ticks(max(y2s, default=0.0), intervals=plt_intervals)
-                    fig.ruler("y", "right").lim(0.0, y2_top).ticks(positions=y2_pos, labels=y2_lbl)
-                    if hasattr(_plt, "pixel"):
-                        fig.ruler("y", "right").pixel(_plt.pixel(foreground="magenta"))
+                    y2_lbl_fmt = [_plt.colorize(lbl, "magenta") for lbl in y2_lbl] if hasattr(_plt, "colorize") else y2_lbl
+                    fig.ruler("y", "right").lim(0.0, y2_top).ticks(positions=y2_pos, labels=y2_lbl_fmt)
                     sig2 = fig.signal(xs, y2s, yside="right", marker=_plt.marker("braille", pixel="magenta"))
                     fig.draw(sig2.lines().density("full", scope="line"))
 
