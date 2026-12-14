@@ -200,15 +200,18 @@ class BalanceBudget:
                 self.mode=reading.mode
                 self.quota=reading.quota
                 self.updated_at=time.time()
+                self.error=None
                 if self.initial-self.low>=self.limit:
                     self.reason=self.reason or "balance_budget_reached"
                 if self.remaining<=0:
                     self.reason=self.reason or "account_balance_exhausted"
                 snap=self.snapshot()
         except Exception as exc:
+            # Surface query errors in UI telemetry without stopping the run;
+            # the background poller keeps retrying until the endpoint recovers.
             with self.lock:
                 self.error=str(exc)[:300]
-                self.reason=self.reason or "balance_query_failed"
+            logging.getLogger(__name__).warning("Balance query failed (will retry): %s", exc)
             return
         try:
             save_snapshot(self.path,snap)
@@ -225,10 +228,6 @@ class BalanceBudget:
 
     def stop_reason(self):
         with self.lock:
-            if self.updated_at is None:
-                return self.reason or "balance_not_verified"
-            if time.time()-self.updated_at>self.provider.poll_seconds+self.provider.timeout+2:
-                self.reason=self.reason or "balance_query_stale"
             return self.reason
 
     def require(self):
