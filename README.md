@@ -1,10 +1,10 @@
 # SocialExec
 
-**[研究地图 · 六页讲解版](SocialRSI_研究地图.html)**　拉取后双击打开，可离线演示或打印。在线阅读请看[研究总览与最新结论](docs/research/README.md)。
+**[研究地图 · 可执行工作区能否改善合作？](SocialRSI_研究地图.html)**　拉取后双击打开，可离线演示或打印。在线阅读请看[研究总览与最新结论](docs/research/README.md)。
 
-[实验 A · 跨轮笔记](experiments/workspace/fixed_opening_v1/README.md) 和 [实验 B · 换位模拟](experiments/workspace/perspective_simulation_v1/README.md) 已分别完成 132 局和 360 局。双反应组的 120 局复盘包含在实验 B 内。
+**Exec 是研究主线。** 在多轮协作中，智能体能否用私有工作区核实信息、验证方案，并据此改变发言或交付？[工作区对照](docs/research/workspace.md)覆盖 60 个场景，每个条件 180 局。Exec 比固定策略组多通过 13 局，比笔记组少通过 9 局。两项差异仍有不确定性。
 
-研究智能体如何在多轮社交任务中获取信息、更新判断并落实行动。广义私有工作区包括跨轮笔记、可执行计算和显式发布。当前研究能力与机制，暂缓 RSI。保留 `socialrsi` 导入名和旧阶段兼容入口。
+跨轮笔记是 Exec 的组成部分。[实验 A](experiments/workspace/fixed_opening_v1/README.md)用 132 局单独检验跨轮保存，[实验 B](experiments/workspace/perspective_simulation_v1/README.md)用 360 局探索换位模拟。当前暂缓 RSI，保留 `socialrsi` 导入名和旧阶段兼容入口。
 
 - **按功能索引与实验入口**：[experiments/README.md](experiments/README.md) · [研究总览](docs/research/README.md) · [工作区证据与配对数据](docs/research/workspace.md) · [重构设计基线](docs/research/refactor.md) · [下一步与历史设计](docs/research/plan.md)
 - **核心架构模块（`src/socialrsi/` 与 `resources/`）**：
