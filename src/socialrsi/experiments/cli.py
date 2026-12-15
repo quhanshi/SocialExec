@@ -13,8 +13,11 @@ from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
 from socialrsi.experiments import (
     active_workspace,
+    avalon,
     external_baselines,
     fixed_opening,
+    hiddenbench,
+    ncp_exploretom,
     perspective_study,
     preliminary,
     social_interaction as si,
@@ -31,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     active_workspace.add_parser(commands)
+    hiddenbench.add_parser(commands)
+    ncp_exploretom.add_parser(commands)
+    avalon.add_parser(commands)
     fixed_opening.add_parser(commands)
     perspective_study.add_parser(commands)
     external_baselines.add_parser(commands)
@@ -186,6 +192,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
                 for r in list_experiments(ROOT)
             ]
+        elif args.command == "hiddenbench":
+            result = hiddenbench.dispatch(args)
+        elif args.command == "ncp-exploretom":
+            result = ncp_exploretom.dispatch(args)
+        elif args.command == "avalon":
+            result = avalon.dispatch(args)
         elif args.command == "active-workspace":
             result = active_workspace.dispatch(args)
         elif args.command == "fixed-opening":
@@ -220,6 +232,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if not args.run_dir:
                     parser.exit(2, "Provide run_dir, --social60, or --ablations\n")
                 exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
+                if exp_id == hiddenbench.EXPERIMENT_ID:
+                    parser.error("Use hiddenbench summary --run-id ID")
+                if exp_id == ncp_exploretom.EXPERIMENT_ID:
+                    parser.error("Use ncp-exploretom summary --run-id ID")
+                if exp_id == avalon.EXPERIMENT_ID:
+                    parser.error("Use avalon summary --run-id ID")
                 if exp_id == active_workspace.EXPERIMENT_ID:
                     parser.error("Use active-workspace summary for the frozen 288-episode run")
                 target = Path(args.run_dir)
@@ -241,7 +259,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
         elif args.command == "preview":
             exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
-            if exp_id == active_workspace.EXPERIMENT_ID:
+            if exp_id == hiddenbench.EXPERIMENT_ID:
+                parser.error("Use hiddenbench preview")
+            elif exp_id == ncp_exploretom.EXPERIMENT_ID:
+                parser.error("Use ncp-exploretom preview")
+            elif exp_id == avalon.EXPERIMENT_ID:
+                parser.error("Use avalon preview")
+            elif exp_id == active_workspace.EXPERIMENT_ID:
                 result = active_workspace.Study().preview()
             elif exp_id == "preliminary/static":
                 result = preliminary.preview_static(
@@ -280,6 +304,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 raise ValueError(f"Preview is not configured for archived experiment {exp_id!r}")
         elif args.command == "run":
+            if args.experiment == hiddenbench.EXPERIMENT_ID:
+                parser.error("Use hiddenbench run --run-id ID --max-balance-drop CAP")
+            if args.experiment == ncp_exploretom.EXPERIMENT_ID:
+                parser.error("Use ncp-exploretom run --run-id ID --max-balance-drop CAP")
+            if args.experiment == avalon.EXPERIMENT_ID:
+                parser.error("Use avalon run --run-id ID --max-balance-drop CAP")
             if args.experiment == active_workspace.EXPERIMENT_ID:
                 parser.error("Use active-workspace run --max-balance-drop CAP for the frozen plan")
             if args.experiment not in ("workspace/social_interaction", "phase17", "17"):

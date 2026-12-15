@@ -83,7 +83,7 @@ def normalize_proxy_env():
 
 
 async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
-                   backoff_cap=20.0, jitter=0.5, track=True):
+                   backoff_cap=20.0, jitter=0.5, track=True, role="evaluated"):
     """Historical raw-create shape plus classification and response headers."""
     started = time.perf_counter()
     model = kwargs.get("model","unknown")
@@ -92,7 +92,7 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
         t0 = time.perf_counter()
         status, headers, exc, kind = None, {}, None, None
         stream = streaming_enabled() and not kwargs.get("stream")
-        pulse("request_start",role="evaluated",streaming=stream)
+        pulse("request_start",role=role,streaming=stream)
         try:
             wire = {**kwargs,"stream":True,"stream_options":{"include_usage":True}} if stream else kwargs
             resp = await client.chat.completions.with_raw_response.create(**wire)
@@ -108,7 +108,7 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
         except (TypeError, ValueError) as err:
             exc, kind = err, "terminal"
         else:
-            row = record_request(model=model, role="evaluated", usage=dumped.get("usage"),
+            row = record_request(model=model, role=role, usage=dumped.get("usage"),
                                  status=status, request_id=dumped.get("id") or headers.get("x-request-id"),
                                  elapsed_s=time.perf_counter()-t0) if track else None
             if row is not None and row["cost_usd"] is not None:
@@ -121,7 +121,7 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
         if stream and status == 200:
             kind = "stream_interrupted"
         if track:
-            record_request(model=model, role="evaluated", status=status, success=False,
+            record_request(model=model, role=role, status=status, success=False,
                            usage=getattr(exc,"usage",None),
                            request_id=getattr(exc,"request_id",None) or headers.get("x-request-id"), elapsed_s=time.perf_counter()-t0)
         pulse("request_end")

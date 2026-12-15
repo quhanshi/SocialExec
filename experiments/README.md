@@ -41,3 +41,6 @@ python -m socialrsi summary --social60 p17_next408_v1 p17_social60_s12_v1
 | 17 | [workspace/social_interaction](workspace/social_interaction/README.md) | `runnable` | `active_implementation` | CI Chat & Sandbox Private Workspace, Mirror/Publish & SKILL Ablations |
 | — | [workspace/fixed_opening_v1](workspace/fixed_opening_v1/README.md) | `runnable` | `active_implementation` | Study A: 33 Fixed Base Openings × 4 Controls (Skill, Reflection, Scratch, Notes) |
 | — | [workspace/perspective_simulation_v1](workspace/perspective_simulation_v1/README.md) | `runnable` | `active_implementation` | Study B: 2×2 Same-Model Perspective Simulation vs Self-Review across Tool Call & Isolated Python (240 Episodes) |
+| — | [workspace/hiddenbench](workspace/hiddenbench/README.md) | `runnable` | `active_implementation` | HiddenBench group voting with a single treated seat and matched openings |
+| — | [workspace/ncp_exploretom](workspace/ncp_exploretom/README.md) | `runnable` | `active_implementation` | NCP-ExploreToM non-conversational planning Theory of Mind (action track, 60 screen tasks × 4 arms) |
+| — | [workspace/avalon](workspace/avalon/README.md) | `runnable` | `active_implementation` | AvalonBench 5-player no-discussion single Servant live play (60 screen openings × 4 arms) |

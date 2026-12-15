@@ -24,10 +24,13 @@ FROZEN_RUNS = {
 
 def test_experiment_registry_covers_all_17_historical_phases() -> None:
     records = list_experiments(ROOT)
-    assert len(records) == 20
+    assert len(records) == 23
     assert lookup_experiment("workspace/active_workspace", root=ROOT).status == "runnable"
     assert lookup_experiment("workspace/fixed_opening_v1", root=ROOT).status == "runnable"
     assert lookup_experiment("workspace/perspective_simulation_v1", root=ROOT).status == "runnable"
+    assert lookup_experiment("workspace/hiddenbench", root=ROOT).status == "runnable"
+    assert lookup_experiment("workspace/ncp_exploretom", root=ROOT).status == "runnable"
+    assert lookup_experiment("workspace/avalon", root=ROOT).status == "runnable"
     assert lookup_experiment("baselines/external_methods", root=ROOT).status == "runnable"
     covered_phases = {p for rec in records for p in rec.legacy_phases}
     assert covered_phases == set(range(1, 18))
