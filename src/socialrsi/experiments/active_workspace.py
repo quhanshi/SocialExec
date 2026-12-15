@@ -23,6 +23,7 @@ RUNS = ROOT / "runs/active_workspace"
 ARMS = {"U00": "direct", "U01": "", "U08": "CREA", "U09": "REA",
         "U10": "CEA", "U06": "CRA", "U07": "CRE", "U11": "CREA"}
 PILOT_LIMITS = {"per_arm": 0.25, "pooled_draft": 0.15, "min_episodes": 2}
+CHAT_POLICY = replace(base.DEFAULT_CHAT_POLICY, max_tokens_per_call=8192)
 
 
 class PilotProtocolError(ValueError):
@@ -87,6 +88,8 @@ class Study:
             "experiment_id": EXPERIMENT_ID, "run_id": self.folder.name, "run_dir": str(self.folder),
             "episodes": len(self.tasks), "openings": len(self.refs), "pilot": len(self.first),
             "pilot_limits": PILOT_LIMITS,
+            "max_tokens_per_call": CHAT_POLICY.max_tokens_per_call,
+            "max_total_tokens_per_turn": CHAT_POLICY.max_total_tokens_per_turn,
             "scenarios": len(self.design["scenarios"]), "seeds": sorted({t.seed for t in self.tasks}),
             "model": self.tasks[0].model, "reasoning_effort": self.tasks[0].reasoning_effort,
             "arms": Counter(t.arm for t in self.tasks), "dimensions": Counter(t.dimension for t in self.tasks),
@@ -95,9 +98,11 @@ class Study:
         }
 
     def check(self):
-        frozen = base.preview(self.tasks, fixed_openings=True, opening_source_root=ROOT / "phase17/runs")
+        frozen = base.preview(self.tasks, fixed_openings=True, opening_source_root=ROOT / "phase17/runs",
+                              chat_budget_policy=CHAT_POLICY)
         self.freeze(frozen, self.tasks, self.folder)
-        return base.check_openings_offline(self.tasks, opening_source_root=ROOT / "phase17/runs", study=self)
+        return base.check_openings_offline(self.tasks, opening_source_root=ROOT / "phase17/runs",
+                                           chat_budget_policy=CHAT_POLICY, study=self)
 
     def validated(self, pilot=False):
         expected = {t.record_key: t for t in self.tasks}
@@ -127,6 +132,8 @@ class Study:
                     if (turn["round"] != messages[i]["round"] or b["model_calls"] > 6 or b["private_steps"] > 6
                             or b["tool_calls"] > 12 or b["subcalls"] > 2 or b["total_tokens"] > 65536):
                         raise ValueError(f"Invalid turn or budget: {key}")
+                    if any(c["output_tokens"] > CHAT_POLICY.max_tokens_per_call for c in turn["call_records"]):
+                        raise ValueError(f"Invalid per-call output budget: {key}")
                     if active:
                         trace = active[i]
                         if trace["sent"] != 1 or trace["round"] != turn["round"]:
@@ -182,11 +189,31 @@ class Study:
         return GatedScheduler(**kwargs)
 
 
+def review_counts(trace):
+    """A public rescue without a candidate is not a revision, even for older traces."""
+    events = trace["events"]
+    valid = (bool(trace["draft"].strip() and trace["public"].strip())
+             and trace["public"] != "(no message)"
+             and not any(e["kind"] in ("invalid_review", "missing_draft") or
+                         (e["kind"] == "context_dropped" and e.get("phase") == "candidate")
+                         for e in events))
+    return Counter(review_turns=1, effective_reviews=int(valid),
+                   changed=int(valid and trace["public"].strip() != trace["draft"].strip()),
+                   reported_use=int(valid and bool(trace["used"])))
+
+
+def review_rates(counts):
+    valid = counts["effective_reviews"]
+    return {"effective_review_rate": valid / counts["review_turns"] if counts["review_turns"] else None,
+            "change_rate": counts["changed"] / valid if valid else None}
+
+
 def pilot_report(rows):
     """Measure protocol health only. Missing optional notes/scripts never block admission."""
     totals = {arm: Counter() for arm in (*ARMS, "pooled_draft")}
     affected = {arm: Counter() for arm in totals}
     events = {arm: Counter() for arm in ARMS}
+    reviews = {group: Counter() for group in totals if group != "U00"}
     failures = []
     for record, private, transcript in rows.values():
         arm = record["arm"]
@@ -200,6 +227,9 @@ def pilot_report(rows):
             if arm == "U00":
                 continue
             trace = private["active_turns"][i]
+            counts = review_counts(trace)
+            reviews[arm].update(counts)
+            reviews["pooled_draft"].update(counts)
             kinds = Counter(e["kind"] for e in trace["events"])
             events[arm].update(kinds)
             for e in trace["events"]:
@@ -227,6 +257,9 @@ def pilot_report(rows):
         if group != "U00":
             rates["draft_success"] = 1 - rates["missing_draft"]
             rates["review_success"] = 1 - rates["invalid_review"]
+            # Descriptive metrics only. Never gate on whether the model changed its mind.
+            counts.update(reviews[group])
+            rates.update(review_rates(counts))
         metrics[group] = dict(counts=counts, rates=rates, affected_episodes=affected[group])
     return dict(verified=len(rows), ok=not failures, failures=sorted(set(failures)),
                 limits=PILOT_LIMITS, metrics=metrics, events=events)
@@ -271,9 +304,17 @@ def summarize(study):
             total["truncations"] += sum(c["finish_reason"] in ("length", "max_tokens") for c in t["call_records"])
         for trace in private.get("active_turns", []):
             total.update(ev["kind"] for ev in trace["events"])
-            total.update(changed=int(trace["changed"]), reported_use=int(bool(trace["used"])))
+            total.update(review_counts(trace))
+            for event in trace["events"]:
+                if event["kind"] == "delivered":
+                    total["note_delivered" if event.get("version") else "receipt_delivered"] += 1
+                elif event["kind"] in ("registered", "note_saved"):
+                    total[f'{event["kind"]}_{event["source"]}'] += 1
         total["empty"] += sum(not (m.get("text") or "").strip() or m["text"] == "(no message)"
                               for m in transcript["messages"] if m["kind"] == "evaluated")
+    for arm, total in totals.items():
+        if arm != "U00":
+            totals[arm] = {**total, **review_rates(total)}
     comparisons = {}
     for a, b in [("U08", arm) for arm in ARMS if arm != "U08"] + [("U01", "U00")]:
         diff = {s: [outcomes[a, s, i] - outcomes[b, s, i] for i in (0, 1)] for s in study.design["scenarios"]}
@@ -304,7 +345,7 @@ def smoke(study):
         ws = base.DualWorkspace("chat_exec", image="disabled-smoke")
         scope = base.EpisodeScope(model="offline", episode_id="smoke", version="manipulation",
                                   addendum="", workspace=ws, native_runner=None, usage_log=None,
-                                  chat_budget_policy=base.DEFAULT_CHAT_POLICY)
+                                  chat_budget_policy=CHAT_POLICY, chat_output_cap=CHAT_POLICY.max_tokens_per_call)
         study.configure_scope(arm, scope)
         runner = scope.chat_turn_runner
         if (runner is None) != (arm == "U00"):
@@ -314,6 +355,8 @@ def smoke(study):
         replies = []
 
         def fake_call(model, system, messages, **kwargs):
+            if kwargs["max_tokens"] != CHAT_POLICY.max_tokens_per_call:
+                raise RuntimeError(f"Wrong model budget for {arm}")
             if ("with plain text and no tool calls" in system) != (arm == "U00") or (
                     (CHAT_INTERFACE in system) != (arm != "U00")):
                 raise RuntimeError(f"Unexpected chat interface in {arm}")
@@ -329,7 +372,7 @@ def smoke(study):
                 draft = {"draft": "private candidate"}
                 if rnd == 1:
                     draft.update(note={"id": "item", "intent": "private item"},
-                                 program={"script_path": "check.py", "inputs": ["messages"]})
+                                 program={"script_path": "check.py", "inputs": ["messages"], "trigger": "inputs_changed"})
                 replies.extend([json.dumps(draft), '{"public":"sent","reason":"private"}'])
             token = base.CURRENT.set(scope)
             try:
@@ -384,6 +427,7 @@ def dispatch(args):
         if not 1 <= args.concurrency <= args.max_concurrency or args.docker_concurrency < 1:
             raise ValueError("Invalid concurrency limits")
         result = base.execute(study.tasks, run_id=study.design["id"], runs_root=RUNS,
+                              chat_budget_policy=CHAT_POLICY,
                               fixed_openings=True, opening_source_root=ROOT / "phase17/runs",
                               max_balance_drop=args.max_balance_drop, concurrency=args.concurrency,
                               max_concurrency=args.max_concurrency, docker_concurrency=args.docker_concurrency,

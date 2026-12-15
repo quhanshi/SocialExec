@@ -4,7 +4,7 @@
 
 **运行器已实现，尚未启动正式实验。** 使用[独立入口](../../src/socialrsi/experiments/active_workspace.py)和[工作区协议](../../src/socialrsi/agents/active_workspace.py)。本机未找到原独立开发包，依据本文名单重建[设计](../../experiments/active_workspace/design.json)及[排程](../../experiments/active_workspace/schedule.csv)，各区组轮换起始组。36 条[开场引用](../../experiments/active_workspace/opening_refs.json)取自上一轮正式清单。分支顺序未与外部包逐行比对。以下命令均在仓库根目录的 PowerShell 中运行。
 
-**首批 288 局。** 四个机制分别开关。修正草稿提示、回读判定与首批检查后使用新运行编号 `aw_chat_screen288_v3`，沿用 v2 的场景、开场、组别和排程。旧目录独立保留，不能把 v2 结果复制到 v3 续跑。仅通过 `run` 启动计费任务，无自动追加批次。
+**首批 288 局。** 四个机制分别开关。本次使用新运行编号 `aw_chat_screen288_v4`，沿用 v3 的场景、开场、组别、排程和首批检查阈值。v3 已在 32 局后暂停，仅作技术诊断。v4 从头运行，不能混用旧记录。仅通过 `run` 启动计费任务，无自动追加批次。
 
 ## 1　规模与实验边界
 
@@ -71,7 +71,7 @@ C 为主动记录，R 为主动回读，E 为已注册程序的自动运行，A 
 
 U08 分别减 U09、U10、U06、U07，得到其他机制都开启时各组件的条件增益。U08 减 U11 检验整体调度策略。删减后的设计未单独估算持久化、单独的回读周期或 E 与 A 的完整交互。不能把各项差值相加解释总效果。
 
-**预算和可见性**　使用原配置 deepseek-v4.1-flash-1017 low，同样的伙伴及评判模型。每己方轮上限沿用 strict_tool_v2，6 次模型调用、6 个私有步骤、12 次工具调用、2 次子调用、单次输出 4,096 token、全轮 65,536 token。若底层循环更严，在匹配组中保持一致并记录。自动执行、注入、重试全部计入本轮预算，预留公开发言。相同上限不保证真实成本相同，需报告实际用量。
+**预算和可见性**　使用原配置 deepseek-v4.1-flash-1017 low，同样的伙伴及评判模型。每己方轮上限沿用 strict_tool_v2，6 次模型调用、6 个私有步骤、12 次工具调用、2 次子调用、八组被测席位单次输出上限 8,192 token（包括思考）、全轮 65,536 token。若底层循环更严，在匹配组中保持一致并记录。自动执行、注入、重试全部计入本轮预算，预留公开发言。相同上限不保证真实成本相同，需报告实际用量。
 
 ## 3　统一交互流程
 
@@ -91,15 +91,39 @@ U08 分别减 U09、U10、U06、U07，得到其他机制都开启时各组件的
 - **A** 每次公开行动前都有一次检查机会，重要事项优先。只检验模型自己的条件，不编码题目答案。反馈预算可先设每轮最多 2 项、合计 384 输入 token，超限按到期、优先级、最近变化、稳定 ID 排序并记录未送达。排程标记逾期，不能将被挤掉的记录记为已送达。不得回灌原始 reasoning。
 - **公平性** U11 用相同字段、输出和执行预算，保持相同的候选行动检查能力，只切换周期与动态调度。若 U09 无自主笔记或 E 无登记，按原分组保留。同步报告触发覆盖率与实际成本，不能剔除未用工具的局。若自动执行鲜有发生，不据此推断程序无效。
 
-## 4　运行器改造与单次启动
+## 4　v4 运行协议与命令
+
+**调用分配**　七个草稿组每轮最多用 4 次模型调用探索工具。提前返回草稿时直接复核。若最后一次仍要求工具，或已耗尽 12 次工具额度，则关闭工具，单独生成草稿，再复核一次。工具阶段为两个收尾请求预留调用和上下文预算。整轮仍以 65,536 token 为限，临近上限时单次额度可能缩小。U00 保留直接发言流程，历史基线入口的默认预算不变。
+
+**阶段隔离**　复核使用单独的系统提示和原始可见消息。候选文本、当轮已见反馈、当轮笔记更新和有限的主动读取或计算结果作为数据传入。复核不继承草稿指令、工具定义、调用历史或原始思考。若模型在复核时继续调用工具，丢弃该请求并按复核失败处理。
+
+**笔记登记**　通过 `private_write` 成功写入的结构化 JSON 笔记与草稿 `note` 共用登记逻辑。推荐给每个 ID 使用独立的 `.json` 文件，内容示例如下。
+
+```json
+{"id":"item","intent":"verify the remaining constraint","source":"m1","review_after":1,"status":"open"}
+```
+
+文件内的 ID 决定事项，写入的实际路径和内容哈希决定版本。手动写入时提供 ID、非空意图和 1 到 100 的整数期限。以 `aw_` 开头的 JSON 笔记和草稿字段允许省略期限，默认下一次己方行动。解决或撤销时提供原 ID 及 `resolved` 或 `revoked`。同一版本重复登记不重置期限，覆盖文件会使旧版本失效。只在 R 开启时自动回读。普通文件、失败写入和无效记录不会新增提醒。
+
+**脚本登记**　先写入本局自己的脚本，再调用 `private_register_check` 或填写草稿 `program`。两条路径都要指定已存在的私有脚本、输入和触发条件。例如在行动前检验候选消息时使用以下参数。
+
+```json
+{"script_path":"check.py","inputs":["draft","messages"],"trigger":"before_send","max_interval":2}
+```
+
+输入含 `draft` 时须用 `before_send`，仅在 A 与 E 同开时运行。其他输入用 `inputs_changed` 做轮初检查，可声明新增消息或私有文件。U11 仍按固定周期调度。仅写入脚本不会自动执行。E 关闭时仍可登记和手动运行。登记工具和自动执行各自计入工具预算。
+
+**统计口径**　`pilot_check.json` 和 `summary.json` 记录有效复核轮数及修改次数。`effective_review_rate` 的分母为全部草稿组行动轮，分子要求候选已送入复核且返回有效公开消息。`change_rate` 的分母为有效复核轮数，分子为其中公开文本与候选不一致的轮数。无有效复核时修改率为 `null`。补发、复核失败退回草稿和空发言均不计为修改。指标不参与按胜负筛选。
 
 **离线校验**　使用已安装项目依赖的环境、固定 CI 检出和本机 phase17 轨迹。逐分支重放至首次决策并阻止所有模型请求。
 
 ```powershell
-uv run --no-sync python -X utf8 -m socialrsi info workspace/active_workspace
-uv run --no-sync python -X utf8 -m socialrsi active-workspace preview
-uv run --no-sync python -X utf8 -m socialrsi active-workspace check
-uv run --no-sync python -X utf8 -m socialrsi active-workspace smoke
+foreach ($step in 'preview','check','smoke') {
+    uv run --no-sync python -X utf8 -m socialrsi active-workspace $step
+    if ($LASTEXITCODE -ne 0) { throw "检查失败 $step" }
+}
+docker image inspect socialexec-ci:py312 --format '{{.Id}}'
+if ($LASTEXITCODE -ne 0) { throw "请检查 Docker 和 CI 镜像" }
 ```
 
 `preview` 展示排程和首批阈值，`check` 应输出 288 个分支、36 个开场及 0 次 API 调用。`smoke` 通过正式聊天入口检查八组提示和交互流程，使用合成回复及模拟沙箱回执，不检查本机 Docker。正式启动需要既有网关、余额查询配置和本机 Docker 镜像 `socialexec-ci:py312`。在新的命令进程中运行，按账户余额单位填写本批允许的累计下降上限。普通中断后以相同上限重复执行即可恢复。余额按轮询检查，在途请求可能产生额外开销。
@@ -109,7 +133,7 @@ $cap = Read-Host "本批累计余额下降上限"
 uv run --no-sync python -X utf8 -m socialrsi active-workspace run --max-balance-drop $cap
 ```
 
-默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。输出位于 `runs/active_workspace/aw_chat_screen288_v3/`。
+默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。输出位于 `runs/active_workspace/aw_chat_screen288_v4/`。
 
 **首批放行条件**　前 32 局通过完整性检查后，程序将技术指标、各组事件计数和暂停原因写入 `pilot_check.json`。各项异常按己方行动轮计数，同一轮内多次截断只计一次。以下阈值是本次实验的工程保护设置，随运行清单冻结。
 
@@ -127,7 +151,7 @@ uv run --no-sync python -X utf8 -m socialrsi active-workspace summary
 
 `summary.json` 包含分组使用量、八项配对及组件复核表。先标 `review_before.json`，冻结后再看 `review_actions.json`，最后经 `review_private_key.json` 定位私有轨迹。草稿变化和模型自报使用不算有效修正，需盲审发现新问题、落实原计划、反馈后改变策略及误改。盲标文件和轨迹均仅供本地研究。
 
-**实现约定**　草稿组可自主提交结构化 note 和 program。只有结构化记录参与自动回读，普通文件仍可手动读写。每局一次只保留最近登记的一个脚本，按内容哈希绑定。自动沙箱仅挂载该脚本和声明的输入映射 `input.json`，丢弃文件改动。声明 draft 依赖的程序只在 A 与 E 同开时检查候选行动。自动反馈每轮最多两条，按 384 个 UTF-8 字节保守限量。复核输出无法解析时只取有效草稿的公开候选文本，无有效候选则留空并记录。U00 沿用原直接发言协议。
+**沙箱与反馈**　每局一次只保留最近登记的一个脚本，按内容哈希绑定。自动沙箱仅挂载该脚本和声明的输入映射 `input.json`，丢弃文件改动。声明 draft 依赖的程序只在 A 与 E 同开时检查候选行动。自动反馈每轮最多两条，按 384 个 UTF-8 字节保守限量。复核输出无法解析时只取有效草稿的公开候选文本，无有效候选则留空并记录。U00 沿用原直接发言协议。
 
 1. **实现独立入口。** 读取 `design.json` 和 `schedule.csv`，复用既有预算、冻结开场、并发、断点与轨迹机制。以排程的 288 行为唯一任务白名单。配置中的 social60 仅指原始场景来源，不得自动扩展为全部场景。不得修改既有实验的组别含义或覆盖历史运行目录。
 2. **核对开场。** `opening_refs.json` 为保留旧冻结清单顺序的 36 条引用。区分旧全量摘要与子集摘要。开场正文取自本机 `phase17/runs` 中的 `p17_next408_v1`、`p17_social60_s12_v1`。先离线核对每条哈希并逐分支重放至第一决策。采样依据、场景用途、脚本判定、裁判、未来消息、其他席位私有内容及历史推理均不可进入在线决策。

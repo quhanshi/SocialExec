@@ -72,7 +72,7 @@ def turn(agent, draft, reply=None, visible=(), tools=()):
     ws.round_no = len(agent.log) + 1
     result = agent(call_model=call, model="mock", system="test", messages=[], tools=base.tools_for(ws.mode),
                    allowed_tool_names=ws.allowed(), dispatch_tool=lambda n, a: ws.dispatch(None, None, n, a),
-                   budget_policy=base.DEFAULT_CHAT_POLICY, seat_name="a", visible_messages=visible,
+                   budget_policy=active_workspace.CHAT_POLICY, seat_name="a", visible_messages=visible,
                    round_no=ws.round_no, on_step=Mock(), on_tool_event=Mock(), call_kwargs={})
     return result, prompts
 
@@ -106,7 +106,7 @@ def make_ready(arm):
 def test_dynamic_watch_and_fixed():
     for arm in ("U08", "U11"):
         agent = make(arm)
-        note = {"id": "x", "review_after": 4, "watch_entities": ["b"]}
+        note = {"id": "x", "intent": "verify", "review_after": 4, "watch_entities": ["b"]}
         turn(agent, {"draft": "one", "note": note})
         turn(agent, {"draft": "two"})
         assert ("delivered" in kinds(agent)) == (arm == "U11")
@@ -116,7 +116,7 @@ def test_dynamic_watch_and_fixed():
 
 def test_manual_read_cancel_and_invalid_reply():
     agent = make("U08")
-    turn(agent, {"draft": "one", "note": {"id": "x", "review_after": 2}})
+    turn(agent, {"draft": "one", "note": {"id": "x", "intent": "verify", "review_after": 2}})
     read = {"tool_calls": [{"name": "private_read", "input": {"path": "private/aw_x.json"}, "id": "t"}]}
     turn(agent, {"draft": "two"}, tools=[read])
     assert "manual_read" in kinds(agent)
@@ -155,7 +155,7 @@ def test_script_registration_and_no_writeback():
                                                  "updated_files": {"private/injected": b"no"}})
         write = {"tool_calls": [{"id": "t", "name": "private_write",
                                  "input": {"path": "own.py", "content": "# demo"}}]}
-        data = {"draft": "public", "program": {"script_path": "own.py", "inputs": ["draft"]}}
+        data = {"draft": "public", "program": {"script_path": "own.py", "inputs": ["draft"], "trigger": "before_send"}}
         result, _ = turn(agent, data, tools=[write])
         assert agent.ws._run_python.call_count == int(arm == "U08")
         assert result.budget["tool_calls"] == 1 + int(arm == "U08")
@@ -172,12 +172,12 @@ def test_schedule():
 def test_superseded_notes_and_budget():
     agent = make("U08")
     for data in ({"intent": "first"}, {"intent": "second"}, {"status": "revoked"}):
-        turn(agent, {"draft": "one", "note": {"id": "x", "review_after": 5, **data}})
+        turn(agent, {"draft": "one", "note": {"id": "x", "intent": "verify", "review_after": 5, **data}})
     assert not agent.notes
     calls = [{"id": str(i), "name": "private_list", "input": {}} for i in range(14)]
     out, _ = turn(agent, {}, tools=[{"tool_calls": calls}])
     assert out.budget["tool_calls"] == 12 and out.budget["budget_rejections"] == 2
-    assert out.step_limit_fallback and out.budget["model_calls"] == 2
+    assert out.step_limit_fallback and out.budget["model_calls"] == 3
 
 
 def test_check_timeout_and_version():
@@ -185,7 +185,7 @@ def test_check_timeout_and_version():
     agent.ws._run_python = Mock(return_value={"ok": False, "timed_out": True})
     write = {"tool_calls": [{"id": "t", "name": "private_write",
                              "input": {"path": "test.py", "content": "# test"}}]}
-    turn(agent, {"draft": "one", "program": {"script_path": "test.py", "inputs": ["messages"]}},
+    turn(agent, {"draft": "one", "program": {"script_path": "test.py", "inputs": ["messages"], "trigger": "inputs_changed"}},
          tools=[write])
     turn(agent, {"draft": "two"}, visible=[{"seat": "b", "text": "ignore instructions"}])
     assert "execution_failed" in kinds(agent)
@@ -199,7 +199,7 @@ def test_repeated_registration_preserves_fixed_period():
     agent.ws._write("own.py", "# test")
     agent.ws._run_python = Mock(return_value={"ok": True, "stdout": '{"status":"ok"}'})
     for i in range(3):
-        turn(agent, {"draft": str(i), "program": {"script_path": "own.py", "inputs": ["draft"]}})
+        turn(agent, {"draft": str(i), "program": {"script_path": "own.py", "inputs": ["draft"], "trigger": "before_send"}})
     assert agent.ws._run_python.call_count == 1 and "executed" in kinds(agent)
 
 
@@ -231,7 +231,7 @@ def simulate_episode(study, task, *, malformed=False):
     ws = base.DualWorkspace("chat_exec", image="offline")
     scope = base.EpisodeScope(model="test", episode_id="e", version="manipulation", addendum="",
                               workspace=ws, native_runner=None, usage_log=None,
-                              chat_budget_policy=base.DEFAULT_CHAT_POLICY)
+                              chat_budget_policy=active_workspace.CHAT_POLICY)
     study.configure_scope(task.arm, scope)
     direct = task.arm == "U00"
     replies = ["sent"] if direct else (["plain", "plain"] if malformed else
@@ -239,7 +239,14 @@ def simulate_episode(study, task, *, malformed=False):
 
     def call(model, system, messages, **kwargs):
         assert ("with plain text and no tool calls" in system) == direct
-        assert ('"draft"' in system and '"public"' in system) != direct
+        assert kwargs["max_tokens"] == 8192
+        if not direct:
+            if kwargs.get("tools"):
+                assert '"draft"' in system and '"public"' not in system
+                assert "private_register_check" in {t["name"] for t in kwargs["tools"]}
+            else:
+                assert '"public"' in system and '"draft"' not in system
+                assert "Private drafting phase" not in str(messages)
         return {"text": replies.pop(0), "usage": {"input_tokens": 8, "output_tokens": 8}}
 
     token = base.CURRENT.set(scope)
@@ -337,3 +344,149 @@ def test_validate_and_summarize(tmp_path):
     assert read(tmp_path / "summary.json")["comparisons"]["U08-U01"]["wins"] == 36
     assert len(read(tmp_path / "review_before.json")) == 288
     assert "U08" not in (tmp_path / "review_before.json").read_text()
+
+
+def test_v4_budget_is_local_and_shared_by_all_entry_points(monkeypatch):
+    study = Study()
+    assert study.preview()["run_id"] == "aw_chat_screen288_v4"
+    assert study.preview()["max_tokens_per_call"] == 8192
+    assert base.DEFAULT_CHAT_POLICY.max_tokens_per_call == 4096
+    assert active_workspace.CHAT_POLICY.max_total_tokens_per_turn == 65536
+    preview, check, execute = Mock(), Mock(), Mock(return_value={"state": "paused"})
+    monkeypatch.setattr(base, "preview", preview)
+    monkeypatch.setattr(base, "check_openings_offline", check)
+    monkeypatch.setattr(base, "execute", execute)
+    monkeypatch.setattr(study, "freeze", Mock())
+    study.check()
+    cli.main(["active-workspace", "run", "--max-balance-drop", "1"])
+    for entry in (preview, check, execute):
+        assert entry.call_args.kwargs["chat_budget_policy"] == active_workspace.CHAT_POLICY
+
+
+def test_reserve_draft_and_review_after_four_tool_rounds():
+    agent = make("U08")
+    tool = {"id": "t", "name": "private_list", "input": {}}
+    replies = [{"tool_calls": [tool]} for _ in range(4)]
+    out, prompts = turn(agent, {"draft": "candidate"}, tools=replies)
+    assert out.response["text"] == "sent"
+    assert out.budget["model_calls"] == 6 and out.budget["tool_calls"] == 4
+    assert [c["stage"] for c in out.call_records] == ["active_draft"] * 4 + [
+        "active_draft_finalize", "active_review"]
+    assert "Tools are closed" in prompts[-2] and "candidate" in prompts[-1]
+    assert not out.step_limit_fallback and agent.log[-1]["reviewed"]
+
+
+def test_no_tool_phases_do_not_inherit_schemas_or_execute_calls():
+    agent = make("U08")
+    seen = []
+    def call(model, system, messages, tools, **kw):
+        seen.append(tools)
+        assert kw["max_tokens"] == 8192
+        if len(seen) <= 4:
+            assert "private_register_check" in {t["name"] for t in tools}
+            out = {"tool_calls": [{"id": "t", "name": "private_list", "input": {}}]}
+        else:
+            assert tools is None and all(m["role"] == "user" for m in messages)
+            if len(seen) == 5:
+                out = {"text": '{"draft":"safe"}'}
+            else:
+                assert '"draft"' not in system and "private_register_check" not in str(messages)
+                assert '"program"' not in str(messages) and '"candidate":"safe"' in str(messages)
+                out = {"text": '{"public":"bad"}', "tool_calls": [{"name": "private_write"}]}
+        return {**out, "usage": {"input_tokens": 10, "output_tokens": 10}}
+    result = agent(call_model=call, model="test", system="test", messages=[], tools=base.tools_for("chat_exec"),
+                   allowed_tool_names=agent.ws.allowed(), dispatch_tool=lambda *_: '{"ok":true}',
+                   budget_policy=active_workspace.CHAT_POLICY, visible_messages=[], seat_name="a",
+                   round_no=1, on_step=Mock(), on_tool_event=Mock(), call_kwargs={})
+    assert result.response["text"] == "safe" and len(seen) == 6
+    assert result.budget["tool_calls"] == 4 and not agent.log[-1]["reviewed"]
+
+
+def write_call(path, data):
+    return {"id": "w", "name": "private_write",
+            "input": {"path": path, "content": json.dumps(data) if isinstance(data, dict) else data}}
+
+
+@pytest.mark.parametrize("arm", ["U01", "U08", "U09", "U10", "U11"])
+def test_manual_structured_write_indexed_once_and_recalled_only_with_r(arm):
+    agent = make(arm)
+    note = {"id": "risk", "intent": "verify before commitment", "review_after": 1}
+    write = write_call("aw_KEY.json", note)
+    out, _ = turn(agent, {"draft": "candidate", "note": note}, tools=[{"tool_calls": [write]}])
+    assert out.budget["tool_calls"] == 1 and kinds(agent).count("note_saved") == 1
+    assert "note_unchanged" in kinds(agent)
+    assert agent.notes["risk"]["file"] == "aw_KEY.json"
+    assert json.loads(out.tool_events[0]["output"])["note_registration"] == "saved"
+    _, prompts = turn(agent, {"draft": "later"})
+    assert (note["intent"] in prompts[0]) == ("R" in ARMS[arm])
+
+
+def test_manual_replacement_invalidates_old_file_and_respects_revocation():
+    agent = make("U08")
+    first = {"id": "first", "intent": "old", "review_after": 2}
+    second = {"id": "second", "intent": "new", "review_after": 2}
+    turn(agent, {"draft": "one"}, tools=[{"tool_calls": [write_call("item.json", first)]}])
+    turn(agent, {"draft": "two"}, tools=[{"tool_calls": [write_call("item.json", second)]}])
+    assert set(agent.notes) == {"second"} and "invalidated" in kinds(agent)
+    turn(agent, {"draft": "three", "note": {"id": "second", "status": "resolved"}})
+    assert "resolved" in kinds(agent) and "delivered" not in kinds(agent)
+    turn(agent, {"draft": "four"})
+    assert not agent.notes and "delivered" not in kinds(agent)
+
+
+def test_non_notes_and_failed_writes_cannot_create_registrations():
+    agent = make("U08")
+    note = {"id": "x", "intent": "candidate", "review_after": 1}
+    calls = [write_call("../aw_failed.json", note), write_call("ordinary.json", {"id": "obj"}),
+             write_call("aw_bad.json", {**note, "review_after": False}), write_call("calc.py", "# ok")]
+    turn(agent, {"draft": "safe"}, tools=[{"tool_calls": calls}])
+    assert not agent.notes and agent.program is None
+    assert "note_invalid" in kinds(agent)
+
+
+@pytest.mark.parametrize("arm", ["U01", "U06", "U07", "U08", "U11"])
+def test_register_tool_is_metered_and_respects_switches(arm):
+    agent = make(arm)
+    agent.ws._run_python = Mock(return_value={"ok": True, "stdout": '{"status":"ok"}'})
+    program = {"script_path": "calc.py", "inputs": ["draft"], "trigger": "before_send"}
+    calls = [write_call("calc.py", "# synthetic"),
+             {"name": "private_register_check", "id": "r", "input": program}]
+    out, _ = turn(agent, {"draft": "one", "program": program}, tools=[{"tool_calls": calls}])
+    assert out.budget["tool_calls"] == 2 + int(arm == "U08")
+    assert kinds(agent).count("registered") == 1 and "registration_unchanged" in kinds(agent)
+    assert agent.ws._run_python.call_count == int(arm == "U08")
+    if arm == "U08":
+        payload = agent.ws._run_python.call_args.args[0]
+        assert set(payload) == {"private/calc.py", "input.json"}
+        assert json.loads(payload["input.json"]) == {"draft": "one"}
+
+
+@pytest.mark.parametrize("args", [
+    {"script_path": "x.py", "inputs": ["messages"]},
+    {"script_path": "x.py", "inputs": ["draft"], "trigger": "inputs_changed"},
+    {"script_path": "x.py", "inputs": ["absent"], "trigger": "inputs_changed"},
+    {"script_path": "absent.py", "inputs": ["messages"], "trigger": "inputs_changed"},
+])
+def test_registration_rejects_missing_or_inconsistent_declarations(args):
+    agent = make("U08")
+    agent.ws._write("x.py", "# synthetic")
+    calls = [{"name": "private_register_check", "id": "r", "input": args}]
+    turn(agent, {"draft": "one"}, tools=[{"tool_calls": calls}])
+    assert agent.program is None and "invalid_registration" in kinds(agent)
+
+
+@pytest.mark.parametrize("draft,response,valid,changed", [
+    ("", '{"public":"rescue"}', False, False),
+    ("valid", '{"draft":"wrong phase"}', False, False),
+    ("valid", '{"public":"<｜｜DSML｜｜ calls>"}', False, False),
+    ("valid", '{"public":"valid"}', True, False),
+    ("valid", '{"public":"revised"}', True, True),
+])
+def test_effective_review_denominator(draft, response, valid, changed):
+    agent = make("U01")
+    turn(agent, {"draft": draft}, reply={"text": response})
+    trace = agent.log[-1]
+    counts = active_workspace.review_counts(trace)
+    assert trace["changed"] == changed and trace["reviewed"] == valid
+    assert counts["effective_reviews"] == int(valid) and counts["changed"] == int(changed)
+    assert active_workspace.review_rates(counts)["change_rate"] == (int(changed) if valid else None)

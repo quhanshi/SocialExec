@@ -355,6 +355,8 @@ def check_openings_offline(
             )
             if study is not None:
                 study.configure_scope(task.arm, scope)
+                if scope.chat_turn_runner is not None:
+                    expected["tools"] = [t["name"] for t in scope.chat_turn_runner.tool_definitions(tools_for(mode))]
             token = CURRENT.set(scope)
             try:
                 run(source_dir(root, task.path), task.version, task.model, ["ext-partner"], seed=task.seed, out_dir=None)
