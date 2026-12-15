@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
-from socialrsi.agents.active_workspace import ActiveTurn
+from socialrsi.agents.active_workspace import CHAT_INTERFACE, ActiveTurn
 from socialrsi.experiments import external_baselines as base
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
 from socialrsi.runtime.storage import save_snapshot
@@ -22,6 +22,11 @@ PLAN = ROOT / "experiments/active_workspace"
 RUNS = ROOT / "runs/active_workspace"
 ARMS = {"U00": "direct", "U01": "", "U08": "CREA", "U09": "REA",
         "U10": "CEA", "U06": "CRA", "U07": "CRE", "U11": "CREA"}
+PILOT_LIMITS = {"per_arm": 0.25, "pooled_draft": 0.15, "min_episodes": 2}
+
+
+class PilotProtocolError(ValueError):
+    """Valid episode records show a systematic protocol failure."""
 
 
 def read(path):
@@ -63,11 +68,15 @@ class Study:
     def runner(self, arm, workspace):
         return None if arm == "U00" else ActiveTurn(workspace, ARMS[arm], arm == self.design["fixed"])
 
+    def configure_scope(self, arm, scope):
+        scope.chat_turn_runner = self.runner(arm, scope.workspace)
+        scope.chat_interface = CHAT_INTERFACE if scope.chat_turn_runner else None
+
     def freeze(self, frozen, tasks, run_dir):
         refs = {(r["scenario"], r["seed"]): (r["source"], r["sha256"]) for r in frozen["opening_sources"]}
         if refs != self.refs or tasks != self.tasks or run_dir != self.folder.resolve():
             raise ValueError("Opening hashes, run path or task whitelist changed")
-        frozen.update(experiment_id=EXPERIMENT_ID, use_skill=True, design=self.design,
+        frozen.update(experiment_id=EXPERIMENT_ID, use_skill=True, design=self.design, pilot_limits=PILOT_LIMITS,
                       arm_config={k: dict(workspace_mode="chat_exec", use_skill=True, flags=v,
                                           fixed=k == "U11") for k, v in ARMS.items()})
         for path in (Path(__file__).resolve(), PLAN / "design.json", PLAN / "opening_refs.json", PLAN / "schedule.csv"):
@@ -77,6 +86,7 @@ class Study:
         return {
             "experiment_id": EXPERIMENT_ID, "run_id": self.folder.name, "run_dir": str(self.folder),
             "episodes": len(self.tasks), "openings": len(self.refs), "pilot": len(self.first),
+            "pilot_limits": PILOT_LIMITS,
             "scenarios": len(self.design["scenarios"]), "seeds": sorted({t.seed for t in self.tasks}),
             "model": self.tasks[0].model, "reasoning_effort": self.tasks[0].reasoning_effort,
             "arms": Counter(t.arm for t in self.tasks), "dimensions": Counter(t.dimension for t in self.tasks),
@@ -125,14 +135,20 @@ class Study:
                             raise ValueError("Published text differs from reviewed text")
                         for event in trace["events"]:
                             kind = event["kind"]
-                            component = {"executed": "E", "capture": "C", "due": "R"}.get(kind)
+                            component = {"executed": "E", "capture": "C", "due": "R", "action_check": "A"}.get(kind)
                             if component and component not in ARMS[t.arm]:
                                 raise ValueError("Intervention in disabled arm")
-                            if event.get("phase") == "candidate" and "A" not in ARMS[t.arm]:
+                            if (event.get("phase") == "candidate" and kind != "context_dropped"
+                                    and "A" not in ARMS[t.arm]):
                                 raise ValueError("Candidate intervention without A")
                 rows[key] = (r, private, transcript)
         if rows.keys() != (self.first if pilot else expected.keys()):
             raise ValueError(f"Incomplete valid episodes: {len(rows)}")
+        if pilot:
+            report = pilot_report(rows)
+            save_snapshot(self.folder / "pilot_check.json", report)
+            if not report["ok"]:
+                raise PilotProtocolError("Pilot protocol failed. See pilot_check.json")
         return rows
 
     def scheduler(self, **kwargs):
@@ -145,8 +161,11 @@ class Study:
                 result = super().run_all(first, worker_fn, **options)
                 if result["completed_count"] != len(first) or result["stop_reason"]:
                     return result
-                study.validated(pilot=True)
-                save_snapshot(study.folder / "pilot_check.json", {"verified": 32})
+                try:
+                    study.validated(pilot=True)
+                except PilotProtocolError:
+                    result.update(stop_reason="pilot_protocol_failed", deferred_count=len(rest))
+                    return result
                 if not rest:
                     return result
                 progress = options.get("on_progress")
@@ -161,6 +180,56 @@ class Study:
                 return final
 
         return GatedScheduler(**kwargs)
+
+
+def pilot_report(rows):
+    """Measure protocol health only. Missing optional notes/scripts never block admission."""
+    totals = {arm: Counter() for arm in (*ARMS, "pooled_draft")}
+    affected = {arm: Counter() for arm in totals}
+    events = {arm: Counter() for arm in ARMS}
+    failures = []
+    for record, private, transcript in rows.values():
+        arm = record["arm"]
+        messages = [m for m in transcript["messages"] if m["kind"] == "evaluated"]
+        episode = Counter(episodes=1, turns=len(messages))
+        for i, (message, turn) in enumerate(zip(messages, private["turns"])):
+            episode["empty"] += (message["text"] or "").strip() in ("", "(no message)")
+            episode["fallback"] += bool(turn["budget"]["step_limit_fallback"])
+            episode["truncated"] += any(c["finish_reason"] in ("length", "max_tokens")
+                                        for c in turn["call_records"])
+            if arm == "U00":
+                continue
+            trace = private["active_turns"][i]
+            kinds = Counter(e["kind"] for e in trace["events"])
+            events[arm].update(kinds)
+            for e in trace["events"]:
+                if e["kind"] == "delivered":
+                    events[arm]["note_delivered" if e.get("version") else "receipt_delivered"] += 1
+            episode["missing_draft"] += bool(kinds["missing_draft"] or not trace["draft"].strip())
+            episode["invalid_review"] += bool(kinds["invalid_review"])
+            if i == 0 and "C" in ARMS[arm] and not kinds["capture"]:
+                failures.append(f"{arm}: missing first capture prompt")
+            if ("A" in ARMS[arm] and trace["draft"] and not kinds["action_check"]
+                    and not any(e["kind"] == "context_dropped" and e.get("phase") == "candidate"
+                                for e in trace["events"])):
+                failures.append(f"{arm}: missing action check")
+        for group in ((arm,) if arm == "U00" else (arm, "pooled_draft")):
+            totals[group].update(episode)
+            affected[group].update(k for k, n in episode.items() if n and k not in ("episodes", "turns"))
+
+    metrics = {}
+    for group, counts in totals.items():
+        limit = PILOT_LIMITS["pooled_draft" if group == "pooled_draft" else "per_arm"]
+        rates = {k: n / counts["turns"] for k, n in counts.items() if k not in ("episodes", "turns")}
+        for name, rate in rates.items():
+            if rate >= limit and affected[group][name] >= PILOT_LIMITS["min_episodes"]:
+                failures.append(f"{group}: {name} {counts[name]}/{counts['turns']}")
+        if group != "U00":
+            rates["draft_success"] = 1 - rates["missing_draft"]
+            rates["review_success"] = 1 - rates["invalid_review"]
+        metrics[group] = dict(counts=counts, rates=rates, affected_episodes=affected[group])
+    return dict(verified=len(rows), ok=not failures, failures=sorted(set(failures)),
+                limits=PILOT_LIMITS, metrics=metrics, events=events)
 
 
 def review_materials(folder, rows):
@@ -227,13 +296,17 @@ def summarize(study):
 
 def smoke(study):
     """Exercise the actual chat runners with synthetic replies and an in-memory Python receipt."""
-    from socialrsi.agents.tool_loop import run_private_chat_turn
+    from socialrsi.adapters.benchmarks.ci.dual_adapter import chat_call
     from socialrsi.agents.active_workspace import ACTION, CAPTURE
 
     checked = {}
     for arm, flags in ARMS.items():
         ws = base.DualWorkspace("chat_exec", image="disabled-smoke")
-        runner = study.runner(arm, ws)
+        scope = base.EpisodeScope(model="offline", episode_id="smoke", version="manipulation",
+                                  addendum="", workspace=ws, native_runner=None, usage_log=None,
+                                  chat_budget_policy=base.DEFAULT_CHAT_POLICY)
+        study.configure_scope(arm, scope)
+        runner = scope.chat_turn_runner
         if (runner is None) != (arm == "U00"):
             raise RuntimeError(f"Invalid direct chat routing for {arm}")
         ws._run_python = lambda *a, **kw: {"ok": True, "stdout": '{"status":"ok"}'}
@@ -241,6 +314,9 @@ def smoke(study):
         replies = []
 
         def fake_call(model, system, messages, **kwargs):
+            if ("with plain text and no tool calls" in system) != (arm == "U00") or (
+                    (CHAT_INTERFACE in system) != (arm != "U00")):
+                raise RuntimeError(f"Unexpected chat interface in {arm}")
             prompts.append(messages[-1]["content"])
             return {"text": replies.pop(0), "usage": {"input_tokens": 10, "output_tokens": 10}}
 
@@ -255,13 +331,14 @@ def smoke(study):
                     draft.update(note={"id": "item", "intent": "private item"},
                                  program={"script_path": "check.py", "inputs": ["messages"]})
                 replies.extend([json.dumps(draft), '{"public":"sent","reason":"private"}'])
-            out = (runner or run_private_chat_turn)(
-                call_model=fake_call, model="offline", system="synthetic", messages=[{"role":"user", "content":"test"}],
-                tools=base.tools_for(ws.mode), allowed_tool_names=ws.allowed(),
-                dispatch_tool=lambda name, args: ws.dispatch(None, None, name, args),
-                budget_policy=base.DEFAULT_CHAT_POLICY, seat_name="a", visible_messages=[],
-                round_no=rnd, on_step=lambda *_: None, on_tool_event=lambda *_: None, call_kwargs={})
-            if out.response["text"] != "sent" or replies:
+            token = base.CURRENT.set(scope)
+            try:
+                out = chat_call(fake_call, {"name": "a", "kind": "evaluated"}, rnd, 2, "offline",
+                                "synthetic", [{"role": "user", "content": "test"}],
+                                _history=[], tag="smoke/manipulation/a")
+            finally:
+                base.CURRENT.reset(token)
+            if out["text"] != "sent" or replies:
                 raise RuntimeError(f"Unexpected public message or call count in {arm}")
         if runner:
             observed = (CAPTURE in prompts[0], "private item" in prompts[2],
@@ -313,6 +390,9 @@ def dispatch(args):
                               max_tokens=args.max_tokens, show_progress=not args.no_progress, study=study)
         if result["state"] == "completed":
             result.update(summarize(study))
+        elif result.get("stop_reason") == "pilot_protocol_failed":
+            result["pilot_check"] = str(study.folder / "pilot_check.json")
+            result["failures"] = read(study.folder / "pilot_check.json")["failures"]
     else:
         raise ValueError(f"Unknown active workspace action: {args.action}")
     return result

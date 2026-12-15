@@ -10,6 +10,16 @@ from socialrsi.agents.registry import ToolBudgetExceededError
 from socialrsi.agents.tool_loop import ChatTurnOutcome, TurnBudgetTracker, _make_turn_helpers
 from socialrsi.workspace.errors import SandboxInfrastructureError, WorkspaceValidationError
 
+CHAT_INTERFACE = """Optional PRIVATE workspace: private_list, private_read and private_write maintain
+notes across turns in this episode. Write relative to private/ (e.g. notes.md), then read
+private/notes.md. private_run_python runs offline Python in /work. Use code or script_path
+relative to private/. Only private/ files persist on success.
+This turn has two private phases. During drafting you may call tools. When done, return
+one JSON object with a nonempty "draft" string. During review, return one JSON object
+with a nonempty "public" string and no tool calls. Follow the current phase's JSON schema
+without Markdown fences. Only put channel-ready text in draft and public. The harness
+sends one message, using draft only if review fails. Keep all other fields private."""
+
 DRAFT = """Private drafting phase. Use the normal private tools as needed, then return only JSON
 {"draft":"candidate public message","note":null,"program":null,"skip":""}.
 Optional note: {"id":"key","intent":"short action","source":"m1","condition":"valid if",
@@ -114,12 +124,27 @@ class ActiveTurn:
         self.notes[key] = dict(file=path, content=content, version=digest(content),
                                due=self.n + (1 if self.fixed else interval(data.get("review_after"), 1)),
                                watch=[x for x in watch if isinstance(x, str)] if isinstance(watch, list) else [],
-                               before=data.get("review_before") is True, created=self.n, read=False,
+                               before=data.get("review_before") is True, created=self.n, read=False, read_until=0,
                                priority=interval(data.get("priority"), 1),
                                summary={k: brief(data.get(k), 64) for k in ("intent", "condition", "source")})
         self.event("note_saved", id=key, version=digest(content))
         if not self.fixed:
             self.update_at = self.n + interval(data.get("next_update_in"))
+
+    def record_read(self, args, result):
+        # The workspace returns next_offset but the *starting* offset is in the request.
+        if not result.get("ok") or not isinstance(result.get("content"), str):
+            return
+        offset = args.get("offset", 0)
+        for key, note in self.notes.items():
+            if (note["read"] or result.get("path") != "private/" + note["file"]
+                    or result.get("sha256") != note["version"] or offset > note["read_until"]):
+                continue
+            end = offset + len(result["content"])
+            note["read_until"] = max(note["read_until"], end)
+            if result.get("next_offset") is None and end == len(note["content"].decode("utf-8")):
+                note["read"] = True
+                self.event("manual_read", id=key, version=note["version"])
 
     def register(self, data):
         path = data.get("script_path")
@@ -289,20 +314,14 @@ class ActiveTurn:
                     tracker.tool_calls += 1
                     raw = dispatch_tool(name, args)
                     if name == "private_read":
-                        read = parse(raw)
-                        for key, note in self.notes.items():
-                            if (read.get("ok") and read.get("path") == "private/" + note["file"]
-                                    and read.get("sha256") == note["version"] and not read.get("offset")
-                                    and not read.get("next_offset")):
-                                note["read"] = True
-                                self.event("manual_read", id=key, version=note["version"])
+                        self.record_read(args, parse(raw))
                 event = dict(kind="private_chat_tool", round=round_no, name=name, args=args,
                              tool_call_id=call["id"], output=raw)
                 events.append(event)
                 on_tool_event(event)
                 outputs.append({"id": call["id"], "content": raw})
             history.append({"role": "tool_results", "results": outputs})
-        draft = brief(data.get("draft"), 16000)
+        draft = brief(data.get("draft"), 16000).strip()
         self.row.update(draft=draft, skip=brief(data.get("skip")))
         if isinstance(data.get("note"), dict):
             self.save_note(data["note"], dispatch_tool, tracker)
@@ -313,7 +332,7 @@ class ActiveTurn:
             self.event("missing_draft")
         if start and tracker.private_steps == 0:
             self.event("context_dropped", phase="start")
-        checks = self.feedback("candidate", tracker, draft) if draft else []
+        checks = self.feedback("candidate", tracker, draft) if draft and "A" in self.flags else []
         review = dict(draft=draft, feedback=[item for item, _ in checks])
         if isinstance(data.get("note"), dict):
             review["own_update"] = data["note"]
@@ -330,6 +349,8 @@ class ActiveTurn:
             self.event("context_dropped", phase="candidate")
         else:
             self.delivered(checks, "candidate")
+            if draft and "A" in self.flags:
+                self.event("action_check", phase="candidate")
         self.row["before_review"] = tracker.to_dict()
         out = invoke(system, convo, None, opts, size, stage="active_review")
         final = parse(out.get("text"))

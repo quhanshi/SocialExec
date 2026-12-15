@@ -354,7 +354,7 @@ def check_openings_offline(
                 turn_method_python_executor=_PreflightPythonStub() if task.arm in ("codeact", "voi_exec") else None,
             )
             if study is not None:
-                scope.chat_turn_runner = study.runner(task.arm, scope.workspace)
+                study.configure_scope(task.arm, scope)
             token = CURRENT.set(scope)
             try:
                 run(source_dir(root, task.path), task.version, task.model, ["ext-partner"], seed=task.seed, out_dir=None)
@@ -860,7 +860,7 @@ def execute(
         )
 
         if study is not None:
-            scope.chat_turn_runner = study.runner(task.arm, private)
+            study.configure_scope(task.arm, scope)
         started = time.monotonic()
         out = run_dir / "transcripts" / task.arm / hashlib.sha256(task.record_key.encode()).hexdigest()[:24]
         transcript = None

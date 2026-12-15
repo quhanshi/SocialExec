@@ -249,6 +249,7 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                          pools=live.get("pools",{}), elapsed_s=time.time()-started)
             if not pause_reason and any(p.get('paused_fatal_reason') for p in result.get('pools', {}).values()):
                 pause_reason = 'gateway_auth_or_quota'
+            pause_reason = pause_reason or result.get("stop_reason")
             state = "completed" if final["pending"] == 0 else ("paused" if pause_reason else "incomplete")
             publish(final, state=state, force=True)
             return {"completed_now": result["completed_count"], "error_count": result["error_count"],

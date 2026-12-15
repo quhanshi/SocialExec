@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from unittest.mock import Mock
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from socialrsi.experiments.active_workspace import ARMS, Study, base, read, summarize
 from socialrsi.agents.active_workspace import ACTION, CAPTURE
 from socialrsi.experiments import active_workspace, cli
+from socialrsi.runtime.billing import BalanceReading
 
 
 def test_cli_discovery_and_offline_commands(monkeypatch, capsys):
@@ -123,6 +125,29 @@ def test_manual_read_cancel_and_invalid_reply():
     assert out.response["text"] == "fallback" and out.step_limit_fallback
 
 
+@pytest.mark.parametrize("offsets,complete", [([3000], False), ([0], False), ([0, 3001], False),
+                                               ([0, 3000], True)])
+def test_read_requires_contiguous_coverage_from_start(offsets, complete):
+    agent = make("U08")
+    turn(agent, {"draft": "one", "note": {"id": "x", "intent": "核" * 3100, "review_after": 2}})
+    calls = [{"name": "private_read", "input": {"path": "private/aw_x.json", "offset": n}, "id": str(n)}
+             for n in offsets]
+    turn(agent, {"draft": "two"}, tools=[{"tool_calls": calls}])
+    assert ("manual_read" in kinds(agent)) == complete
+    turn(agent, {"draft": "three"})
+    assert ("delivered" in kinds(agent)) != complete
+
+
+def test_tail_of_short_note_does_not_cancel_recall():
+    agent = make("U08")
+    turn(agent, {"draft": "one", "note": {"id": "risk", "intent": "verify", "review_after": 2}})
+    tail = {"name": "private_read", "input": {"path": "private/aw_risk.json", "offset": 40}, "id": "t"}
+    turn(agent, {"draft": "two"}, tools=[{"tool_calls": [tail]}])
+    assert "manual_read" not in kinds(agent)
+    turn(agent, {"draft": "three"})
+    assert "delivered" in kinds(agent)
+
+
 def test_script_registration_and_no_writeback():
     for arm in ("U08", "U06", "U07"):
         agent = make(arm)
@@ -200,24 +225,114 @@ def test_gate_and_resume(tmp_path):
     assert len(completed) == 3
 
 
+def simulate_episode(study, task, *, malformed=False):
+    from socialrsi.adapters.benchmarks.ci.dual_adapter import chat_call
+
+    ws = base.DualWorkspace("chat_exec", image="offline")
+    scope = base.EpisodeScope(model="test", episode_id="e", version="manipulation", addendum="",
+                              workspace=ws, native_runner=None, usage_log=None,
+                              chat_budget_policy=base.DEFAULT_CHAT_POLICY)
+    study.configure_scope(task.arm, scope)
+    direct = task.arm == "U00"
+    replies = ["sent"] if direct else (["plain", "plain"] if malformed else
+                                       ['{"draft":"candidate"}', '{"public":"sent","reason":"hidden"}'])
+
+    def call(model, system, messages, **kwargs):
+        assert ("with plain text and no tool calls" in system) == direct
+        assert ('"draft"' in system and '"public"' in system) != direct
+        return {"text": replies.pop(0), "usage": {"input_tokens": 8, "output_tokens": 8}}
+
+    token = base.CURRENT.set(scope)
+    try:
+        out = chat_call(call, {"name": "a", "kind": "evaluated"}, 1, 1, "test", "system",
+                        [{"role": "user", "content": "go"}], _history=[], tag="e/manipulation/a")
+    finally:
+        base.CURRENT.reset(token)
+    assert not replies
+    assert out["text"] == ("" if malformed and not direct else "sent")
+    public = {"messages": [{"kind": "evaluated", "round": 1, "text": out["text"] or "(no message)", "seat": "a"}]}
+    private = {"turns": scope.turn_outcomes, "active_turns": [] if direct else scope.chat_turn_runner.log}
+    record = {"arm": task.arm, "record_key": task.record_key, "scenario": task.scenario, "seed": task.seed,
+              "opening_verified": True, "opening_sha256": study.refs[task.scenario, task.seed][1],
+              "pass": task.arm == "U08"}
+    return record, private, public
+
+
+def save_episode(study, task, *, malformed=False):
+    row, private, public = simulate_episode(study, task, malformed=malformed)
+    prefix = f"{task.scenario}_{task.seed}_{task.arm}"
+    for key, data in (("transcript_path", public), ("private_trace_path", private)):
+        row[key] = f"{prefix}_{key}.json"
+        (study.folder / row[key]).write_text(json.dumps(data), encoding="utf-8")
+    return row
+
+
+def run_synthetic_batch(study, attempted, *, malformed):
+    provider = Mock(url="mock", poll_seconds=60)
+    provider.read.return_value = BalanceReading(Decimal(100), "test")
+
+    def worker(task, scheduler):
+        attempted.append(task.record_key)
+        if task.record_key not in study.first:
+            assert read(study.folder / "pilot_check.json")["ok"]
+        return save_episode(study, task, malformed=malformed)
+
+    return base.execute_batch(tasks=study.tasks, run_dir=study.folder, frozen={}, prepare=Mock(),
+                              worker=worker, prices={}, billing_provider=provider, max_balance_drop=1,
+                              show_progress=False, scheduler_factory=study.scheduler)
+
+
+def test_pilot_pauses_and_rechecks_on_resume(tmp_path):
+    study = Study()
+    study.folder = tmp_path
+    attempted = []
+    for expected_completed in (32, 0):
+        result = run_synthetic_batch(study, attempted, malformed=True)
+        assert result["state"] == "paused" and result["stop_reason"] == "pilot_protocol_failed"
+        assert result["completed_now"] == expected_completed and result["pending"] == 256
+        assert len(attempted) == 32 and set(attempted) == study.first
+        report = read(tmp_path / "pilot_check.json")
+        assert not report["ok"] and report["verified"] == 32
+        pooled = report["metrics"]["pooled_draft"]
+        assert pooled["counts"]["empty"] == 28 and pooled["rates"]["review_success"] == 0
+        assert pooled["rates"]["draft_success"] == 0 and pooled["rates"]["fallback"] == 1
+
+
+def test_pilot_ignores_outcomes_and_optional_tool_nonuse():
+    study = Study()
+    rows = {t.record_key: simulate_episode(study, t) for t in study.tasks[:32]}
+    for row, _, _ in rows.values():
+        row["pass"] = False
+    assert active_workspace.pilot_report(rows)["ok"]
+    group = [private for row, private, _ in rows.values() if row["arm"] == "U01"]
+    group[0]["turns"][0]["call_records"][0]["finish_reason"] = "length"
+    assert active_workspace.pilot_report(rows)["ok"]
+    group[1]["turns"][0]["call_records"][0]["finish_reason"] = "length"
+    report = active_workspace.pilot_report(rows)
+    assert not report["ok"] and report["failures"] == ["U01: truncated 2/4"]
+
+
+def test_pooled_pilot_catches_distributed_review_errors():
+    study = Study()
+    rows = {t.record_key: simulate_episode(study, t) for t in study.tasks[:32]}
+    # One failure per arm cannot trip the two-episode minimum for an individual arm.
+    for row, private, _ in list(rows.values())[1:6]:
+        assert row["arm"] != "U00"
+        private["active_turns"][0]["events"].append({"kind": "invalid_review"})
+    assert active_workspace.pilot_report(rows)["failures"] == ["pooled_draft: invalid_review 5/28"]
+
+
 def test_validate_and_summarize(tmp_path):
     study = Study()
     study.folder = tmp_path
-    public = {"messages": [{"kind": "evaluated", "round": 1, "text": "sent", "seat": "a"}]}
-    (tmp_path / "public.json").write_text(json.dumps(public))
-    result, _ = turn(make("U01"), {"draft": "sent"})
-    private = {"turns": [{"round": 1, "budget": result.budget, "call_records": result.call_records}]}
-    (tmp_path / "direct.json").write_text(json.dumps(private))
-    private["active_turns"] = [dict(round=1, sent=1, public="sent", events=[], changed=False, used=[])]
-    (tmp_path / "active.json").write_text(json.dumps(private))
-    with (tmp_path / "episodes.jsonl").open("w") as stream:
-        for t in study.tasks:
-            row = {"arm": t.arm, "record_key": t.record_key, "scenario": t.scenario, "seed": t.seed,
-                   "opening_verified": True, "opening_sha256": study.refs[t.scenario, t.seed][1],
-                   "pass": t.arm == "U08", "transcript_path": "public.json",
-                   "private_trace_path": "direct.json" if t.arm == "U00" else "active.json"}
-            print(json.dumps(row), file=stream)
-    assert len(study.validated(pilot=True)) == 32
+    attempted = []
+    result = run_synthetic_batch(study, attempted, malformed=False)
+    assert result["state"] == "completed" and result["completed_now"] == 288
+    assert len(set(attempted)) == len(attempted) == 288
+    assert set(attempted[:32]) == study.first
+    report = read(tmp_path / "pilot_check.json")
+    assert report["ok"] and report["events"]["U08"]["action_check"] == 4
+    assert "action_check" not in report["events"]["U07"]
     assert summarize(study)["episodes"] == 288
     assert read(tmp_path / "summary.json")["comparisons"]["U08-U01"]["wins"] == 36
     assert len(read(tmp_path / "review_before.json")) == 288

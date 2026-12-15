@@ -4,7 +4,7 @@
 
 **运行器已实现，尚未启动正式实验。** 使用[独立入口](../../src/socialrsi/experiments/active_workspace.py)和[工作区协议](../../src/socialrsi/agents/active_workspace.py)。本机未找到原独立开发包，依据本文名单重建[设计](../../experiments/active_workspace/design.json)及[排程](../../experiments/active_workspace/schedule.csv)，各区组轮换起始组。36 条[开场引用](../../experiments/active_workspace/opening_refs.json)取自上一轮正式清单。分支顺序未与外部包逐行比对。以下命令均在仓库根目录的 PowerShell 中运行。
 
-**首批 288 局。** 四个机制分别开关。运行编号为 `aw_chat_screen288_v2`。仅通过 `run` 启动计费任务，无自动追加批次。
+**首批 288 局。** 四个机制分别开关。修正草稿提示、回读判定与首批检查后使用新运行编号 `aw_chat_screen288_v3`，沿用 v2 的场景、开场、组别和排程。旧目录独立保留，不能把 v2 结果复制到 v3 续跑。仅通过 `run` 启动计费任务，无自动追加批次。
 
 ## 1　规模与实验边界
 
@@ -102,14 +102,24 @@ uv run --no-sync python -X utf8 -m socialrsi active-workspace check
 uv run --no-sync python -X utf8 -m socialrsi active-workspace smoke
 ```
 
-`preview` 展示排程，`check` 应输出 288 个分支、36 个开场及 0 次 API 调用。`smoke` 使用合成回复和模拟沙箱回执检查八组交互流程，不检查本机 Docker。正式启动需要既有网关、余额查询配置和本机 Docker 镜像 `socialexec-ci:py312`。在新的命令进程中运行，按账户余额单位填写本批允许的累计下降上限。中断后以相同上限重复执行即可恢复。余额按轮询检查，在途请求可能产生额外开销。
+`preview` 展示排程和首批阈值，`check` 应输出 288 个分支、36 个开场及 0 次 API 调用。`smoke` 通过正式聊天入口检查八组提示和交互流程，使用合成回复及模拟沙箱回执，不检查本机 Docker。正式启动需要既有网关、余额查询配置和本机 Docker 镜像 `socialexec-ci:py312`。在新的命令进程中运行，按账户余额单位填写本批允许的累计下降上限。普通中断后以相同上限重复执行即可恢复。余额按轮询检查，在途请求可能产生额外开销。
 
 ```powershell
 $cap = Read-Host "本批累计余额下降上限"
 uv run --no-sync python -X utf8 -m socialrsi active-workspace run --max-balance-drop $cap
 ```
 
-默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。输出位于 `runs/active_workspace/aw_chat_screen288_v2/`。完成后自动汇总，以下命令可离线重新生成汇总及盲标模板。标注时另存结果，避免被重建覆盖。
+默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。输出位于 `runs/active_workspace/aw_chat_screen288_v3/`。
+
+**首批放行条件**　前 32 局通过完整性检查后，程序将技术指标、各组事件计数和暂停原因写入 `pilot_check.json`。各项异常按己方行动轮计数，同一轮内多次截断只计一次。以下阈值是本次实验的工程保护设置，随运行清单冻结。
+
+- 单组内任一项异常率达到 25%，或七个草稿组合计达到 15%，且同一项异常涉及至少两局时，暂停后续 256 局。检查空发言、回退和截断，草稿组另检查缺失有效草稿、复核输出无效。U00 单独计算，不参与草稿组合计。
+- C 开启时首轮必须出现记录提示。A 开启且复核保留有效草稿时必须出现行动检查。缺少这些必发事件会直接暂停。模型跳过写入、未登记程序、没有到期笔记或未获胜均不影响放行。
+- 若出现 `pilot_protocol_failed`，先查看报告中的 `failures`、`metrics` 和 `events`。重启会重新核验已有 32 局，不会重跑已完成的局或绕过检查。若需改变协议或阈值，应使用新运行编号。
+
+**发言与回读**　U00 沿用原始纯文本发言。其余七组用 JSON 分别返回 `draft` 和 `public`，仅公开有效复核文本，复核无效时退回有效草稿。两者均无效时记为空发言，不直接发布未解析的私有输出。手动读取同一版本笔记时，只有从头连续覆盖到末尾才取消自动补送。读取尾段、漏页或仅查看开头均保留期限。U07 仍做普通自检，跳过候选行动的自动反馈。
+
+完成后自动汇总，以下命令可离线重新生成汇总及盲标模板。标注时另存结果，避免被重建覆盖。
 
 ```powershell
 uv run --no-sync python -X utf8 -m socialrsi active-workspace summary
