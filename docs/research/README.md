@@ -12,6 +12,8 @@
 
 [离线分析任务书](analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。[主动工作区 v4](active-workspace.md) 已完成 288 局，见[实验复盘](../reports/SocialExec_v4_review.md)和[配对表](../reports/SocialExec_v4_pairs.csv)。新增[知行脱节通俗版](../reports/knowing-doing-explained.md)，用球衣题和书页题解释怎样区分发现疑点、落实计划和获得队友回应。
 
+[CI 之外的社交心智基准调研](../reports/SocialExec_Benchmark_Survey.md)梳理了 Sotopia-ToM 的早停原因、HiddenBench 的答案位置偏差和单席位对照方案。HiddenBench 试验尚未运行。
+
 ## 可执行工作区的定义
 
 在这项研究里，**工作区是单个智能体在一局任务中独自使用、可跨轮保留文件的空间**。在此基础上，**可执行工作区（Exec）** 允许它在隔离环境中运行代码、检查结果，再决定是否改变发言、方案或交付物。每局独立，笔记和运行结果不会自动发给队友。
