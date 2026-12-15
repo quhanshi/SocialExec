@@ -2,9 +2,9 @@
 
 [八组实验报告](../reports/socialexec-report-2.md) · [分析任务书](analysis-1368.md) · [研究计划](plan.md)
 
-**拟议实验，尚未执行。** 本文中的 `design.json`、排程和校验脚本位于独立开发包 `SocialExec_Plan_288.zip`。以下命令从该包解压目录运行。仓库现有基线命令不能直接执行这些组。
+**运行器已实现，尚未启动正式实验。** 使用[独立入口](../../src/socialrsi/experiments/active_workspace.py)和[工作区协议](../../src/socialrsi/agents/active_workspace.py)。本机未找到原独立开发包，依据本文名单重建[设计](../../experiments/active_workspace/design.json)及[排程](../../experiments/active_workspace/schedule.csv)，各区组轮换起始组。36 条[开场引用](../../experiments/active_workspace/opening_refs.json)取自上一轮正式清单。分支顺序未与外部包逐行比对。以下命令均在仓库根目录的 PowerShell 中运行。
 
-**首批 288 局。** 四个机制一起开发、分别开关。保留原组号便于对照早期设计。新的运行编号为 `aw_chat_screen288_v2`。不再按早期全量消融方案排程。当前交付的是设计、样本及排程检查工具，实验运行器尚需开发，尚未调用付费模型。
+**首批 288 局。** 四个机制分别开关。运行编号为 `aw_chat_screen288_v2`。仅通过 `run` 启动计费任务，无自动追加批次。
 
 ## 1　规模与实验边界
 
@@ -27,7 +27,7 @@
 | 可计算约束 | 4 | 旧 Exec 曾尝试计算或枚举实际约束 | 脚本能否登记、重用，输出是否改变行动 |
 | 退化监测 | 4 | 旧八组全部三种子共 24 局中至少通过 16 局 | 不必要的提示、误改和成本 |
 
-实际名单和历史计数见 `selection_audit.csv`。这是按已有结果定向选择的开发样本。首次筛选的总体均值不能代表全部 57 个场景。计算任务中的工具使用也不能直接证明社交检查有效。
+这是按已有结果定向选择的开发样本。按[历史复核](../../reports/SocialExec_Analysis_Internal/output/REPORT.md)，限定种子后只有 14 个开场包含旧八组的 43 个规则候选，终答正确不能证明事前已知。首次筛选的总体均值不能代表全部 57 个场景。
 
 ### 开发集名单
 
@@ -93,13 +93,31 @@ U08 分别减 U09、U10、U06、U07，得到其他机制都开启时各组件的
 
 ## 4　运行器改造与单次启动
 
-**离线校验**　在解压后的任务书目录可先执行下列命令。仅依赖 Python 标准库，不发起网络或模型请求。
+**离线校验**　使用已安装项目依赖的环境、固定 CI 检出和本机 phase17 轨迹。逐分支重放至首次决策并阻止所有模型请求。
 
 ```powershell
-python -X utf8 check_plan.py
+uv run --no-sync python -X utf8 -m socialrsi info workspace/active_workspace
+uv run --no-sync python -X utf8 -m socialrsi active-workspace preview
+uv run --no-sync python -X utf8 -m socialrsi active-workspace check
+uv run --no-sync python -X utf8 -m socialrsi active-workspace smoke
 ```
 
-校验器检查分组、开场引用、场景平衡、单项开关差异和排程摘要。实际开场重放和模型交互需在 SocialExec 仓库另行验证。
+`preview` 展示排程，`check` 应输出 288 个分支、36 个开场及 0 次 API 调用。`smoke` 使用合成回复和模拟沙箱回执检查八组交互流程，不检查本机 Docker。正式启动需要既有网关、余额查询配置和本机 Docker 镜像 `socialexec-ci:py312`。在新的命令进程中运行，按账户余额单位填写本批允许的累计下降上限。中断后以相同上限重复执行即可恢复。余额按轮询检查，在途请求可能产生额外开销。
+
+```powershell
+$cap = Read-Host "本批累计余额下降上限"
+uv run --no-sync python -X utf8 -m socialrsi active-workspace run --max-balance-drop $cap
+```
+
+默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。输出位于 `runs/active_workspace/aw_chat_screen288_v2/`。完成后自动汇总，以下命令可离线重新生成汇总及盲标模板。标注时另存结果，避免被重建覆盖。
+
+```powershell
+uv run --no-sync python -X utf8 -m socialrsi active-workspace summary
+```
+
+`summary.json` 包含分组使用量、八项配对及组件复核表。先标 `review_before.json`，冻结后再看 `review_actions.json`，最后经 `review_private_key.json` 定位私有轨迹。草稿变化和模型自报使用不算有效修正，需盲审发现新问题、落实原计划、反馈后改变策略及误改。盲标文件和轨迹均仅供本地研究。
+
+**实现约定**　草稿组可自主提交结构化 note 和 program。只有结构化记录参与自动回读，普通文件仍可手动读写。每局一次只保留最近登记的一个脚本，按内容哈希绑定。自动沙箱仅挂载该脚本和声明的输入映射 `input.json`，丢弃文件改动。声明 draft 依赖的程序只在 A 与 E 同开时检查候选行动。自动反馈每轮最多两条，按 384 个 UTF-8 字节保守限量。复核输出无法解析时只取有效草稿的公开候选文本，无有效候选则留空并记录。U00 沿用原直接发言协议。
 
 1. **实现独立入口。** 读取 `design.json` 和 `schedule.csv`，复用既有预算、冻结开场、并发、断点与轨迹机制。以排程的 288 行为唯一任务白名单。配置中的 social60 仅指原始场景来源，不得自动扩展为全部场景。不得修改既有实验的组别含义或覆盖历史运行目录。
 2. **核对开场。** `opening_refs.json` 为保留旧冻结清单顺序的 36 条引用。区分旧全量摘要与子集摘要。开场正文取自本机 `phase17/runs` 中的 `p17_next408_v1`、`p17_social60_s12_v1`。先离线核对每条哈希并逐分支重放至第一决策。采样依据、场景用途、脚本判定、裁判、未来消息、其他席位私有内容及历史推理均不可进入在线决策。

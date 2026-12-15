@@ -7,6 +7,10 @@ Functional index of all SocialExec experiments. Shared implementations live unde
 ```powershell
 python -m socialrsi list
 python -m socialrsi info workspace/social_interaction
+python -m socialrsi info workspace/active_workspace
+python -m socialrsi active-workspace preview
+python -m socialrsi active-workspace check
+python -m socialrsi active-workspace smoke
 python -m socialrsi preview --experiment preliminary/static
 python -m socialrsi preview --experiment preliminary/interactive
 python -m socialrsi preview --experiment preliminary/tool_access

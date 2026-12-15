@@ -12,6 +12,7 @@ from typing import Sequence
 from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
 from socialrsi.experiments import (
+    active_workspace,
     external_baselines,
     fixed_opening,
     perspective_study,
@@ -29,6 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Unified SocialExec CLI for experiment catalog, preview, execution, offline summary, and runtime operations.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    active_workspace.add_parser(commands)
     fixed_opening.add_parser(commands)
     perspective_study.add_parser(commands)
     external_baselines.add_parser(commands)
@@ -184,6 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
                 for r in list_experiments(ROOT)
             ]
+        elif args.command == "active-workspace":
+            result = active_workspace.dispatch(args)
         elif args.command == "fixed-opening":
             result = fixed_opening.dispatch(args, ROOT)
         elif args.command == "perspective":
@@ -216,6 +220,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if not args.run_dir:
                     parser.exit(2, "Provide run_dir, --social60, or --ablations\n")
                 exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
+                if exp_id == active_workspace.EXPERIMENT_ID:
+                    parser.error("Use active-workspace summary for the frozen 288-episode run")
                 target = Path(args.run_dir)
                 if not target.exists():
                     target = _resolve_dir(args.run_dir)
@@ -235,7 +241,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
         elif args.command == "preview":
             exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
-            if exp_id == "preliminary/static":
+            if exp_id == active_workspace.EXPERIMENT_ID:
+                result = active_workspace.Study().preview()
+            elif exp_id == "preliminary/static":
                 result = preliminary.preview_static(
                     benchmark=args.benchmark,
                     prompt_mode=args.prompt_mode,
@@ -272,6 +280,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 raise ValueError(f"Preview is not configured for archived experiment {exp_id!r}")
         elif args.command == "run":
+            if args.experiment == active_workspace.EXPERIMENT_ID:
+                parser.error("Use active-workspace run --max-balance-drop CAP for the frozen plan")
             if args.experiment not in ("workspace/social_interaction", "phase17", "17"):
                 raise ValueError(f"For {args.experiment!r} use run --experiment ID [--task TASK] -- RUNNER_OPTIONS")
             tasks = si.plan(

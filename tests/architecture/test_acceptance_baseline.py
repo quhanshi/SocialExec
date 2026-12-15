@@ -24,7 +24,8 @@ FROZEN_RUNS = {
 
 def test_experiment_registry_covers_all_17_historical_phases() -> None:
     records = list_experiments(ROOT)
-    assert len(records) == 19
+    assert len(records) == 20
+    assert lookup_experiment("workspace/active_workspace", root=ROOT).status == "runnable"
     assert lookup_experiment("workspace/fixed_opening_v1", root=ROOT).status == "runnable"
     assert lookup_experiment("workspace/perspective_simulation_v1", root=ROOT).status == "runnable"
     assert lookup_experiment("baselines/external_methods", root=ROOT).status == "runnable"

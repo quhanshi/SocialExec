@@ -270,6 +270,7 @@ def check_openings_offline(
     opening_source_root: Path | None = None,
     opening_sources: tuple[str, str] = DEFAULT_OPENING_SOURCES,
     chat_budget_policy: BudgetPolicy = DEFAULT_CHAT_POLICY,
+    study=None,
 ) -> dict[str, Any]:
     """Offline CI preflight: verify every planned branch replays its frozen Base opening to decision 1 (0 API calls)."""
     root = Path(root).resolve()
@@ -328,8 +329,9 @@ def check_openings_offline(
     ):
         for task in tasks:
             is_ext = task.arm in EXTERNAL_METHOD_ARMS
-            mode = "none" if is_ext else workspace_mode(task.arm, "chat")
-            addendum = (skill if task.use_skill else "") if is_ext else si.workspace_addendum(task.arm, skill, "chat")
+            interface = task.arm if study is None else "exec"
+            mode = "none" if is_ext else workspace_mode(interface, "chat")
+            addendum = (skill if task.use_skill else "") if is_ext else si.workspace_addendum(interface, skill, "chat")
             current_addendum["val"] = addendum
             opening = openings[(task.scenario, task.seed)]
             replay = OpeningReplay(opening, addendum)
@@ -351,6 +353,8 @@ def check_openings_offline(
                 turn_method=create_method(task.arm) if is_ext else None,
                 turn_method_python_executor=_PreflightPythonStub() if task.arm in ("codeact", "voi_exec") else None,
             )
+            if study is not None:
+                scope.chat_turn_runner = study.runner(task.arm, scope.workspace)
             token = CURRENT.set(scope)
             try:
                 run(source_dir(root, task.path), task.version, task.model, ["ext-partner"], seed=task.seed, out_dir=None)
@@ -687,6 +691,7 @@ def execute(
     fixed_openings: bool = False,
     opening_source_root: Path | None = None,
     opening_sources: tuple[str, str] = DEFAULT_OPENING_SOURCES,
+    study=None,
 ) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", run_id):
         raise ValueError("Invalid run ID")
@@ -723,7 +728,9 @@ def execute(
         opening_source_root=opening_source_root,
         opening_sources=opening_sources,
     )
-    needs_docker = any(
+    if study is not None:
+        study.freeze(frozen, tasks, run_dir)
+    needs_docker = study is not None or any(
         t.arm in ("codeact", "voi_exec", "exec") or t.environment == "sandbox"
         for t in tasks
     )
@@ -811,7 +818,8 @@ def execute(
             append_jsonl_atomic(attempt_dir / "ci_events.jsonl", redact(event))
 
         is_external = task.arm in EXTERNAL_METHOD_ARMS
-        mode = "none" if is_external else workspace_mode(task.arm, environment)
+        interface = task.arm if study is None else "exec"
+        mode = "none" if is_external else workspace_mode(interface, environment)
         if is_external:
             addendum = skill if task.use_skill else ""
             turn_method = create_method(task.arm)
@@ -826,7 +834,7 @@ def execute(
                 else None
             )
         else:
-            addendum = si.workspace_addendum(task.arm, skill, environment)
+            addendum = si.workspace_addendum(interface, skill, environment)
             turn_method = None
             py_exec = None
 
@@ -851,6 +859,8 @@ def execute(
             turn_method_python_executor=py_exec,
         )
 
+        if study is not None:
+            scope.chat_turn_runner = study.runner(task.arm, private)
         started = time.monotonic()
         out = run_dir / "transcripts" / task.arm / hashlib.sha256(task.record_key.encode()).hexdigest()[:24]
         transcript = None
@@ -930,6 +940,7 @@ def execute(
                 "turns": scope.turn_outcomes,
                 "native_docker_runs": native.runs,
                 "workspace_events": private.events,
+                **({"active_turns": scope.chat_turn_runner.log} if scope.chat_turn_runner else {}),
             },
         )
         return {
@@ -966,6 +977,7 @@ def execute(
         docker_concurrency=docker_concurrency,
         show_progress=show_progress,
         secrets=(default.api_key, evaluated.api_key),
+        **({"scheduler_factory": study.scheduler} if study is not None else {}),
     )
 
 
