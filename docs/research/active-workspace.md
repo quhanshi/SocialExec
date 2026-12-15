@@ -2,7 +2,9 @@
 
 [八组实验报告](../reports/socialexec-report-2.md) · [分析任务书](analysis-1368.md) · [研究计划](plan.md)
 
-**运行器已实现，尚未启动正式实验。** 使用[独立入口](../../src/socialrsi/experiments/active_workspace.py)和[工作区协议](../../src/socialrsi/agents/active_workspace.py)。本机未找到原独立开发包，依据本文名单重建[设计](../../experiments/active_workspace/design.json)及[排程](../../experiments/active_workspace/schedule.csv)，各区组轮换起始组。36 条[开场引用](../../experiments/active_workspace/opening_refs.json)取自上一轮正式清单。分支顺序未与外部包逐行比对。以下命令均在仓库根目录的 PowerShell 中运行。
+**v4 已完成 288 局内部消融。** [初步复盘](../reports/SocialExec_v4_review.md) · [逐开场配对表](../reports/SocialExec_v4_pairs.csv)。后续 513 局验证尚未启动。
+
+ 使用[独立入口](../../src/socialrsi/experiments/active_workspace.py)和[工作区协议](../../src/socialrsi/agents/active_workspace.py)。本机未找到原独立开发包，依据本文名单重建[设计](../../experiments/active_workspace/design.json)及[排程](../../experiments/active_workspace/schedule.csv)，各区组轮换起始组。36 条[开场引用](../../experiments/active_workspace/opening_refs.json)取自上一轮正式清单。分支顺序未与外部包逐行比对。以下命令均在仓库根目录的 PowerShell 中运行。
 
 **首批 288 局。** 四个机制分别开关。本次使用新运行编号 `aw_chat_screen288_v4`，沿用 v3 的场景、开场、组别、排程和首批检查阈值。v3 已在 32 局后暂停，仅作技术诊断。v4 从头运行，不能混用旧记录。仅通过 `run` 启动计费任务，无自动追加批次。
 

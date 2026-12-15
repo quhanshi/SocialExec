@@ -10,7 +10,7 @@
 
 [八组复核报告](../../reports/SocialExec_Analysis_Internal/output/REPORT.md) · [通俗版](../../reports/SocialExec_Analysis_Internal/output/REPORT_SIMPLE.md) · [复算说明](../../reports/SocialExec_Analysis_Internal/output/REPRODUCE.md)。Base 在信息获取与情绪智能的 91 局失败中，74 局同时未触发协作且终答错误。复核区分了信息缺口、策略选择和行动落实，并修正了失败局的工作区时间定位。
 
-[离线分析任务书](analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。[主动工作区 v4](active-workspace.md) 已完成 288 局。新增[知行脱节通俗版](../reports/knowing-doing-explained.md)，用球衣题和书页题解释怎样区分发现疑点、落实计划和获得队友回应。
+[离线分析任务书](analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。[主动工作区 v4](active-workspace.md) 已完成 288 局，见[实验复盘](../reports/SocialExec_v4_review.md)和[配对表](../reports/SocialExec_v4_pairs.csv)。新增[知行脱节通俗版](../reports/knowing-doing-explained.md)，用球衣题和书页题解释怎样区分发现疑点、落实计划和获得队友回应。
 
 ## 可执行工作区的定义
 
