@@ -942,57 +942,93 @@ class RuntimeMonitor:
         return out
 
     def _render_right_logs(self, logs, width, max_lines):
-        """Render recent errors/warnings in the right column below Thread Status."""
+        """Render recent events/errors in the right column as clean single-line aligned rows."""
         out = Text(no_wrap=True, overflow="crop")
         if not logs or width < 24 or max_lines < 3:
             return out
 
-        hdr_l = "\uf071 Logs" if self.nerd else "Logs"
+        hdr_l = "\uf15c Logs" if self.nerd else "Logs"
         hdr_r = f"{len(logs)}"
         gap = max(1, width - len(hdr_l) - len(hdr_r))
-        out.append(hdr_l, style="bold #f9e2af" if self.nerd else "bold yellow")
+        out.append(hdr_l, style="bold white")
         out.append(" " * gap + hdr_r + "\n", style="dim")
         out.append(("─" if self.nerd else "-") * width + "\n", style="bright_black")
 
-        budget = max_lines - 2
-        body_w = max(12, width - 2)
-        entries = []
-        def _compact_log(raw):
+        budget = max(1, max_lines - 2)
+        recent_logs = list(logs)[-budget:]
+
+        def _parse_log(raw):
             text = str(raw).strip()
+            low = text.lower()
+            if any(tok in low for tok in ("failed", "error", "exception", "traceback")):
+                level = "err"
+            elif any(tok in low for tok in ("retry", "warn", "429", "backoff", "timeout", "stale")):
+                level = "warn"
+            else:
+                level = "info"
+
             parts = text.split(" ", 1)
-            if parts and "::" in parts[0] and parts[0].startswith(("p16::", "p17::")):
-                arm, scen = parse_record_key(parts[0])
-                scen = scen.rsplit("/", 1)[-1]
-                rest = f" {parts[1]}" if len(parts) > 1 else ""
-                return f"[{arm}] {scen}{rest}" if arm else f"{scen}{rest}"
-            return text
-
-        # Walk backwards from newest so the most recent errors are always visible
-        for msg in reversed(logs):
-            compact = _compact_log(msg)
-            wrapped = textwrap.wrap(compact, width=body_w, break_long_words=True, break_on_hyphens=False) or [""]
-            if len(wrapped) > 2:
-                wrapped = [wrapped[0], _truncate_middle(" ".join(wrapped[1:]), body_w, not self.nerd)]
-            if len(wrapped) > budget:
-                if budget >= 1:
-                    wrapped = [_truncate_middle(compact, body_w, not self.nerd)]
+            head = parts[0] if parts else ""
+            rest = parts[1].strip() if len(parts) > 1 else ""
+            if "::" in head:
+                key_parts = head.split("::")
+                if head in self.labels:
+                    arm, scen = self.labels[head]
                 else:
-                    break
-            entries.append((str(msg), wrapped))
-            budget -= len(wrapped)
-            if budget <= 0:
-                break
-        entries.reverse()
+                    arm, scen = parse_record_key(head)
+                    for seg in key_parts:
+                        if "scenarios/" in seg:
+                            scen = seg.split("scenarios/", 1)[-1]
+                            break
+                scen = str(scen).rsplit("/", 1)[-1]
+                seed = ""
+                if key_parts and key_parts[-1].startswith("seed") and key_parts[-1][4:].isdigit():
+                    seed = f"s{key_parts[-1][4:]}"
+                reason = rest
+                if reason.lower().startswith("failed:"):
+                    reason = reason[7:].strip()
+                return level, str(arm or ""), scen, seed, reason
+            return level, "", text, "", ""
 
-        for e_idx, (raw_msg, lines) in enumerate(entries):
-            is_err = any(tok in raw_msg.lower() for tok in ("failed", "error", "exception", "traceback"))
-            line_style = "#f38ba8" if (self.nerd and is_err) else ("#f9e2af" if self.nerd else "yellow")
-            for l_idx, ln in enumerate(lines):
-                prefix = ("• " if self.nerd else "- ") if l_idx == 0 else "  "
-                out.append(prefix, style="dim " + line_style if l_idx == 0 else "dim")
-                out.append(ln, style=line_style)
-                if not (e_idx == len(entries) - 1 and l_idx == len(lines) - 1):
-                    out.append("\n")
+        parsed = [_parse_log(m) for m in recent_logs]
+        arms_present = [arm for _, arm, _, _, _ in parsed if arm]
+        arm_w = min(11, max(4, max(len(a) for a in arms_present))) if arms_present else 0
+
+        for idx, (level, arm, scen, seed, reason) in enumerate(parsed):
+            if level == "err":
+                ico, accent = ("✕ " if self.nerd else "! "), ("#f38ba8" if self.nerd else "red")
+            elif level == "warn":
+                ico, accent = ("▲ " if self.nerd else "~ "), ("#f9e2af" if self.nerd else "yellow")
+            else:
+                ico, accent = ("• " if self.nerd else "- "), "dim"
+
+            out.append(ico, style=accent)
+            used = len(ico)
+
+            if arm_w:
+                arm_txt = _truncate_middle(arm, arm_w, not self.nerd).ljust(arm_w)
+                out.append(arm_txt + " ", style=f"bold {self._arm_color(arm)}" if arm else "dim")
+                used += arm_w + 1
+
+            rem = max(6, width - used)
+            if reason:
+                reason_max = max(8, min(24, rem // 3))
+                reason_txt = _truncate_middle(reason, reason_max, not self.nerd)
+                seed_txt = f" {seed}" if seed else ""
+                scen_budget = max(6, rem - len(reason_txt) - len(seed_txt) - 2)
+                scen_txt = _truncate_middle(scen, scen_budget, not self.nerd)
+                out.append(scen_txt, style="#cdd6f4" if self.nerd else "white")
+                if seed_txt:
+                    out.append(seed_txt, style="dim")
+                pad = max(2, rem - len(scen_txt) - len(seed_txt) - len(reason_txt))
+                out.append(" " * pad)
+                out.append(reason_txt, style=accent)
+            else:
+                msg_txt = _truncate_middle(scen, rem, not self.nerd)
+                out.append(msg_txt, style="#bac2de" if self.nerd else "white")
+
+            if idx < len(parsed) - 1:
+                out.append("\n")
         return out
 
     def _render_dashboard(
@@ -1028,11 +1064,6 @@ class RuntimeMonitor:
             ("\U000f140b " if self.nerd else "") + self.name,
             "bold #1e1e2e on #89b4fa",
             "#89b4fa",
-        )
-        subtitle = self._pill(
-            ("\U000f0954 " if self.nerd else "") + _fmt_duration(now - self.started),
-            "bold #cdd6f4 on #313244",
-            "#313244",
         )
 
         # ---- Responsive 2-column geometry (shared by header and body for clean alignment) ----
@@ -1148,14 +1179,18 @@ class RuntimeMonitor:
             row2_l.append(" ")
             row2_l.append_text(_pill_group(alert_segs, bg="#f38ba8"))
 
+        elapsed_str = _fmt_duration(now - self.started)
+
         def _build_cap_meta(compact=False):
             m = Text()
-            m_sep = " · " if self.nerd else " | "
             m.append("cap " if compact else "token cap ", style="dim")
             m.append(_fmt_tokens(token_limit) if token_limit is not None else "off", style="cyan")
+            m.append(" ")
+            time_segs = [(("\U000f0954 " if self.nerd else "") + elapsed_str, "#cdd6f4")]
             if balance.get("updated_at") is not None:
                 age = max(0, time.time() - balance["updated_at"])
-                m.append(f"{m_sep}{age:.0f}s" if compact else f"{m_sep}checked {age:.0f}s ago", style="dim")
+                time_segs.append((f"{age:.0f}s" if compact else f"checked {age:.0f}s ago", "#a6adc8"))
+            m.append_text(_pill_group(time_segs))
             return m
 
         token_pill = self._render_token_usage(usage)
@@ -1163,21 +1198,26 @@ class RuntimeMonitor:
         meta_compact = _build_cap_meta(compact=True)
 
         header_left = Text()
-        header_left.append_text(row1)
         if two_col:
-            # Blank line below progress bar so header breathes; pair status pills + cap/checked on row 3
+            # Shift progress bar to row 2 so it aligns horizontally with the right-hand speed gauge bar
             if len(row2_l.plain) + 1 + len(meta_full.plain) <= left_hdr_w:
-                header_left.append("\n\n")
+                header_left.append("\n")
+                header_left.append_text(row1)
+                header_left.append("\n")
                 header_left.append_text(_justify_pair(row2_l, meta_full, left_hdr_w, min_gap=1))
             elif len(row2_l.plain) + 1 + len(meta_compact.plain) <= left_hdr_w:
-                header_left.append("\n\n")
+                header_left.append("\n")
+                header_left.append_text(row1)
+                header_left.append("\n")
                 header_left.append_text(_justify_pair(row2_l, meta_compact, left_hdr_w, min_gap=1))
             else:
+                header_left.append_text(row1)
                 header_left.append("\n")
                 header_left.append_text(row2_l)
                 header_left.append("\n")
                 header_left.append_text(meta_compact)
         else:
+            header_left.append_text(row1)
             header_left.append("\n\n" if height >= 24 else "\n")
             header_left.append_text(row2_l)
             header_left.append("\n")
@@ -1451,10 +1491,8 @@ class RuntimeMonitor:
             Group(*renderables),
             title=title,
             title_align="left",
-            subtitle=subtitle,
-            subtitle_align="right",
             box=box.ROUNDED if self.nerd else box.ASCII,
-            border_style="yellow" if pause_reason else "red" if snapshot["errors"] else "#45475a",
+            border_style="yellow" if pause_reason else "#45475a",
             padding=(0, 1),
             height=height if height >= 10 else None,
         )
