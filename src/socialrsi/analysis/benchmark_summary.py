@@ -16,6 +16,38 @@ from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summar
 from socialrsi.runtime.accounting import usage_report
 
 
+def _validate_task_identity(manifest: dict[str, Any], rows: dict[str, dict[str, Any]]) -> None:
+    """Validate every result against its frozen task, even for partial or single-arm runs."""
+    tasks = manifest.get("tasks") or []
+    openings = manifest.get("openings") or {}
+    arms = set(manifest.get("arms") or [])
+    if not tasks or not arms or not openings:
+        raise BatchValidationError("Missing frozen tasks, arms or openings")
+    seen: set[tuple[str, str]] = set()
+    for task in tasks:
+        key, pair, arm = task["record_key"], task.get("pair_key"), task.get("arm")
+        if pair not in openings or arm not in arms or (pair, arm) in seen:
+            raise BatchValidationError(f"Unexpected or duplicate pair/arm for {key}")
+        seen.add((pair, arm))
+        expected = {
+            "model": manifest["model"], "reasoning_effort": manifest["effort"],
+            "split": manifest["split"], **openings[pair],
+        }
+        if not expected.get("opening_sha256") or any(task.get(k) != v for k, v in expected.items()):
+            raise BatchValidationError(f"Task disagrees with frozen opening or configuration for {key}")
+        row = rows.get(key)
+        if row is None:
+            continue
+        for field, value in task.items():
+            # The plan stores a probe switch, the episode stores a measurement.
+            if field == "belief_probe":
+                continue
+            if type(row.get(field)) is not type(value) or row.get(field) != value:
+                raise BatchValidationError(f"Episode {key} differs from frozen task: {field}")
+    if len(seen) != len(openings) * len(arms):
+        raise BatchValidationError("Frozen plan is missing pair/arm combinations")
+
+
 def validate_and_load_run(
     run_dir: Path,
     *,
@@ -45,9 +77,15 @@ def validate_and_load_run(
             f"Duplicate valid episode records detected ({report.duplicate_identical_valid}) in {run_path / 'episodes.jsonl'}"
         )
 
-    unexpected = set(report.valid) - set(manifest_keys)
+    error_keys = {str(row.get("record_key")) for row in report.error_rows}
+    unexpected = (set(report.valid) | error_keys) - set(manifest_keys)
     if unexpected:
         raise BatchValidationError(f"Unexpected episode keys outside manifest: {sorted(unexpected)[:5]}")
+
+    if strict and manifest.get("experiment_id") in {"workspace/ncp_exploretom", "workspace/avalon"}:
+        if len(task_keys) != len(manifest.get("tasks") or []):
+            raise BatchValidationError("Malformed frozen task")
+        _validate_task_identity(manifest, report.valid)
 
     unresolved_errors = [
         row for row in report.error_rows if str(row.get("record_key")) not in report.valid
@@ -57,7 +95,7 @@ def validate_and_load_run(
         "completed": len(report.valid),
         "duplicate_identical_valid": report.duplicate_identical_valid,
         "technical_error_rows": len(report.error_rows),
-        "unresolved_technical_errors": len(unresolved_errors),
+        "unresolved_technical_errors": len({row["record_key"] for row in unresolved_errors}),
     }
 
 
@@ -120,7 +158,10 @@ def paired_exec_comparisons(
     """Compare exec against each reference arm with strict opening-pair validation."""
     by_pair_arm: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
-        by_pair_arm[(pair_key_fn(row), str(row["arm"]))] = row
+        identity = (pair_key_fn(row), str(row["arm"]))
+        if identity in by_pair_arm:
+            raise BatchValidationError(f"Duplicate result for pair/arm {identity}")
+        by_pair_arm[identity] = row
 
     pair_keys = sorted({pair_key_fn(r) for r in rows})
     comparisons: dict[str, Any] = {}
@@ -183,6 +224,10 @@ def build_summary_report(
         run_dir, expected_experiment_id=expected_experiment_id, strict=strict
     )
     rows = [valid_map[k] for k in manifest["keys"] if k in valid_map]
+    if strict:
+        for row in rows:
+            if not isinstance(row.get(primary_metric), bool):
+                raise BatchValidationError(f"Missing or invalid {primary_metric} for {row['record_key']}")
     manifest_arms = list(manifest.get("arms") or [])
     planned_by_arm = Counter(str(t.get("arm")) for t in (manifest.get("tasks") or []) if isinstance(t, dict))
 

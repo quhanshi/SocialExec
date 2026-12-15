@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -11,10 +13,11 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 UPSTREAM_ROOT = REPO_ROOT / "external" / "NCP-ExploreToM"
 UPSTREAM_REPO = "https://github.com/benaslater/NCP-ExploreToM"
 UPSTREAM_COMMIT = "db2fe26a5c88dd11426e82d1c497a49d3d67c3dd"
+RUNTIME_LOCK = REPO_ROOT / "resources" / "benchmarks" / "ncp_exploretom" / "runtime_sha256.json"
 
 
 def verify_upstream_checkout() -> str:
-    """Ensure external/NCP-ExploreToM exists and matches the pinned commit when git metadata is present."""
+    """Check runtime source bytes, including dirty worktrees and source-only exports."""
     if not UPSTREAM_ROOT.is_dir():
         raise FileNotFoundError(
             f"Missing pinned NCP-ExploreToM checkout at {UPSTREAM_ROOT}. "
@@ -29,10 +32,19 @@ def verify_upstream_checkout() -> str:
             timeout=10,
         )
         head = proc.stdout.strip()
-        if proc.returncode == 0 and head and head != UPSTREAM_COMMIT:
+        if proc.returncode != 0 or head != UPSTREAM_COMMIT:
             raise RuntimeError(
                 f"NCP-ExploreToM HEAD {head} does not match pinned commit {UPSTREAM_COMMIT}"
             )
+    expected = json.loads(RUNTIME_LOCK.read_text(encoding="utf-8"))
+    for relative, digest in expected.items():
+        path = UPSTREAM_ROOT / relative
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing NCP runtime source: {path}")
+        # Git on Windows may convert LF to CRLF during checkout.
+        source = path.read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(source).hexdigest() != digest:
+            raise RuntimeError(f"NCP runtime source differs from {UPSTREAM_COMMIT}: {relative}")
     return UPSTREAM_COMMIT
 
 

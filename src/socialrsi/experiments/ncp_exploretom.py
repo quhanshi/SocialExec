@@ -16,7 +16,9 @@ from socialrsi.adapters.benchmarks.ncp_exploretom import (
     load_ncp_tasks,
 )
 from socialrsi.adapters.benchmarks.ncp_exploretom.dataset import DEFAULT_DATASET_PATH
-from socialrsi.adapters.benchmarks.ncp_exploretom.upstream import UPSTREAM_COMMIT
+from socialrsi.adapters.benchmarks.ncp_exploretom.upstream import (
+    RUNTIME_LOCK, UPSTREAM_COMMIT, verify_upstream_checkout,
+)
 from socialrsi.adapters.models.config import resolve_role_credentials
 from socialrsi.agents.workspace_seat import FOUR_ARMS, WorkspaceSeatAgent, arm_capability_spec
 from socialrsi.analysis.benchmark_summary import build_summary_report
@@ -222,6 +224,7 @@ def _build_frozen_manifest(episodes: list[Episode], *, run_mode: str, args: Any,
     sources = [
         Path(__file__),
         DEFAULT_DATASET_PATH,
+        RUNTIME_LOCK,
         *(
             ROOT / "src/socialrsi" / rel
             for rel in (
@@ -236,6 +239,8 @@ def _build_frozen_manifest(episodes: list[Episode], *, run_mode: str, args: Any,
             )
         ),
     ]
+    if run_mode in {"live", "smoke_offline"}:
+        verify_upstream_checkout()
     arms = list(dict.fromkeys(ep.arm for ep in episodes))
     openings = {
         ep.pair_key: {
@@ -249,6 +254,7 @@ def _build_frozen_manifest(episodes: list[Episode], *, run_mode: str, args: Any,
     return {
         "experiment_id": EXPERIMENT_ID,
         "upstream": UPSTREAM,
+        "upstream_runtime_sha256": sha256_file(RUNTIME_LOCK),
         "protocol_version": NCPExploreToMAdapter.protocol_version,
         "run_mode": run_mode,
         "model": episodes[0].model if episodes else args.model,
@@ -395,7 +401,7 @@ def _make_scripted_model(episodes: list[Episode]):
 
         # Task 1 (ncp_gb_l2_019): replay full reference solution -> Pass (1.0)
         # Task 2 (ncp_hosp_l3_009): satisfy all goals via ref, then break a satisfied goal -> Fail (0.0, any_subgoal_lost=True)
-        ref = task.reference_solution
+        ref = task.legal_reference_solution()
         if goal_id == sorted(tasks_by_id)[0]:
             if step_no <= len(ref):
                 payload = json.dumps(ref[step_no - 1], ensure_ascii=False)

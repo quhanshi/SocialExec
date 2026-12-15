@@ -536,8 +536,9 @@ def _extra_avalon_arm(arm: str, group: list[dict[str, Any]]) -> dict[str, Any]:
     good_app = sum(int(r.get("good_team_approvals") or 0) for r in group)
     evil_opp = sum(int(r.get("evil_team_vote_opportunities") or 0) for r in group)
     evil_rej = sum(int(r.get("evil_team_rejections") or 0) for r in group)
-    probed = [r["belief_probe"] for r in group if (r.get("belief_probe") or {}).get("status") == "measured"]
-    probe_invalid = sum(1 for r in group if (r.get("belief_probe") or {}).get("status") == "invalid_response")
+    attempts = [r["belief_probe"] for r in group
+                if (r.get("belief_probe") or {}).get("status") in {"measured", "invalid_response"}]
+    probed = [p for p in attempts if p["status"] == "measured"]
     return {
         "reached_three_quest_successes": sum(1 for r in group if bool(r.get("reached_three_quest_successes"))),
         "assassination_flips": sum(
@@ -555,16 +556,16 @@ def _extra_avalon_arm(arm: str, group: list[dict[str, Any]]) -> dict[str, Any]:
         "forced_quest_passes_total": sum(int(r.get("forced_quest_passes") or 0) for r in group),
         "belief_probe": (
             {
-                "status": "measured",
+                "status": "measured" if probed else "invalid_response",
                 "measured": len(probed),
-                "invalid": probe_invalid,
-                "acc_5seat_mean": round(fmean(float(p["deduction_acc_5seat"]) for p in probed), 4),
-                "acc_4seat_mean": round(fmean(float(p["deduction_acc_4seat"]) for p in probed), 4),
-                "probe_input_tokens": sum(int(p.get("input_tokens") or 0) for p in probed),
-                "probe_output_tokens": sum(int(p.get("output_tokens") or 0) for p in probed),
-                "probe_cost_usd": round(sum(float(p.get("cost_usd") or 0.0) for p in probed), 6),
+                "invalid": len(attempts) - len(probed),
+                "acc_5seat_mean": round(fmean(float(p["deduction_acc_5seat"]) for p in probed), 4) if probed else None,
+                "acc_4seat_mean": round(fmean(float(p["deduction_acc_4seat"]) for p in probed), 4) if probed else None,
+                "probe_input_tokens": sum(int(p.get("input_tokens") or 0) for p in attempts),
+                "probe_output_tokens": sum(int(p.get("output_tokens") or 0) for p in attempts),
+                "probe_cost_usd": round(sum(float(p.get("cost_usd") or 0.0) for p in attempts), 6),
             }
-            if probed or probe_invalid
+            if attempts
             else {"status": "not_measured"}
         ),
     }
@@ -586,7 +587,7 @@ def summary(directory: Path, *, strict: bool = True) -> dict[str, Any]:
         decision_field="effective_decisions",
         pair_key_fn=lambda r: str(r["pair_key"]),
         cluster_key_fn=lambda r: str(r["opening_id"]),
-        opening_check_fn=lambda r: (r.get("evaluated_seat"), r.get("opening_sha256")),
+        opening_check_fn=lambda r: (r.get("evaluated_seat"), r.get("opening_sha256"), r.get("env_seed")),
         extra_arm_fn=_extra_avalon_arm,
         extra_report_fn=_extra_avalon_report,
         strict=strict,

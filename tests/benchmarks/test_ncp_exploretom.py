@@ -82,6 +82,38 @@ def test_frozen_dataset_splits_and_reference_replay() -> None:
             assert sc["native_calls_used"] < t.solution_length
 
 
+def test_all_legal_references_replay_through_public_actions() -> None:
+    adapter = NCPExploreToMAdapter()
+    tasks = load_ncp_tasks()
+    assert len(tasks) == 232
+    for task in tasks:
+        state = adapter.initialize(task)
+        original = json.dumps(task.reference_solution)
+        for step in task.legal_reference_solution():
+            action = adapter.parse_action(state, json.dumps(step))
+            adapter.execute_action(state, action)
+        assert json.dumps(task.reference_solution) == original
+        score = adapter.score(state)
+        assert score["pass"] and score["native_calls_used"] == task.solution_length, task.goal_id
+        assert score["validation_error_calls"] == score["native_failed_calls"] == 0
+
+
+def test_runtime_pin_detects_modified_source(tmp_path, monkeypatch) -> None:
+    from socialrsi.adapters.benchmarks.ncp_exploretom import upstream
+
+    lock = json.loads(upstream.RUNTIME_LOCK.read_text(encoding="utf-8"))
+    for name in lock:
+        dest = tmp_path / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = (upstream.UPSTREAM_ROOT / name).read_bytes().replace(b"\r\n", b"\n")
+        dest.write_bytes(data.replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(upstream, "UPSTREAM_ROOT", tmp_path)
+    assert upstream.verify_upstream_checkout() == upstream.UPSTREAM_COMMIT
+    (tmp_path / "belief_tracker.py").write_bytes(b"# changed")
+    with pytest.raises(RuntimeError, match="belief_tracker.py"):
+        upstream.verify_upstream_checkout()
+
+
 def test_acceptance_cases_and_upstream_parity() -> None:
     adapter = NCPExploreToMAdapter()
     screen = load_ncp_tasks("screen")

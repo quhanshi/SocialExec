@@ -76,6 +76,7 @@ class ToolChat:
         reasoning_effort: str | None = None,
         max_tokens: int | None = None,
         _role: str = "evaluated",
+        tag: str | None = None,  # Local turn label for scripts and traces, never an SDK argument.
         **kwargs: Any,
     ) -> dict[str, Any]:
         wire = {**kwargs, "model": model, "messages": _messages(system, messages)}

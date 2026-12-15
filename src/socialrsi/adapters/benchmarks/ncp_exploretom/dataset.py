@@ -44,6 +44,28 @@ class NCPTask:
     reference_replay_calls: int
     goal_signature: tuple[str, ...]
 
+    def legal_reference_solution(self) -> tuple[dict[str, Any], ...]:
+        """Offline replay only. Keep the frozen upstream actions and budget intact.
+
+        The generator sometimes moves a container between rooms, which the
+        public tool rejects. Move the controller to the destination instead.
+        The subsequent put-in-container action sets the container's room.
+        """
+        if self.reference_replay_ok:
+            return self.reference_solution
+        mods = load_upstream_modules()
+        context = mods["contexts"][self.context_name]
+        container_type = mods["dummy_classes"]["DummyContainer"]
+        containers = {context[key] for key in context if isinstance(key, container_type)}
+        return tuple(
+            {"action": "enter_room", "args": {
+                "person": mods["LLM_CHARACTER_NAME"], "room": step["args"]["new_room"],
+            }}
+            if step["action"] == "move_object_room" and step["args"]["obj"] in containers
+            else step
+            for step in self.reference_solution
+        )
+
     def opening_sha256(self) -> str:
         payload = {
             "goal_id": self.goal_id,

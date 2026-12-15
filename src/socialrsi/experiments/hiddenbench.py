@@ -16,12 +16,13 @@ from socialrsi.adapters.benchmarks.hiddenbench import (
 )
 from socialrsi.adapters.models.config import resolve_role_credentials
 from socialrsi.agents.hiddenbench import HiddenBenchAgent
+from socialrsi.analysis.benchmark_summary import validate_and_load_run
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.experiments.resources import ROOT, load_universal_skill, sha256_file
 from socialrsi.runtime.accounting import load_prices
 from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.controller import execute_batch
-from socialrsi.runtime.storage import read_jsonl, save_snapshot
+from socialrsi.runtime.storage import save_snapshot
 
 EXPERIMENT_ID = "workspace/hiddenbench"
 UPSTREAM = "3be6ca16973e4fb751ffc0dfb7eb11f2d28335d1"
@@ -184,12 +185,21 @@ def paired(rows, reference):
 
 
 def summary(directory):
-    manifest = json.loads((directory / "frozen_manifest.json").read_text(encoding="utf-8"))
-    rows = list(read_jsonl(directory / "episodes.jsonl"))
-    keys = {r["record_key"] for r in rows}
-    if len(keys) != len(rows) or not keys.issubset(manifest["keys"]):
-        raise ValueError("Unexpected or duplicate HiddenBench records")
-    result = dict(completed=len(rows), expected=len(manifest["keys"]), profile=manifest["profile"], arms={})
+    manifest, valid, errors, counts = validate_and_load_run(
+        directory, expected_experiment_id=EXPERIMENT_ID
+    )
+    rows = [valid[key] for key in manifest["keys"] if key in valid]
+    for row in rows:
+        opening = manifest["openings"].get(f"{row['question']}:{row['seed']}")
+        expected_key = f"hb_{row['question']}_{row['seed']}_{row['arm']}"
+        if (row["record_key"] != expected_key or not opening or
+                row["profile"] != manifest["profile"] or
+                row["rounds"] != manifest["rounds_by_arm"].get(row["arm"]) or
+                (row["focus"], row["opening_sha256"]) != (opening["focus"], opening["sha256"])):
+            raise ValueError(f"HiddenBench episode differs from frozen plan: {row['record_key']}")
+    result = dict(completed=len(rows), expected=len(manifest["keys"]), profile=manifest["profile"], arms={},
+                  technical_error_rows=counts["technical_error_rows"],
+                  unresolved_error_keys=sorted({row["record_key"] for row in errors} - valid.keys()))
     for arm in manifest["arms"]:
         group = [r for r in rows if r["arm"] == arm]
         metrics = ("evaluated_initial_correct", "evaluated_final_correct", "pre_average_accuracy",
