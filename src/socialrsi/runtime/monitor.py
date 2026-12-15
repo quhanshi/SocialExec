@@ -1199,16 +1199,16 @@ class RuntimeMonitor:
 
         header_left = Text()
         if two_col:
-            # Shift progress bar to row 2 so it aligns horizontally with the right-hand speed gauge bar
+            # Row 2: progress bar (aligned with speed gauge bar); Row 4: status & timer capsules (1 blank line gap)
             if len(row2_l.plain) + 1 + len(meta_full.plain) <= left_hdr_w:
                 header_left.append("\n")
                 header_left.append_text(row1)
-                header_left.append("\n")
+                header_left.append("\n\n")
                 header_left.append_text(_justify_pair(row2_l, meta_full, left_hdr_w, min_gap=1))
             elif len(row2_l.plain) + 1 + len(meta_compact.plain) <= left_hdr_w:
                 header_left.append("\n")
                 header_left.append_text(row1)
-                header_left.append("\n")
+                header_left.append("\n\n")
                 header_left.append_text(_justify_pair(row2_l, meta_compact, left_hdr_w, min_gap=1))
             else:
                 header_left.append_text(row1)
@@ -1242,12 +1242,18 @@ class RuntimeMonitor:
             total_width=right_w if two_col else None,
             readout_w=shared_readout_w,
         )
+        measure = Console(width=inner, color_system=None)
         if two_col:
+            hdr_h = max(
+                len(measure.render_lines(header_left, measure.options.update(width=left_w))),
+                len(measure.render_lines(gauge, measure.options.update(width=right_w))),
+            )
+            hdr_sep = Text("\n".join(("│" if self.nerd else "|") for _ in range(hdr_h)), style="bright_black")
             header = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
             header.add_column(width=left_w)
             header.add_column(width=1)
             header.add_column(width=right_w)
-            header.add_row(header_left, Text(""), gauge)
+            header.add_row(header_left, hdr_sep, gauge)
         elif wide_header:
             header = Table.grid(expand=True, padding=(0, 1), pad_edge=False)
             header.add_column(ratio=1)
@@ -1261,9 +1267,8 @@ class RuntimeMonitor:
             header = header_left
 
         # Measure wrapped header lines, not just source newlines.
-        measure = Console(width=inner, color_system=None)
         header_lines = len(measure.render_lines(header, measure.options))
-        header_gap = 1 if height >= 24 else 0
+        header_gap = 0 if two_col else (1 if height >= 24 else 0)
         visible_logs = [] if two_col else (logs[-2:] if height >= 20 else [])
         body_h = max(0, height - 3 - header_lines - header_gap - len(visible_logs))
 
@@ -1310,8 +1315,11 @@ class RuntimeMonitor:
             used_left = len(measure.render_lines(left, measure.options.update(width=left_w))) if left.plain else 0
             tbl_w = max(36, left_w - 1) if two_col else left_w
 
-            # Section title aligned horizontally with right column's Throughput header
+            # Section title with 1-line breathing room below header capsules
             if two_col and body_h >= 6:
+                if height >= 24:
+                    left.append("\n")
+                    used_left += 1
                 sec_l = "\uf0ca Active Scenarios" if self.nerd else "Active Scenarios"
                 sec_r = f"{len(rows)} active"
                 sec_gap = max(1, tbl_w - len(sec_l) - len(sec_r))
