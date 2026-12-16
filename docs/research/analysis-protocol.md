@@ -1,6 +1,6 @@
 # 分析口径与复核流程
 
-[分析任务书](analysis-1368.md) · [研究总览](README.md)
+[分析任务书](../archive/analysis-1368.md) · [研究总览](README.md)
 
 以下路径相对独立分析任务包 `SocialExec_1368_Analysis_Task.zip` 解压目录。仓库只保留研究协议，不存放原始私有轨迹。
 

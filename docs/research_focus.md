@@ -1,6 +1,6 @@
 # Current research objective: executable environments for social and mental-state tasks
 
-See the [research index](research/README.md), [paired evidence](research/workspace.md), [refactoring plan](research/refactor.md) and [proposed experiments](research/plan.md). Persistent private notes are part of the workspace. The separate Notes arm measures a subset of its capabilities. Preserve the current protocol through the refactor before running new comparisons.
+See the [research index](research/README.md), [paired evidence](research/workspace.md), [original refactoring plan](archive/refactor.md) and [proposed experiments](research/plan.md). Persistent private notes are part of the workspace. The separate Notes arm measures a subset of its capabilities. See the [report index](reports/README.md) for completed comparisons and the [experiment catalog](../experiments/README.md) for current protocols.
 
 ## First research work (current priority)
 

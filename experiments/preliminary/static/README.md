@@ -11,6 +11,8 @@
 
 Static cognition-vs-action baseline across SimpleToM, ToMBench, and Avalon. Uses lightweight static benchmark adapters without fabricating multi-turn loops.
 
+Prepare the datasets before previewing. See the [data and reproduction guide](../../../docs/archive/phase1/README.md).
+
 ## Outputs
 
 Per-item JSONL predictions and parsed accuracy under results/; cognition vs. action gap summaries.
@@ -31,9 +33,11 @@ Per-item JSONL predictions and parsed accuracy under results/; cognition vs. act
 
 ## Historical Reports
 
-- `EXPERIMENT_REPORT.md`
-- `SUMMARY.md`
-- `RESEARCH_CONCLUSIONS_PHASE1_TO_4.md`
+- [Phase 1 复现步骤](../../../docs/archive/phase1/README.md)
+- [基准核查](../../../docs/archive/phase1/BENCHMARK_REVIEW.md)
+- [EXPERIMENT_REPORT.md](../../../docs/archive/phase1/EXPERIMENT_REPORT.md)
+- [SUMMARY.md](../../../docs/archive/phase1/SUMMARY.md)
+- [phase1-4.md](../../../docs/archive/phase1-4.md)
 
 ## Root Scripts & Configs Inventory
 

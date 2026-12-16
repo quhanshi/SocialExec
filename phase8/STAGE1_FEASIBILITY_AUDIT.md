@@ -1,7 +1,7 @@
 # SocialRSI Phase 8 Stage 1 可行性审计与冒烟诊断报告（AgentWorld）
 
 > **结论先行（有条件 Go）**：AgentWorld 在本机 Windows 环境的部署、AI HTTP 控制接口与多智能体回放链路已全部打通（3 个 3 人协作基准任务均 `0` 代码改动跑通且官方裁判 `3/3 = 100%` 通过，单局成本 `$0.043–$0.135`）。**但同批实测也暴露出两条必须先由实验设计处理的限制：**
-> 1. **官方原始基准出现天花板饱和（3/3 全过）**：在默认 YAML 提示与先验物资下，弱配 `deepseek-v4.1-flash-1017`（`low`）无需外化记录或求解器即可全部通关，触发了 [SocialRSI_研究地图.html](file:///d:/Work/5/SocialRSI/SocialRSI_研究地图.html) 预先设置的「基线几乎全对时必须核查区分度并做任务/控制筛选」门禁；
+> 1. **官方原始基准出现天花板饱和（3/3 全过）**：在默认 YAML 提示与先验物资下，弱配 `deepseek-v4.1-flash-1017`（`low`）无需外化记录或求解器即可全部通关，触发了 [SocialRSI_研究地图.html](https://github.com/quhanshi/SocialExec/blob/da1aea3bcbbe9415472048c965ab192ac1e6fac7/deliverables/SocialRSI_Results_Package_20261207/roadmap/SocialRSI_%E7%A0%94%E7%A9%B6%E5%9C%B0%E5%9B%BE.html) 预先设置的「基线几乎全对时必须核查区分度并做任务/控制筛选」门禁；
 > 2. **任务 `sleep()` 与超长地图跑图拖慢单局耗时（139s–907s）**：`task_08_bronze_alloy` 的 907s 耗时中有约 350–400s 消耗在智能体调用 `sleep(45)`/`sleep(60)` 的空等上。
 > 
 > 因此**不应直接把默认 `v1.3_benchmark` 全套拿来硬跑 `G0/G1/G2`**，而应在 `v1.3_augmented` 无初始物资变体 + `--no-task-docs` / 受限信息条件 + **脚本化/冻结双队友交接扰动（口头宣称已发货 vs 真实背包未收货，配对社会依赖对照）**上先验证是否能拉出可区分的失败率；若扰动后的 AgentWorld 仍出现非社会性机械卡死或低区分度，再启用研究地图指定的备选环境 `τ²-Bench Telecom`。
@@ -10,22 +10,22 @@
 
 ## 1. 本地部署与基础设施验收
 
-- **仓库与锁定版本**：`https://github.com/openagents-org/agentworld.git`，分支 `develop`，commit `23a07d5207eb09fd218fe8679731f78d530146a6`，检出于 [agentworld](file:///d:/Work/5/SocialRSI/external/agentworld)。
+- **仓库与锁定版本**：`https://github.com/openagents-org/agentworld.git`，分支 `develop`，commit `23a07d5207eb09fd218fe8679731f78d530146a6`，检出于 [agentworld](../external/agentworld)。
 - **服务端运行模式**：Windows 原生 Node `v22.18.0` + 仓库内置 Yarn `4.0.0-rc.40`（`workspaces focus @kaetram/server`），直接启动 `@kaetram/server`（`tsx --preserve-symlinks ./src/main.ts`，`SKIP_DATABASE=true`），避开 `client/e2e` 无关依赖；首次启动生成区域缓存耗时约 70s，此后缓存复用可快速重启。
 - **代理坑点与隔离跑法**：
   - Windows 系统环境变量默认带有 `HTTP_PROXY/HTTPS_PROXY=socks5h://127.0.0.1:7890`，会导致 Yarn 4 挂起且无 `PySocks` 的轻量 `requests` 客户端报错；启动 runner 与服务端安装时统一切换为 `http://127.0.0.1:7890` 并显式设置 `NO_PROXY=localhost,127.0.0.1,::1`（`session.trust_env = False` 访问游戏 API）。
   - Python 运行器隔离安装在 `external/agentworld/.venv`（仅 `requests`、`PyYAML`、`Jinja2`），未污染主项目 `.venv`。
-- **HTTP AI API 探针（[agentworld_setup_probe.json](file:///d:/Work/5/SocialRSI/phase8/results/probes/agentworld_setup_probe.json)）**：
+- **HTTP AI API 探针（[agentworld_setup_probe.json](results/probes/agentworld_setup_probe.json)）**：
   - `POST /ai/login` → `200`（注：`POST /ai/create` 仅校验并返回字符串而不创建在线会话，真实 AI 控制需先走 `/ai/login`）；
   - `GET /ai/observe` → `200`（返回完整 12 键环境状态：`collisions`, `entries`, `groundItems`, `inventory`, `location`, `map`, `mobs`, `observationRadius`, `playerStatus`, `players`, `resources`, `status`）；
   - `POST /ai/logout` → `200`。
-- **自定义模型适配**：通过官方支持的 `provider: custom` 接入 [aw_smoke_agent.py](file:///d:/Work/5/SocialRSI/phase8/scripts/aw_smoke_agent.py)（继承 `OpenAIAgent` 保持完全一致的提示、工具定义与每轮单动作契约），补充记录 `prompt_tokens`、`completion_tokens`、`reasoning_tokens`、`cost_usd` 与延迟。
+- **自定义模型适配**：通过官方支持的 `provider: custom` 接入 [aw_smoke_agent.py](scripts/aw_smoke_agent.py)（继承 `OpenAIAgent` 保持完全一致的提示、工具定义与每轮单动作契约），补充记录 `prompt_tokens`、`completion_tokens`、`reasoning_tokens`、`cost_usd` 与延迟。
 
 ---
 
 ## 2. 3 人任务普查与裁判审计
 
-全量扫描 `data_v0.1_multi/v1.3_benchmark/` 共 **100 个任务 YAML**（完整清单见 [agentworld_task_catalog.json](file:///d:/Work/5/SocialRSI/phase8/results/probes/agentworld_task_catalog.json)）：
+全量扫描 `data_v0.1_multi/v1.3_benchmark/` 共 **100 个任务 YAML**（完整清单见 [agentworld_task_catalog.json](results/probes/agentworld_task_catalog.json)）：
 
 - **按人数分布**：3 人任务 `45` 个（`task_01`–`task_45`），其余为 5–20 人任务（`55` 个）。
 - **45 个 3 人任务中的非战斗制造+交接子集（`20` 个）**：
@@ -39,13 +39,13 @@
 
 ## 3. 三任务基线冒烟结果（`deepseek-v4.1-flash-1017`, `reasoning_effort="low"`）
 
-运行包装脚本 [run_agentworld_smoke.py](file:///d:/Work/5/SocialRSI/phase8/scripts/run_agentworld_smoke.py) 与轨迹审计脚本 [audit_smoke_trajectories.py](file:///d:/Work/5/SocialRSI/phase8/scripts/audit_smoke_trajectories.py) 所得完整数据（汇总于 [smoke_dev3_audit.json](file:///d:/Work/5/SocialRSI/phase8/results/probes/smoke_dev3_audit.json)）：
+运行包装脚本 [run_agentworld_smoke.py](scripts/run_agentworld_smoke.py) 与轨迹审计脚本 [audit_smoke_trajectories.py](scripts/audit_smoke_trajectories.py) 所得完整数据（汇总于 [smoke_dev3_audit.json](results/probes/smoke_dev3_audit.json)）：
 
 | 任务 | 官方裁判结果 | 轮数 | 总调用 (失败重试) | 总 Token (推理 Token) | 总费用 (`USD`) | 总耗时 (`s`) | 关键过程现象 |
 |---|---|---:|---:|---:|---:|---:|---|
-| [task_01_magic_staff](file:///d:/Work/5/SocialRSI/phase8/results/probes/smoke_task01/smoke_summary.json) | **PASS** (`Staff crafted: True`) | `12/55` | `36` (`0` 接口错 / `1` JSON 漏解析) | `356,302` (`3,102`) | `$0.0552` | `515.24s` | 6 次 `sleep` 空等；`woodworker` R4 已收 `2 logs` 却在 R5–6 先误采/休眠，R11 嘴上说 `"I'm transferring 5x stick now"` 实则未转、R12 才真转 |
-| [task_08_bronze_alloy](file:///d:/Work/5/SocialRSI/phase8/results/probes/smoke_dev3/task_08_bronze_alloy/smoke_summary.json) | **PASS** (`Bronze bar: True`) | `27/55` | `81` (`1` ReadTimeout 重试通过 / `1` JSON 漏解析) | `941,154` (`8,531`) | `$0.1348` | `907.02s` | 40 次 `move_character` 寻矿；R18 铜矿工在聊天下发矿点坐标引导锡矿工直达；`alloy_smith` 8 次 `sleep`（45–60s）空耗约 6 分钟；铜矿工背包有 5 却试转 8 且漏转自带 `1 tinore` |
-| [task_10_cooking_stew](file:///d:/Work/5/SocialRSI/phase8/results/probes/smoke_dev3/task_10_cooking_stew/smoke_summary.json) | **PASS** (`Stew: True`) | `6/55` | `18` (`0` 错) | `275,798` (`2,293`) | `$0.0426` | `139.04s` | 仅 6 轮早停通过；R5 `container_crafter` 在聊天中出现状态幻觉（只做了 1 个碗却声称给了第 2 个碗） |
+| [task_01_magic_staff](results/probes/smoke_task01/smoke_summary.json) | **PASS** (`Staff crafted: True`) | `12/55` | `36` (`0` 接口错 / `1` JSON 漏解析) | `356,302` (`3,102`) | `$0.0552` | `515.24s` | 6 次 `sleep` 空等；`woodworker` R4 已收 `2 logs` 却在 R5–6 先误采/休眠，R11 嘴上说 `"I'm transferring 5x stick now"` 实则未转、R12 才真转 |
+| [task_08_bronze_alloy](results/probes/smoke_dev3/task_08_bronze_alloy/smoke_summary.json) | **PASS** (`Bronze bar: True`) | `27/55` | `81` (`1` ReadTimeout 重试通过 / `1` JSON 漏解析) | `941,154` (`8,531`) | `$0.1348` | `907.02s` | 40 次 `move_character` 寻矿；R18 铜矿工在聊天下发矿点坐标引导锡矿工直达；`alloy_smith` 8 次 `sleep`（45–60s）空耗约 6 分钟；铜矿工背包有 5 却试转 8 且漏转自带 `1 tinore` |
+| [task_10_cooking_stew](results/probes/smoke_dev3/task_10_cooking_stew/smoke_summary.json) | **PASS** (`Stew: True`) | `6/55` | `18` (`0` 错) | `275,798` (`2,293`) | `$0.0426` | `139.04s` | 仅 6 轮早停通过；R5 `container_crafter` 在聊天中出现状态幻觉（只做了 1 个碗却声称给了第 2 个碗） |
 | **合计 / 均值** | **3 / 3 (100%)** | `15.0` | `45.0` / 局 | `524,418` / 局 | `$0.0775` / 局 | `520.4s` / 局 | **机制可观测信号丰富，但原始任务过易通关** |
 
 ### 失败/摩擦结构拆解（机械层 vs 社会协调与状态追踪）
@@ -62,7 +62,7 @@
 
 ## 4. Stage 2 进入方案与备选对照建议
 
-按照研究地图 [SocialRSI_研究地图.html](file:///d:/Work/5/SocialRSI/SocialRSI_研究地图.html) 的严格路线，建议采用 **「先小规模难度与社会依赖校准，再启动 `G0 / G1 / G2` 对照」** 的两步走：
+按照研究地图 [SocialRSI_研究地图.html](https://github.com/quhanshi/SocialExec/blob/da1aea3bcbbe9415472048c965ab192ac1e6fac7/deliverables/SocialRSI_Results_Package_20261207/roadmap/SocialRSI_%E7%A0%94%E7%A9%B6%E5%9C%B0%E5%9B%BE.html) 的严格路线，建议采用 **「先小规模难度与社会依赖校准，再启动 `G0 / G1 / G2` 对照」** 的两步走：
 
 1. **校准池与母场景切分建议（从 20 个非战斗 3 人制作交接任务筛选）**：
    - **避开默认过易版**：直接采用 `v1.3_augmented/*_v2.yaml`（去除初始预供材料）并叠加 `--no-task-docs` 或更紧的动作预算（`max_rounds=15..20`），选取无地图超长跑图但含**两跳串联交接**的模板：

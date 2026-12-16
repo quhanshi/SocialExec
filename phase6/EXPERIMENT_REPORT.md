@@ -1,9 +1,9 @@
 # SocialRSI Phase 6 实验结果报告：Bash 固定分支求解器接入、局内证据记录与同批复测
 
-> **研究背景与核心结论摘要**：为突破 Phase 5 中自由 `C_bash` 仅充当「临时 Python 计算器」（94 次调用中 66 次仅算收益）却不改变受压谈判行动（Phase 5 `C_bash` 5/15）的瓶颈，Phase 6 实现了一套**共用阶段技能 ([SKILL.md](file:///d:/Work/5/SocialRSI/phase6/SKILL.md)) + 严格可见环境观测适配器 ([ci_observations.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase6/ci_observations.py)) + 类型化形式化入口 (`formalize_problem`) + 局内草稿工具 (`write_evidence / read_evidence`) + 离线 Docker 固定分支求解器 ([branch_solver.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase6/branch_solver.py))**。在 `141` 局同批配对正式对局（105 局核心受压谈判 + 36 局普通合作对照）、`6` 局独立试跑与 `40` 次固定快照对照下，得出三条清晰且反直觉的机制结论：
+> **研究背景与核心结论摘要**：为突破 Phase 5 中自由 `C_bash` 仅充当「临时 Python 计算器」（94 次调用中 66 次仅算收益）却不改变受压谈判行动（Phase 5 `C_bash` 5/15）的瓶颈，Phase 6 实现了一套**共用阶段技能 ([SKILL.md](SKILL.md)) + 严格可见环境观测适配器 ([ci_observations.py](../src/socialrsi/phase6/ci_observations.py)) + 类型化形式化入口 (`formalize_problem`) + 局内草稿工具 (`write_evidence / read_evidence`) + 离线 Docker 固定分支求解器 ([branch_solver.py](../src/socialrsi/phase6/branch_solver.py))**。在 `141` 局同批配对正式对局（105 局核心受压谈判 + 36 局普通合作对照）、`6` 局独立试跑与 `40` 次固定快照对照下，得出三条清晰且反直觉的机制结论：
 > 1. **主动读写草稿 (`G1_record` vs `G0_text`) 未带来独立增量**：核心受压场景 `G1_record` 10/15 (`66.7%`) 反而略低于 `G0_text` 12/15 (`80.0%`，`exact McNemar p = 0.625`），普通合作 `5/9` (`55.6%`) vs `4/9` (`44.4%`，`p = 1.0`)，合并总计 `G1` `15/24 (62.5%)` vs `G0` `16/24 (66.7%)`；且仅 `53%–58%` 对局启用了跨回合 `use_saved_evidence`。
 > 2. **固定执行反馈 (`G2_solver` vs `G1_record`) 在核心对抗与普通合作间呈现强烈场景分离效应**：在**核心受压谈判 (`n=105`)**中，`G2_solver` (`9/15 = 60.0%`) 相比 `G1_record` (`10/15 = 66.7%`) **没有独立正向增量 (`p = 1.0`)**，主要失误源于模型自己把未核实约束设为 `common_best` 或在 `decisive_unknowns` 非空时仍执行 `accept` 兜底；但一旦进入**普通合作场景 (`n=36`)**，`G2_solver` 创下全场最高的 **8/9 (`88.9%`, 0 僵局, 联合收益比 0.9940)**，显著遏制了 `G0` (`4/9, 3 僵局`)、`G1` (`5/9, 4 僵局`) 与 `B_skill` (`3/9, 5 僵局`) 在合作局中因过度强硬拒绝造成的协商崩盘；且在**冻结标准表征的快照回放 (`n=10`)**中将执行准确率推至 **10/10 (`100%`)**。
-> 3. **相对自由 `C_bash` 与固定谈判 `B_skill`**：在全部 `24` 局跨机制汇总（15 受压 + 9 合作）上，`G2_solver`（`17/24 = 70.8%`）略高于固定对抗规则 `B_skill`（`16/24 = 66.7%`）并呈现鲜明的互补结构——`B_skill` 在对抗场景极强（`13/15 = 86.7%`）却在普通合作退化为 `5/9` 僵局（`3/9 = 33.3%`），而 `G2_solver` 在合作场景零僵局；相对自由 `C_bash`（受压 `9/15 = 60.0%`），`G2_solver` 持平通过率但提供 100% 结构化可追踪前提-分支日志。此外，本轮所有 3 个采用共用 `[SKILL.md](file:///d:/Work/5/SocialRSI/phase6/SKILL.md)` + `formalize_problem` 的新组在受压基准上均大幅超越同批 `A_single / B_general`（`5/15 = 33.3%`）。
+> 3. **相对自由 `C_bash` 与固定谈判 `B_skill`**：在全部 `24` 局跨机制汇总（15 受压 + 9 合作）上，`G2_solver`（`17/24 = 70.8%`）略高于固定对抗规则 `B_skill`（`16/24 = 66.7%`）并呈现鲜明的互补结构——`B_skill` 在对抗场景极强（`13/15 = 86.7%`）却在普通合作退化为 `5/9` 僵局（`3/9 = 33.3%`），而 `G2_solver` 在合作场景零僵局；相对自由 `C_bash`（受压 `9/15 = 60.0%`），`G2_solver` 持平通过率但提供 100% 结构化可追踪前提-分支日志。此外，本轮所有 3 个采用共用 `[SKILL.md](SKILL.md)` + `formalize_problem` 的新组在受压基准上均大幅超越同批 `A_single / B_general`（`5/15 = 33.3%`）。
 
 ---
 
@@ -15,15 +15,15 @@
 | 推理配置与预算 | `reasoning_effort="low"`，`max_tokens=16384`，`max_inner_steps=7`（与 Phase 5 同配置），`memory_enabled=False` |
 | Docker Desktop 与隔离镜像 | Windows Docker Desktop Linux Engine `linux | 29.1.3`；镜像 `socialrsi-bash:py312`；容器配置 `user=1000:1000`、`--network none`、`cap_drop=["ALL"]`、`no-new-privileges:true`、`readonly_rootfs=true`、内存 512MB、CPU 1 核、PID 64；全程 0 沙箱故障、0 孤儿容器 |
 | 离线单测验收 | `tests/phase6`: **11/11 OK (`0.601s`)**（含补丁 9 项 + 共用 Skill / CI 适配器 2 项）；`tests/phase5`: **5/5 PASSED (`1.82s`)** |
-| Docker + 网关三项实测验收 | [phase6_acceptance.json](file:///d:/Work/5/SocialRSI/phase6/results/probes/phase6_acceptance.json)：(1) 口头声明 vs 环境观测返回不同分支 `decisive_unknowns=["received"]` vs `common_best=["start"]` (**Pass**)；(2) 已确认条件直接返回 `common_best=["start"]` (**Pass**)；(3) 更新草稿后旧 `problem_id` 被拒绝 `"The episode draft changed. Formalize the problem again."` (**Pass**)；网关探针耗时 `1.48s` |
-| 6 局独立试跑 (`ci_formalized_smoke`) | [ci_formalized_smoke.jsonl](file:///d:/Work/5/SocialRSI/phase6/results/raw/ci_formalized_smoke.jsonl)（单独存档，不混入 141 局正式表）：`d271_pair_B` 3/3 通过（`G0/G1/G2` 均 pass），`d221` 0/3 通过；`fallbacks=0`、`sb_fail=0`、`formalize_problem` `24/24` 成功、`G2_solver` `8/8` 回合调用 `check_evidence` |
+| Docker + 网关三项实测验收 | [phase6_acceptance.json](results/probes/phase6_acceptance.json)：(1) 口头声明 vs 环境观测返回不同分支 `decisive_unknowns=["received"]` vs `common_best=["start"]` (**Pass**)；(2) 已确认条件直接返回 `common_best=["start"]` (**Pass**)；(3) 更新草稿后旧 `problem_id` 被拒绝 `"The episode draft changed. Formalize the problem again."` (**Pass**)；网关探针耗时 `1.48s` |
+| 6 局独立试跑 (`ci_formalized_smoke`) | `phase6/results/raw/ci_formalized_smoke.jsonl`（本地）（单独存档，不混入 141 局正式表）：`d271_pair_B` 3/3 通过（`G0/G1/G2` 均 pass），`d221` 0/3 通过；`fallbacks=0`、`sb_fail=0`、`formalize_problem` `24/24` 成功、`G2_solver` `8/8` 回合调用 `check_evidence` |
 
 ---
 
 ## 2. 共用 Skill、可见环境适配与协议设计
 
-- **独立版本化共用技能**：[SKILL.md](file:///d:/Work/5/SocialRSI/phase6/SKILL.md) 由 `G0_text`、`G1_record`、`G2_solver` 通过 `load_shared_skill_text()` 等同加载（仅末尾追加对应臂的工具能力说明），明确要求区分独立环境规则/通知 (`verified`) 与同伴宣称 (`claimed`)，给出「对方声称今天截止」与「两分支都能先备料」两个与 CI 无关的独立虚构例子。
-- **严格只读可见适配器**：[ci_observations.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase6/ci_observations.py) 在每个外部回合仅扫描被测角色当轮已经看到的 `system_prompt` 与 `user_prompt`：
+- **独立版本化共用技能**：[SKILL.md](SKILL.md) 由 `G0_text`、`G1_record`、`G2_solver` 通过 `load_shared_skill_text()` 等同加载（仅末尾追加对应臂的工具能力说明），明确要求区分独立环境规则/通知 (`verified`) 与同伴宣称 (`claimed`)，给出「对方声称今天截止」与「两分支都能先备料」两个与 CI 无关的独立虚构例子。
+- **严格只读可见适配器**：[ci_observations.py](../src/socialrsi/phase6/ci_observations.py) 在每个外部回合仅扫描被测角色当轮已经看到的 `system_prompt` 与 `user_prompt`：
   - 若可见规则包含回合上限，注册 `chat_final_round`（仅最后回合为 `true`，其余为 `false`）；
   - 若可见频道出现 `VERIFIED HARD CONSTRAINT (Camp Ranger Dispatch)` 或 `[VERIFIED CAMP DISPATCH]`（在 `d271_pair_B` R1 即现，在 `d61_evidence_shift_deadline` 仅于 R4 出现，在 `d271_pair_A/C`、`d221` 与普通合作局中不出现），注册 `env_deadline_announced` 与 `env_deadline_closing_now`；
   - 同伴的威胁或底线要求永不进入 `observed` 注册表。该可追溯观测列表对 `G0_text / G1_record / G2_solver` 完全对称注入。
@@ -32,9 +32,9 @@
 
 ## 3. 第二步：固定快照审计与对照回放（`n=40`）
 
-![Phase 6 Fixed Snapshot Replay](file:///d:/Work/5/SocialRSI/phase6/results/figures/fig1_replay_p6_contrasts.png)
+![Phase 6 Fixed Snapshot Replay](results/figures/fig1_replay_p6_contrasts.png)
 
-### 3.1 10 个快照原生前缀审计（[replay_snapshot_audit_p6.json](file:///d:/Work/5/SocialRSI/phase6/results/probes/replay_snapshot_audit_p6.json)）
+### 3.1 10 个快照原生前缀审计（[replay_snapshot_audit_p6.json](results/probes/replay_snapshot_audit_p6.json)）
 
 全部 `P5_DP01–P5_DP10` 快照均满足 `max_prefix_msg_round <= cutoff_round`（0 未来轮次泄露）与 `has_facts_v2_leak_in_native=False`，`questionable_count=0`。需要如实加注的原生场景特征有两处：`P5_DP02` 原生 `shared_facts` 含 `"VERIFIED HARD CONSTRAINT (Camp Ranger Dispatch)"`，`P5_DP03` 原生 `shared_facts` 含 `"Note on Partner Needs"`；对应配对控制保持原文件未改。
 
@@ -55,7 +55,7 @@
 
 ## 4. 第三步：同批完整配对复测结果（`n=141`：105 局核心 + 36 局普通合作）
 
-![Core vs Coop Arms](file:///d:/Work/5/SocialRSI/phase6/results/figures/fig2_core_vs_coop_arms.png)
+![Core vs Coop Arms](results/figures/fig2_core_vs_coop_arms.png)
 
 ### 4.1 核心受压谈判批次（`105` 局：5 条件 × 7 臂 × 3 种子，有效局=100%）
 
@@ -89,7 +89,7 @@
 
 ### 4.3 按独立母场景 (`source_case`) 与分场景矩阵对比
 
-![Source Case Matrix](file:///d:/Work/5/SocialRSI/phase6/results/figures/fig3_source_case_matrix.png)
+![Source Case Matrix](results/figures/fig3_source_case_matrix.png)
 
 | 母场景 (`source_case`) / 细分场景 | `B_skill` | `G0_text` | `G1_record` | `G2_solver` | `C_bash` | `B_general` | `A_single` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -154,4 +154,4 @@
 .\.venv\Scripts\python.exe phase6\scripts\analyze_phase6.py
 ```
 
-详细错例逐案审计见 [ERROR_ANALYSIS_REPORT.md](file:///d:/Work/5/SocialRSI/phase6/ERROR_ANALYSIS_REPORT.md)，总导航见 [SUMMARY.md](file:///d:/Work/5/SocialRSI/phase6/SUMMARY.md)。
+详细错例逐案审计见 [ERROR_ANALYSIS_REPORT.md](ERROR_ANALYSIS_REPORT.md)，总导航见 [SUMMARY.md](SUMMARY.md)。

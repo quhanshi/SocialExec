@@ -26,4 +26,4 @@ Reconstructed dev-set replays, blind rescores, and action-change audits (dev set
 
 ## Historical Reports
 
-- `phase15/PHASE15_REPORT.md`
+- [PHASE15_REPORT.md](../../../phase15/PHASE15_REPORT.md)

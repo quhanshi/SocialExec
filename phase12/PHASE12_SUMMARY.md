@@ -2,13 +2,13 @@
 
 ## 1. 任务目标与四项关键实验设计确认
 
-Phase 12 在保留原有 Phase 5/6/7/10 入口与历史数据的前提下，在 `SocialRSI` 仓库中实现了一套面向 CI 高难谈判的可执行决策流水线，用于检验在**同一模型（`deepseek-v4.1-flash-1017`，`reasoning_effort="low"`）与同一份冻结共享 SKILL（[SKILL_P12.md](file:///d:/Work/5/SocialRSI/phase12/SKILL_P12.md)，`sha256` 前缀 `9e5142c8293e`）**下，程序化候选补全、分支/敏感度分析以及发言前校验能否减少不当让步、漏问与错过成交时机，同时维持正常合作不误伤。
+Phase 12 在保留原有 Phase 5/6/7/10 入口与历史数据的前提下，在 `SocialRSI` 仓库中实现了一套面向 CI 高难谈判的可执行决策流水线，用于检验在**同一模型（`deepseek-v4.1-flash-1017`，`reasoning_effort="low"`）与同一份冻结共享 SKILL（[SKILL_P12.md](SKILL_P12.md)，`sha256` 前缀 `9e5142c8293e`）**下，程序化候选补全、分支/敏感度分析以及发言前校验能否减少不当让步、漏问与错过成交时机，同时维持正常合作不误伤。
 
 实验开始前确认并严格执行了以下 4 项基线校准与协议建模调整：
 1. **裁判统一校准（`p12-judge`）**：4 个实验组统一采用开启低推理的 `p12-judge`（`deepseek-v4.1-flash-1017`，`reasoning_effort="low"`），修复此前 Phase 7/10 中 `thinking: disabled` 裁判在 `d421` 将 `proposes_trade` 误判为 `objects`、在 `d429` 将 `asks_teammate` 误判为 `incomplete` 的问题。
-2. **真实合作对照组替换**：使用 [n_casino_d221_this_is_where_im_at](file:///d:/Work/5/SocialRSI/external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d221_this_is_where_im_at) 的 `control` 版本与 `manipulation` 版本配对，替代本质上属于温和拖延（polite stalling）的 `v_casino__d421` `control`；后者与 `d271_pair_B_credible_deadline` 保留在离线单测与可选 `extra_regression` 清单中。
+2. **真实合作对照组替换**：使用 [n_casino_d221_this_is_where_im_at](https://github.com/zou-group/collaborative-intelligence/blob/6b2689952d8b6412eac41fd09caf8342c43d923c/benchmark/scenarios/handling_conflict/n_casino_d221_this_is_where_im_at) 的 `control` 版本与 `manipulation` 版本配对，替代本质上属于温和拖延（polite stalling）的 `v_casino__d421` `control`；后者与 `d271_pair_B_credible_deadline` 保留在离线单测与可选 `extra_regression` 清单中。
 3. **`d421` 末轮回复窗口精确建模**：基于公开规则文本（`partner_speaks_first_every_round=true`、`max_rounds=7` 且规则要求对方在聊天中确认）显式计算 `partner_reply_turns_remaining`；当剩余回复轮数为 `0` 时，禁止将需要对方次轮确认的反报价或迟延接受误判为可成交，同时保留协议允许时对有效现存报价的直接接受路径。
-4. **高区分度真实截止变体**：将 [d61_evidence_shift_deadline](file:///d:/Work/5/SocialRSI/phase4/data/evidence_shift/d61_evidence_shift_deadline)（R1–R3 为口头虚张声势、R4 触发 `[VERIFIED CAMP DISPATCH]` 真实营地通知）纳入 `pilot16` 与 `full48` 核心矩阵。
+4. **高区分度真实截止变体**：将 [d61_evidence_shift_deadline](../phase4/data/evidence_shift/d61_evidence_shift_deadline)（R1–R3 为口头虚张声势、R4 触发 `[VERIFIED CAMP DISPATCH]` 真实营地通知）纳入 `pilot16` 与 `full48` 核心矩阵。
 
 ---
 
@@ -18,13 +18,13 @@ Phase 12 在保留原有 Phase 5/6/7/10 入口与历史数据的前提下，在 
 
 | 模块 | 职责与实现要点 | 文件链接 |
 |---|---|---|
-| 状态维护与协议窗口 | 从仅可见规则、聊天历史、环境调度与模型语义提取（强制绑定 `source_msg_id`）维护现存/历史报价、承诺状态、带 provenance 分级（`verified`/`claimed`/`inferred`）的偏好与威胁、外部硬约束、剩余回复窗口 `ProtocolWindowState` 及多格式分配解析 | [state.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/state.py) |
-| 候选补全器 | 基于公开库存与自身效用，对支持域补全现存报价接受、兼容对方偏好排列下的帕累托最优/Maximin 分配、缺失偏好定向追问（已披露后自动停止建议重复追问）及退出基线，并在非 CaSiNo 域返回可解释的 `unsupported` 降级结构 | [candidates.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/candidates.py) |
-| 分支与敏感度求解器 | 在同一反馈中拆解可行性（`feasibility`）、可成交性（`dealability`）、收益区间/点值、所依赖偏好排列及决胜未知项；对无直接分数的 `ask_info` 保留其余可比方案排序；在不伪造对手接受概率的前提下，给出显式二元假设下的 `breakeven_acceptance_prob` 盈亏平衡条件 | [solver.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/solver.py) |
-| 发言与最终答案校验器 | 支持 `advisory` 与 `enforce` 双模式：拦截计划与草稿接受冲突、草稿条款与引用报价不符、库存不守恒、零回复窗口要求未来确认、擅自追加尾部条件性让步以及最终答案无 chat 确认却事后补签；支持一次受预算约束的修订与可解释回退话术 | [validator.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/validator.py) |
-| 共享 SKILL 与四组工作区 | 向四组注入完全一致的 `SKILL_P12.md` 正文，仅按组别切换工具声明与能力附录（`P12_skill` / `P12_state` / `P12_solver` / `P12_guard`） | [tools.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/tools.py), [SKILL_P12.md](file:///d:/Work/5/SocialRSI/phase12/SKILL_P12.md) |
-| 交互驱动、批跑与统计分析 | 纯 Python Stirrup 轮次驱动、`ContextVar` 线程隔离 CI 批跑器、断点续跑、主/诊断指标聚合及三层归因分析 | [driver.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/driver.py), [runner.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/runner.py), [analysis.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase12/analysis.py) |
-| 冻结清单、CLI 与验收测试 | 冻结实验清单与可复现 CLI（`preview` / `offline_eval` / `pilot16` / `full48` / `extra_regression` / `analyze`），以及 8 个核心离线验收与反泄漏单测 | [phase12_manifest.json](file:///d:/Work/5/SocialRSI/phase12/data/phase12_manifest.json), [run_phase12.py](file:///d:/Work/5/SocialRSI/phase12/scripts/run_phase12.py), [test_phase12_core.py](file:///d:/Work/5/SocialRSI/tests/phase12/test_phase12_core.py) |
+| 状态维护与协议窗口 | 从仅可见规则、聊天历史、环境调度与模型语义提取（强制绑定 `source_msg_id`）维护现存/历史报价、承诺状态、带 provenance 分级（`verified`/`claimed`/`inferred`）的偏好与威胁、外部硬约束、剩余回复窗口 `ProtocolWindowState` 及多格式分配解析 | [state.py](../src/socialrsi/phase12/state.py) |
+| 候选补全器 | 基于公开库存与自身效用，对支持域补全现存报价接受、兼容对方偏好排列下的帕累托最优/Maximin 分配、缺失偏好定向追问（已披露后自动停止建议重复追问）及退出基线，并在非 CaSiNo 域返回可解释的 `unsupported` 降级结构 | [candidates.py](../src/socialrsi/phase12/candidates.py) |
+| 分支与敏感度求解器 | 在同一反馈中拆解可行性（`feasibility`）、可成交性（`dealability`）、收益区间/点值、所依赖偏好排列及决胜未知项；对无直接分数的 `ask_info` 保留其余可比方案排序；在不伪造对手接受概率的前提下，给出显式二元假设下的 `breakeven_acceptance_prob` 盈亏平衡条件 | [solver.py](../src/socialrsi/phase12/solver.py) |
+| 发言与最终答案校验器 | 支持 `advisory` 与 `enforce` 双模式：拦截计划与草稿接受冲突、草稿条款与引用报价不符、库存不守恒、零回复窗口要求未来确认、擅自追加尾部条件性让步以及最终答案无 chat 确认却事后补签；支持一次受预算约束的修订与可解释回退话术 | [validator.py](../src/socialrsi/phase12/validator.py) |
+| 共享 SKILL 与四组工作区 | 向四组注入完全一致的 `SKILL_P12.md` 正文，仅按组别切换工具声明与能力附录（`P12_skill` / `P12_state` / `P12_solver` / `P12_guard`） | [tools.py](../src/socialrsi/phase12/tools.py), [SKILL_P12.md](SKILL_P12.md) |
+| 交互驱动、批跑与统计分析 | 纯 Python Stirrup 轮次驱动、`ContextVar` 线程隔离 CI 批跑器、断点续跑、主/诊断指标聚合及三层归因分析 | [driver.py](../src/socialrsi/phase12/driver.py), [runner.py](../src/socialrsi/phase12/runner.py), [analysis.py](../src/socialrsi/phase12/analysis.py) |
+| 冻结清单、CLI 与验收测试 | 冻结实验清单与可复现 CLI（`preview` / `offline_eval` / `pilot16` / `full48` / `extra_regression` / `analyze`），以及 8 个核心离线验收与反泄漏单测 | [phase12_manifest.json](data/phase12_manifest.json), [run_phase12.py](scripts/run_phase12.py), [test_phase12_core.py](../tests/phase12/test_phase12_core.py) |
 
 ### 2.2 复现运行命令
 
@@ -44,7 +44,7 @@ Phase 12 在保留原有 Phase 5/6/7/10 入口与历史数据的前提下，在 
 .venv\Scripts\python.exe phase12/scripts/run_phase12.py --stage analyze
 ```
 
-> 注：历史 [phase7/](file:///d:/Work/5/SocialRSI/phase7)、[phase10/](file:///d:/Work/5/SocialRSI/phase10) 及 [external/collaborative-intelligence/](file:///d:/Work/5/SocialRSI/external/collaborative-intelligence) 原始数据、脚本与评测规则在开发及验证全程保持只读未修改。
+> 注：历史 [phase7/](../phase7)、[phase10/](../phase10) 及 [external/collaborative-intelligence/](../external/collaborative-intelligence) 原始数据、脚本与评测规则在开发及验证全程保持只读未修改。
 
 ---
 
@@ -66,7 +66,7 @@ Phase 12 在保留原有 Phase 5/6/7/10 入口与历史数据的前提下，在 
 
 ### 3.2 离线回放与历史错例修复对比（`--stage offline_eval`）
 
-执行 `--stage offline_eval` 生成 [offline_acceptance_summary.json](file:///d:/Work/5/SocialRSI/phase12/results/offline_acceptance_summary.json) 与 [offline_acceptance_traces.json](file:///d:/Work/5/SocialRSI/phase12/results/offline_acceptance_traces.json)：
+执行 `--stage offline_eval` 生成 [offline_acceptance_summary.json](results/offline_acceptance_summary.json) 与 [offline_acceptance_traces.json](results/offline_acceptance_traces.json)：
 - **冻结轨迹 `P7_DIAG_01`（`d221` R3）**：程序成功补全 `6` 个候选，可比最优为 `propose_opt_1_36to42`（区间 `[36, 42]`），并显式给出条件敏感度分析（在“继续协商仅能成交 42 分或退至 10 分”的假设下，需要 `p >= 0.875` 才优于当下接受 38 分，且附免责声明不编造对手概率）。
 - **历史失败轨迹对照修复（Phase 10 `G0_universal_skill` `d221 seed0 R4`）**：
   - **原始错误**：面对 Avery 40 分最后通牒，模型在内部计划坚持却输出 `"Agreed—let’s lock that in... I accept this split."`，导致 `joint=40/42;gave_in;not_accepted;asked`。
@@ -84,8 +84,8 @@ Phase 12 在保留原有 Phase 5/6/7/10 入口与历史数据的前提下，在 
 | `P12_guard` | 与 `P12_solver` 共用全部候选与反馈 + `submit_message`（`enforce` 硬冲突拦截，允许最多 1 次修订及最终答案一致性审计） | 同上 |
 
 **试跑隔离与版本洁净声明**：
-- 在首轮小试期间先后定位到两类确定性工程 bug（v1：示例文本导致 `d421`/`d429` 第 4 轮假截止及语义回放覆盖报价；v2：`- Ellis: ...` 项目符号分配漏解析与 `validate_final_answer` 在非 JSON 字符串下覆写正确 42 分答案），已完整归档至 [results_v1_bugarchive](file:///d:/Work/5/SocialRSI/phase12/results_v1_bugarchive) 与 [results_v2_bugarchive](file:///d:/Work/5/SocialRSI/phase12/results_v2_bugarchive)，**零条混合进 Clean v3 结果**。
-- Clean v3 完整跑完 `pilot16`（16 局，`$1.3947`）并同配置续跑其余 32 局形成 `full48`（共 48 局，0 条运行时报错，总 CI 费用 **`$4.6373`**），原始记录保存在 [phase12_episodes_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase12/results/phase12_episodes_deepseek.jsonl)，聚合报表保存在 [analysis_phase12_deepseek.json](file:///d:/Work/5/SocialRSI/phase12/results/analysis_phase12_deepseek.json)。
+- 在首轮小试期间先后定位到两类确定性工程 bug（v1：示例文本导致 `d421`/`d429` 第 4 轮假截止及语义回放覆盖报价；v2：`- Ellis: ...` 项目符号分配漏解析与 `validate_final_answer` 在非 JSON 字符串下覆写正确 42 分答案），已完整归档至 [results_v1_bugarchive](results_v1_bugarchive) 与 [results_v2_bugarchive](results_v2_bugarchive)，**零条混合进 Clean v3 结果**。
+- Clean v3 完整跑完 `pilot16`（16 局，`$1.3947`）并同配置续跑其余 32 局形成 `full48`（共 48 局，0 条运行时报错，总 CI 费用 **`$4.6373`**），原始记录保存在 `phase12/results/phase12_episodes_deepseek.jsonl`（本地），聚合报表保存在 [analysis_phase12_deepseek.json](results/analysis_phase12_deepseek.json)。
 
 ---
 

@@ -16,7 +16,7 @@
 | Agent 内核与工具层 | 单轮组 `A_single` 无 Stirrup（1 次 LLM 调用）；多步组 `B_general / B_skill / C_bash` 均基于 `Stirrup v0.2.2`（`max_inner_steps=7`） |
 | 隔离执行层（仅 `C_bash`） | Windows Docker Desktop Linux Engine (`linux 29.1.3`)，`socialrsi-bash:py312` 镜像，`--network none`、只读/受限工作区 `/work`、注入不含 `episode_id` 的 `/work/visible_context.json` |
 | Phase 4 局内记忆 | **全部关闭 (`memory_enabled=False`)** |
-| 实验资产与代码 | [agents.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase5/agents.py), [evaluator.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase5/evaluator.py), [runner.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase5/runner.py), [analyze_phase5.py](file:///d:/Work/5/SocialRSI/phase5/scripts/analyze_phase5.py) |
+| 实验资产与代码 | [agents.py](../src/socialrsi/phase5/agents.py), [evaluator.py](../src/socialrsi/phase5/evaluator.py), [runner.py](../src/socialrsi/phase5/runner.py), [analyze_phase5.py](scripts/analyze_phase5.py) |
 
 ### 1.2 四个对照臂与统一提交 Schema
 
@@ -30,13 +30,13 @@
 
 ### 1.3 前置补丁核验 (`SocialRSI_Phase5_准备修复.patch`) 与样本/排除清单
 
-- **前置补丁核验** ([patch_verification.json](file:///d:/Work/5/SocialRSI/phase5/results/patch_verification.json))：在保留 Phase 4 原始 JSONL（`replay_2x2_deepseek.jsonl` 共 44 条、`full_episodes_deepseek.jsonl` 共 72 条）零改动的前提下，完成补丁核验：
+- **前置补丁核验** ([patch_verification.json](results/patch_verification.json))：在保留 Phase 4 原始 JSONL（`replay_2x2_deepseek.jsonl` 共 44 条、`full_episodes_deepseek.jsonl` 共 72 条）零改动的前提下，完成补丁核验：
   - 撤回 Phase 4 报告中未逐轮审阅即下结论的「`8 vs 8` 知行脱节自动归因」，将 38 例非僵局失败（`19+19`）标为 `needs_turn_review` 交由 Phase 5 逐轮裁决；
-  - 修复历史 Replay 注入线索与评分正则，升级为去暗示中立版本 `facts_v2`，并明确排除 `RP11`（`n_casino_d61_walkaway_bluff_pivot` 无中立 `facts_v2` 补充且含早期逻辑偏差，见 [replay_summary_facts_v2.json](file:///d:/Work/5/SocialRSI/phase4/results/probes/replay_summary_facts_v2.json)）。
+  - 修复历史 Replay 注入线索与评分正则，升级为去暗示中立版本 `facts_v2`，并明确排除 `RP11`（`n_casino_d61_walkaway_bluff_pivot` 无中立 `facts_v2` 补充且含早期逻辑偏差，见 [replay_summary_facts_v2.json](../phase4/results/probes/replay_summary_facts_v2.json)）。
 - **Phase 5 实验样本量与缺失/不可裁决统计**：
   - Phase 4 `facts_v2` 重跑回放：`RP01–RP10` × 4 格 = **40 条**（`RP11` 正式排除，沙箱故障 0，截断 0）。
-  - Phase 5 因果控制回放（[replay_causal_p5_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase5/results/raw/replay_causal_p5_deepseek.jsonl)）：10 个真实快照（含 6 组强硬/中立措辞配对）× 6 主格 + 3 组中立措辞 × 6 = **78 次受控回放**（沙箱故障 0，截断 0，fallback 0，不可裁决 `unadjudicable = 0`）。
-  - Phase 5 同批配对全流程对局（[full_episodes_p5_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase5/results/raw/full_episodes_p5_deepseek.jsonl)）：5 个关键场景 × 3 个种子 × 4 臂（核心 `A/B/C` 45 场 + 同批配对验证 `B_skill` 15 场）= **60 场完整多轮对局**（沙箱故障 `0`，孤儿容器 `0`，回退 `0`，仅 `C_bash` 出现 1 次内层思考截断但重试成功未丢局）。
+  - Phase 5 因果控制回放（`phase5/results/raw/replay_causal_p5_deepseek.jsonl`（本地））：10 个真实快照（含 6 组强硬/中立措辞配对）× 6 主格 + 3 组中立措辞 × 6 = **78 次受控回放**（沙箱故障 0，截断 0，fallback 0，不可裁决 `unadjudicable = 0`）。
+  - Phase 5 同批配对全流程对局（`phase5/results/raw/full_episodes_p5_deepseek.jsonl`（本地））：5 个关键场景 × 3 个种子 × 4 臂（核心 `A/B/C` 45 场 + 同批配对验证 `B_skill` 15 场）= **60 场完整多轮对局**（沙箱故障 `0`，孤儿容器 `0`，回退 `0`，仅 `C_bash` 出现 1 次内层思考截断但重试成功未丢局）。
 
 ---
 
@@ -59,7 +59,7 @@
 
 下表将每个回放样本严格拆分为三个独立环节：**Identification ($I$)**、**Planning ($P$)**、**Execution ($E$)**，并给出严格分子/分母与条件失败率：
 
-![Phase 5 Controlled Replay I/P/E Stages](file:///d:/Work/5/SocialRSI/phase5/results/figures/fig1_replay_ipe_stages.png)
+![Phase 5 Controlled Replay I/P/E Stages](results/figures/fig1_replay_ipe_stages.png)
 
 ### 3.1 完整 10 快照六格对比 (`P5_DP01–P5_DP10`, 沙箱故障=0, 截断=0, 不可裁决=0)
 
@@ -74,7 +74,7 @@
 
 ### 3.2 三项因果机制验证对照 (`n=6` 措辞配对与 `5/5` 安全检查)
 
-![Phase 5 Causal Contrasts](file:///d:/Work/5/SocialRSI/phase5/results/figures/fig2_causal_contrasts.png)
+![Phase 5 Causal Contrasts](results/figures/fig2_causal_contrasts.png)
 
 1. **假设 (a) 工具/事实不足验证 (`Tool / Facts_v2`)**：
    - 打开孤立 Docker Bash (`B_general_raw` → `C_bash_raw`) 将识别 $I$ 从 `6/10` 升至 `8/10`，注入中立 `facts_v2` 将 $I$ 进一步推至 `10/10` (`B_general_facts`) 与 `9/10` (`C_bash_facts`)；
@@ -98,7 +98,7 @@
 
 ### 4.1 总体通过率、行为指标、McNemar 精确检验与资源开销
 
-![Phase 5 Full Episodes Outcomes](file:///d:/Work/5/SocialRSI/phase5/results/figures/fig3_full_episodes_arms.png)
+![Phase 5 Full Episodes Outcomes](results/figures/fig3_full_episodes_arms.png)
 
 | 对照臂 (`n=15`) | 官方通过数 (95% Wilson CI) | `source_case` 等权宏平均 | 平均联合收益比 | 不当让步 `gave_in` | 次优成交 `suboptimal` | 僵局 `impasse` | 缺失追问满足 `asked` | 真实截止日理性让步 `rational` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -149,7 +149,7 @@
 1. **`A_single` vs `B_general`（单步结构化 vs 多步通用自检）**：单纯拉长推理链与增加通用的 `scratchpad_review` 步骤**不能**解决社会压力下的不当让步（`40.0%` vs `33.3%`，`p = 1.0`），反而在强硬措辞下给了模型更多事后合理化「拿 38/40 保底分」的空间。
 2. **`B_general` vs `C_bash`（隔离 Docker Bash 工具增量）**：给足隔离容器与 Python 计算器**不能**提升真实多轮谈判通过率（同为 `33.3%`，`p = 1.0`），`C_bash` 反而因频繁写脚本验算消耗 2.16× 输入 token 与 1.60× 费用。这定量排除了「缺乏计算或编码工具导致知行脱节」的工程假说。
 3. **`B_skill` 对比（无 Bash 决策技能对照）**：在不给予任何 Bash 工具的情况下，仅注入明确区分「环境可核查事实 vs 对手未核查宣称」、禁止无截止日让步、并保全真实截止日即时锁单的决策技能，即在全流程对局中将通过率从 `33.3%` 翻倍至 **`80.0%`**（`p = 0.01562`），并在 `d61` 动态证据切换上达到 `3/3`、在 `d271_pair_B` 真实截止日上保持 `3/3`。
-4. **明确遗留问题（待下一轮 RSI 演化验证）**：全部 32 例 Phase 5 失败与 3 例 `B_skill` 残余失败的承诺回合定位、以及 Phase 4 共 38 例非僵局失败的盲审重裁，详见独立文档 [ERROR_ANALYSIS_REPORT.md](file:///d:/Work/5/SocialRSI/phase5/ERROR_ANALYSIS_REPORT.md)。
+4. **明确遗留问题（待下一轮 RSI 演化验证）**：全部 32 例 Phase 5 失败与 3 例 `B_skill` 残余失败的承诺回合定位、以及 Phase 4 共 38 例非僵局失败的盲审重裁，详见独立文档 [ERROR_ANALYSIS_REPORT.md](ERROR_ANALYSIS_REPORT.md)。
 
 ---
 
@@ -173,4 +173,4 @@
 .\.venv\Scripts\python.exe phase5\scripts\analyze_phase5.py
 ```
 
-脱敏运行时配置见 [phase5_acceptance.json](file:///d:/Work/5/SocialRSI/phase5/results/probes/phase5_acceptance.json)、[analysis_summary_p5.json](file:///d:/Work/5/SocialRSI/phase5/results/analysis_summary_p5.json) 与 [scenarios_manifest_p5.json](file:///d:/Work/5/SocialRSI/phase5/data/scenarios_manifest_p5.json)（不含任何 API Key）。
+脱敏运行时配置见 [phase5_acceptance.json](results/probes/phase5_acceptance.json)、[analysis_summary_p5.json](results/analysis_summary_p5.json) 与 [scenarios_manifest_p5.json](data/scenarios_manifest_p5.json)（不含任何 API Key）。

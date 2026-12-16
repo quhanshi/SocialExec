@@ -26,4 +26,4 @@ AgentWorld text-group calibration runs (7/8 clean optimal) and prespecified earl
 
 ## Historical Reports
 
-- `phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md`
+- [STAGE2_CALIBRATION_AND_PILOT_REPORT.md](../../../phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md)

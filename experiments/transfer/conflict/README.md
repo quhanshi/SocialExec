@@ -27,4 +27,4 @@ Conflict backtest records for DeepSeek and Qwen with frozen universal SKILL.
 
 ## Historical Reports
 
-- `reports/phase10/PHASE10_CI_BACKTEST_AND_TAKEOVER_REPORT.md`
+- [PHASE10_CI_BACKTEST_AND_TAKEOVER_REPORT.md](../../../reports/phase10/PHASE10_CI_BACKTEST_AND_TAKEOVER_REPORT.md)

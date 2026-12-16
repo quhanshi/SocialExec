@@ -3,8 +3,8 @@
 - **Experiment ID**: `preliminary/memory`
 - **Legacy Phase**: Phase 4
 - **Protocol Version**: `auto_memory_v4`
-- **Status**: `archived_readable`
-- **Entrypoint**: `python -m socialrsi info preliminary/memory`
+- **Status**: `runnable`
+- **Entrypoint**: `python -m socialrsi preview --experiment preliminary/memory`
 - **Legacy Entrypoint**: `src/socialrsi/phase4/runner.py`
 
 ## Summary
@@ -26,5 +26,5 @@ Negotiation traces comparing fixed Bash against automatic structured memory inje
 
 ## Historical Reports
 
-- `phase4/SUMMARY.md`
-- `RESEARCH_CONCLUSIONS_PHASE1_TO_4.md`
+- [SUMMARY.md](../../../phase4/SUMMARY.md)
+- [phase1-4.md](../../../docs/archive/phase1-4.md)

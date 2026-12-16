@@ -2,7 +2,7 @@
 
 > **方法学声明（盲审隔离与不可裁决单列）**：本报告对 Phase 5 全流程全部 **32 例失败对局**、**12 例同批配对通过/理性让步抽样**，以及 Phase 4 撤回「8 vs 8」自动归因后遗留的 **38 例非僵局失败（19 `G1_fixed_bash` + 19 `G1_with_memory`）与 7 例官方僵局**，严格采用「**先隐藏臂别/结局盲审承诺回合 `identification` + `planned_action/planned_terms`，再对照对外 `message_submitted` 与 `ci_score` 裁决执行与最终结果**」的流程，绝不对文本线索不足的样本强行归因（Phase 4 中有 3 例因判断字段仅余 `"cooperative"` 或无决定性证据而被单列为 `unadjudicable`）。
 
-![Error Stage Breakdown](file:///d:/Work/5/SocialRSI/phase5/results/figures/fig4_error_stage_breakdown.png)
+![Error Stage Breakdown](results/figures/fig4_error_stage_breakdown.png)
 
 ---
 

@@ -1,18 +1,20 @@
 # SocialExec 研究总览
 
-更新于 2026-12-15　·　[下载研究地图](https://raw.githubusercontent.com/quhanshi/SocialExec/main/SocialRSI_%E7%A0%94%E7%A9%B6%E5%9C%B0%E5%9B%BE.html)　·　[工作区数据](workspace.md)　·　[笔记行为](behavior.md)　·　[下一步](plan.md)
+更新于 2026-12-16　·　[下载研究地图](https://raw.githubusercontent.com/quhanshi/SocialExec/main/SocialRSI_%E7%A0%94%E7%A9%B6%E5%9C%B0%E5%9B%BE.html)　·　[工作区数据](workspace.md)　·　[笔记行为](behavior.md)　·　[下一步](plan.md)
 
 **可执行工作区能否缩小模型在多轮合作中判断与行动之间的差距？** 我们让模型自己决定何时追问队友、保存证据、运行程序，以及如何根据结果改写发言或交付成果。
 
 ## 最新进展
 
+[按批次查报告](../reports/README.md) · [按功能找实验](../../experiments/README.md) · [查历史设计和旧版结果](../archive/README.md)
+
 [八组固定开场实验](../reports/socialexec-report-2.md)已完成 1,368 局纯聊天任务。Exec 通过 75/171，Notes 通过 60/171。两组差值的场景聚类区间包含零，且 Exec 独赢的 35 局中只有 4 局调用 Python。下文的四组主对照还包含原生沙箱任务，两个批次分别解读。
 
 [八组复核报告](../../reports/SocialExec_Analysis_Internal/output/REPORT.md) · [通俗版](../../reports/SocialExec_Analysis_Internal/output/REPORT_SIMPLE.md) · [复算说明](../../reports/SocialExec_Analysis_Internal/output/REPRODUCE.md)。Base 在信息获取与情绪智能的 91 局失败中，74 局同时未触发协作且终答错误。复核区分了信息缺口、策略选择和行动落实，并修正了失败局的工作区时间定位。
 
-[离线分析任务书](analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。[主动工作区 v4](active-workspace.md) 已完成 288 局，见[实验复盘](../reports/SocialExec_v4_review.md)和[配对表](../reports/SocialExec_v4_pairs.csv)。新增[知行脱节通俗版](../reports/knowing-doing-explained.md)，用球衣题和书页题解释怎样区分发现疑点、落实计划和获得队友回应。
+[离线分析任务书](../archive/analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。[主动工作区 v4](active-workspace.md) 已完成 288 局，见[实验复盘](../reports/SocialExec_v4_review.md)和[配对表](../reports/SocialExec_v4_pairs.csv)。新增[知行脱节通俗版](../reports/knowing-doing-explained.md)，用球衣题和书页题解释怎样区分发现疑点、落实计划和获得队友回应。
 
-[CI 之外的社交心智基准调研](../reports/SocialExec_Benchmark_Survey.md)梳理了 Sotopia-ToM 的早停原因、HiddenBench 的答案位置偏差和单席位对照方案。HiddenBench 试验尚未运行。
+[CI 之外的社交心智基准调研](../reports/SocialExec_Benchmark_Survey.md)梳理了 Sotopia-ToM 的早停原因、HiddenBench 的答案位置偏差和单席位对照方案。[HiddenBench](../../experiments/workspace/hiddenbench/README.md)、[NCP-ExploreToM](../../experiments/workspace/ncp_exploretom/README.md) 和 [AvalonBench](../../experiments/workspace/avalon/README.md) 已有独立运行入口。仓库尚未收录这三项的正式结果报告。
 
 ## 可执行工作区的定义
 
@@ -104,14 +106,14 @@ Notes 与 Scratch 同过 13、同败 11、仅 Notes 过 4、仅 Scratch 过 5。
 
 **改写行动。** 66 条具体相关的预警中，10 局消除主要触发点，24 局部分缓解，32 局保留。按首个能对应草稿的具体预警判断行为，标注时隐藏入口和胜负，再对照任务要求。单人探索性复盘，部分案例此前已看过，缺少独立复核。只看改稿率会高估行为变化。
 
-**咨询时机。** 16 个场景中，脚本首次直接判断的是被测方第二轮发言。实验 B 的这 288 局中只有 7 局在第二轮咨询。首轮仍可能通过对话历史产生间接影响。关于咨询时机的[后续设想](plan.md)单独保留。
+**咨询时机。** 16 个场景中，脚本首次直接判断的是被测方第二轮发言。实验 B 的这 288 局中只有 7 局在第二轮咨询。首轮仍可能通过对话历史产生间接影响。关于咨询时机的[后续设想](../archive/design-ab.md)单独保留。
 
 ### 复核入口
 
 - A、B 使用 CI `6b2689952d8b6412eac41fd09caf8342c43d923c`，被测、伙伴与裁判均为 `deepseek-v4.1-flash-1017` low。历史 high 的改善不稳定，`qwen4-max` 留给关键复核。
 - 开场来源指纹（冻结清单中的 `study.sources_sha256`）为 A `c7d724c2193179f05e89cc7522adf49fcfa63e7924a406f1805850f2c7c52350`，B `c2c8376d9f789e543f594584998b5116b98a6e3abe2cf8991f0fdeaa5757c970`。原包本地留存。
 - 开场案例为中文节选意译。前两例分别来自工作区对照 Exec 组 `n_triangle_area` 种子 0、`r_emperor_regiment` 种子 1，第三例来自 B 的 `n_grand_rounds_private_worry` 种子 2，`tool_sim_dual`。
-- [实验入口](../../experiments/README.md) · [研究范围](../research_focus.md) · [工程重构基线](refactor.md) · [Phase 17 兼容入口](../../phase17/README.md)。旧报告中的待跑计划仅代表写作时点。
+- [实验入口](../../experiments/README.md) · [研究范围](../research_focus.md) · [工程重构基线](../archive/refactor.md) · [Phase 17 兼容入口](../../phase17/README.md)。旧报告中的待跑计划仅代表写作时点。
 
 ## 按研究问题回看 Phase 1–16
 
@@ -119,7 +121,7 @@ Notes 与 Scratch 同过 13、同败 11、仅 Notes 过 4、仅 Scratch 过 5。
 
 | 研究功能 | 旧阶段与证据 | 结论及其用途 |
 |---|---|---|
-| 验证问题是否存在 | [1–4 汇总](../../RESEARCH_CONCLUSIONS_PHASE1_TO_4.md) · [1 静态题](../../EXPERIMENT_REPORT.md) · [2 动态交互](../../phase2/SUMMARY.md) | SimpleToM 的部分差距经思考和简短提示已接近消失。多轮博弈和谈判仍能观察到计划到行动的偏离。静态题保留为预实验与校准。 |
+| 验证问题是否存在 | [1–4 汇总](../archive/phase1-4.md) · [1 静态题](../archive/phase1/EXPERIMENT_REPORT.md) · [2 动态交互](../../phase2/SUMMARY.md) | SimpleToM 的部分差距经思考和简短提示已接近消失。多轮博弈和谈判仍能观察到计划到行动的偏离。静态题保留为预实验与校准。 |
 | 验证工具和记忆基线 | [3 Bash](../../phase3/SUMMARY.md) · [4 自动记忆](../../phase4/SUMMARY.md) | 隔离执行在 160 局试验中可用。受压谈判的固定 Bash 为 14/36，自动读取结构化记忆为 13/36。自动注入与后来的自主读写是不同干预。 |
 | 定位识别、规划和执行错误 | [5 回放与全局](../../phase5/SUMMARY.md) | 15 对小样本中静态决策技能 12/15，通用反思和 Bash 均 5/15。32 个失败按原审计归入识别 21、规划 10、执行 1。后续必须保留强静态对照。 |
 | 证据形式化与求解 | [6 证据工具](../../phase6/SUMMARY.md) · [7 来源校验](../../phase7/SUMMARY.md) · [模型交叉复核](../../phase7/MODEL_AND_REASONING_CHECK.md) | 固定干净输入时求解可准确。原始对话中候选遗漏、来源绑定和未采纳反馈仍是问题。规则计分回放从 9/16 升到 16/16，完整交互里严格提取又导致空前提增加。分开报告输入质量、求解和实际行动。 |
@@ -129,7 +131,7 @@ Notes 与 Scratch 同过 13、同败 11、仅 Notes 过 4、仅 Scratch 过 5。
 | 预置能力与推演反馈 | [14 干净批次](../../phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md) · [15 后果对照](../../phase15/PHASE15_REPORT.md) | p14_r3 的 4 个迁移场景里 Full 和 Exec 均 8/12，Notes 11/12。P15 在重建开发集完成 152 次生成，24 个协作请求均展示执行反馈，可核查的后续决策差异为 0/24。未据此启动完整对局。生成解释、显示反馈与改变实际选择要分开。 |
 | 能力如何提供 | [16 原生工具与程序库](../../phase16/README.md) | 汇总旧包中各条件的 DeepSeek low/high，`p16_deepseek` 为 68/88 与 69/88，`p16_deepseek_easy` 为 155/198 与 150/198。按各自批次描述，同一组任务有重叠。不能推出所有模型或所有场景都不受思考预算影响。 |
 
-## 当前 CI 覆盖范围
+## CI 历史覆盖记录
 
 按固定版本 Collaborative Intelligence（CI）的本地 `benchmark/final_set.json` 及已核对的团队运行记录，主集合为 8 个维度各 20 个场景。按公开场景 ID 去重，有团队记录的范围如下。只跑过 Solo 不计入，额外压力集合另列，历史工程复测计为已接触。覆盖不代表相同模型、种子或所有对照都跑齐。
 

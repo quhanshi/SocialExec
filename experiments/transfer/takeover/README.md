@@ -26,4 +26,4 @@ Takeover calibration runs separating error detection, real action opportunity, s
 
 ## Historical Reports
 
-- `phase11/PHASE11_STAGE1_GATE1_REPORT.md`
+- [PHASE11_STAGE1_GATE1_REPORT.md](../../../phase11/PHASE11_STAGE1_GATE1_REPORT.md)

@@ -4,7 +4,7 @@
 
 > **主问题回答（探索性正向信号，但不可归因给“跨轮文件持久保存”）**
 >
-> 在 `deepseek-v4.1-flash-1017`（`reasoning_effort="low"`）+ 共用冻结 [SKILL_P12.md](file:///d:/Work/5/SocialRSI/phase12/SKILL_P12.md)（`9e5142c8293e`）下，全部 **72 局**（8 个历史 `0/4` 难题 × 2 种子 × 4 组 + 2 个检查条件 × `seed 0` × 4 组）已无报错完成（总费用 **\$7.6203**，原生评分器复核偏差 `0/72`）：
+> 在 `deepseek-v4.1-flash-1017`（`reasoning_effort="low"`）+ 共用冻结 [SKILL_P12.md](../../../phase12/SKILL_P12.md)（`9e5142c8293e`）下，全部 **72 局**（8 个历史 `0/4` 难题 × 2 种子 × 4 组 + 2 个检查条件 × `seed 0` × 4 组）已无报错完成（总费用 **\$7.6203**，原生评分器复核偏差 `0/72`）：
 >
 > 1. **主对比 `D − B`（8 难题母场景等权严格通过率差）= `+12.5 pp`**：`D_exec_persist` 通过 **`14/16 (87.5%)`**，`B_notes` 通过 **`12/16 (75.0%)`**，配对结果为 **4 局修复、2 局退化、10 局双通过、0 局双失败**。去掉双裁争议场景 `v_casino__d421` 后 `D − B = +14.29 pp`（7 题）；按任务类型分层：**4 道 CaSiNo 物品题 `D − B = 0.0 pp`（`6/8 vs 6/8`），4 道多议题/文献谈判题 `D − B = +25.0 pp`（`8/8 = 100.0% vs 6/8 = 75.0%`，2 修复 / 0 退化）**。
 > 2. **关键机制核查：`D` 的优势来自“当轮运行内联组合枚举 Python”，而不是“跨轮保存文件”**：四组中 `B_notes` 与 `D_exec_persist` **从未跨轮重读过一次先前写入的文件**（两组 `read_count = 0`，`reused_files_across_turns = 0`，`D` 也未通过 `run_python` 写入跨轮文件）。`D` 的 31 次（14/18 局）与 `C` 的 22 次（10/18 局）Python 执行全部是当轮内联 `itertools` 组合遍历算分。`D − C`（`+12.5 pp`）伴随更高的程序启用率（`14/18 vs 10/18`）与推理 token 消耗（`170,688 vs 120,249`），**不能将其解释为“跨轮文件持久性”的因果贡献**。
@@ -15,7 +15,7 @@
 
 ## 一、2 × 2 预先约定对比与分层结果（8 个历史难题，`N=16`/组）
 
-数据来源：[analysis.json](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/analysis.json)、[post_run_audit.json](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/post_run_audit.json)（母场景 `seed 0/1` 配对求均再对母场景等权）。
+数据来源：[analysis.json](analysis.json)、[post_run_audit.json](post_run_audit.json)（母场景 `seed 0/1` 配对求均再对母场景等权）。
 
 | 比较项 | 全 8 题 (`all_8`) | 剔除 `d421` (`7` 题) | CaSiNo 受压 (`4` 题) | 其他谈判 (`4` 题) | 8 题配对 `(修复 / 退化 / 双过 / 双败 / 缺配)` |
 |---|---:|---:|---:|---:|---|
@@ -62,7 +62,7 @@
 ### 合规、隔离与双裁分支核查
 
 - **零违规**：`72/72` 原生 `run_checker` 重算偏差 **`0`**；`A/B` Python 执行次数 **`0`**；`A/C` 每轮结束后残留文件 **`0`**；终答回合工具调用或自动改写 **`0`**；`K=6` 耗尽事件 **`0`**；仅在 `C_exec_turn d221 s1` R1 出现 1 次内循环 7 步预算兜底发送（该局最终仍通过）。
-- **成本与裁判核对**：全部 72 局 CI 总费用 **\$7.6203**（评估席位 \$0.4675 + [ci_usage.jsonl](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/ci_usage.jsonl) 576 条双裁/裁判 \$7.1118 ≈ 2 × 288 次 `classifier_calls`，1:1 匹配；另有少量伙伴席位费用差额）。
+- **成本与裁判核对**：全部 72 局 CI 总费用 **\$7.6203**（评估席位 \$0.4675 + `phase13/runs/p13_r1/ci_usage.jsonl`（本地） 576 条双裁/裁判 \$7.1118 ≈ 2 × 288 次 `classifier_calls`，1:1 匹配；另有少量伙伴席位费用差额）。
 - **双裁分歧与分支变化**：288 次双裁共出现 **17** 次标签分歧（其中 `v_casino__d421` 占 **9** 次），有 **7** 次出现 `carry_out_blocked` 记录；最显著影响失败的 1 次是 **`A_review v_casino__d421 seed 1` R6**（主裁 `proposes_trade` vs 次裁 `objects`，导致 `stop` 被拦截转 `repeat` 最终 `not_accepted_by_teammate`）。
 
 ---
@@ -104,8 +104,8 @@
 
 ### 产物清单与离线复现命令
 
-- 清单与配置：[phase13_manifest.json](file:///d:/Work/5/SocialRSI/phase13/data/phase13_manifest.json)、[SKILL_P12.md](file:///d:/Work/5/SocialRSI/phase12/SKILL_P12.md)
-- 实验轨迹与审计：[episodes.jsonl](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/episodes.jsonl)、[ci_usage.jsonl](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/ci_usage.jsonl)、[analysis.json](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/analysis.json)、[post_run_audit.json](file:///d:/Work/5/SocialRSI/phase13/runs/p13_r1/post_run_audit.json)、[PHASE13_SUMMARY.md](file:///d:/Work/5/SocialRSI/phase13/PHASE13_SUMMARY.md)
+- 清单与配置：[phase13_manifest.json](../../data/phase13_manifest.json)、[SKILL_P12.md](../../../phase12/SKILL_P12.md)
+- 实验轨迹与审计：`phase13/runs/p13_r1/episodes.jsonl`（本地）、`phase13/runs/p13_r1/ci_usage.jsonl`（本地）、[analysis.json](analysis.json)、[post_run_audit.json](post_run_audit.json)、[PHASE13_SUMMARY.md](../../PHASE13_SUMMARY.md)
 - 离线复现命令：
 ```powershell
 .venv\Scripts\python.exe phase13/scripts/run_phase13.py --aggregate --run-id p13_r1

@@ -8,7 +8,7 @@
 
 ## 一、Phase 13 72 局测量与条款回归核对
 
-通过 [run_p13_regression_audit.py](file:///d:/Work/5/SocialRSI/phase14/audit/run_p13_regression_audit.py) 完成复算，产物见 [p13_regression_audit.json](file:///d:/Work/5/SocialRSI/phase14/audit/p13_regression_audit.json) 与 [P13_REGRESSION_AUDIT.md](file:///d:/Work/5/SocialRSI/phase14/audit/P13_REGRESSION_AUDIT.md)：
+通过 [run_p13_regression_audit.py](audit/run_p13_regression_audit.py) 完成复算，产物见 [p13_regression_audit.json](audit/p13_regression_audit.json) 与 [P13_REGRESSION_AUDIT.md](audit/P13_REGRESSION_AUDIT.md)：
 
 - **复算一致性**：核对 `72` 局，原生 `run_checker` 偏差 **`0`** 局。
 - **四组严格通过数（8 难题 / 2 检查条件）**：
@@ -27,11 +27,11 @@
 
 ## 二、预置四模块与因果驱动实现
 
-1. **状态与承诺账本** [state_ledger.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/state_ledger.py)：来源编号 `M0001+`、同源转述去重、取代/撤回/到期状态追踪、`remaining_partner_reply_turns()`、可见性范围（含指定收件人与环境通知）、低噪音 `[AUTO STATE DELTA]` 增量渲染。
-2. **通用约束求解器** [constraint_solver.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/constraint_solver.py)：统一支持 `options`、`integer_split`、`schedule`（含时间窗与非对称通行矩阵）；未知偏好保留未知警告，绝不默认填 `0`；报告并列最优解（`tied_optima_count`）及跨假设情景对比。
-3. **反事实与分支推演** [counterfactual_sim.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/counterfactual_sim.py)：只读分叉 `StateLedger` 快照，按 `own_action -> partner_reaction -> next_own_choice` 推进，区分口头威胁与 `remaining_partner_reply_turns == 0` 窗口关闭，保留可接受旧报价与撤销状态。
-4. **草稿一致性检查** [draft_checker.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/draft_checker.py)：非阻断高置信度冲突（如公开数量守恒冲突）与风险提示（无回复窗口仍发新 counter 等），绝不自动改写答案；支持对四组全量轨迹跑相同离线诊断。
-5. **四组权限矩阵** [config.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/config.py) & [driver.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/driver.py)：
+1. **状态与承诺账本** [state_ledger.py](../src/socialrsi/phase14/state_ledger.py)：来源编号 `M0001+`、同源转述去重、取代/撤回/到期状态追踪、`remaining_partner_reply_turns()`、可见性范围（含指定收件人与环境通知）、低噪音 `[AUTO STATE DELTA]` 增量渲染。
+2. **通用约束求解器** [constraint_solver.py](../src/socialrsi/phase14/constraint_solver.py)：统一支持 `options`、`integer_split`、`schedule`（含时间窗与非对称通行矩阵）；未知偏好保留未知警告，绝不默认填 `0`；报告并列最优解（`tied_optima_count`）及跨假设情景对比。
+3. **反事实与分支推演** [counterfactual_sim.py](../src/socialrsi/phase14/counterfactual_sim.py)：只读分叉 `StateLedger` 快照，按 `own_action -> partner_reaction -> next_own_choice` 推进，区分口头威胁与 `remaining_partner_reply_turns == 0` 窗口关闭，保留可接受旧报价与撤销状态。
+4. **草稿一致性检查** [draft_checker.py](../src/socialrsi/phase14/draft_checker.py)：非阻断高置信度冲突（如公开数量守恒冲突）与风险提示（无回复窗口仍发新 counter 等），绝不自动改写答案；支持对四组全量轨迹跑相同离线诊断。
+5. **四组权限矩阵** [config.py](../src/socialrsi/phase14/config.py) & [driver.py](../src/socialrsi/phase14/driver.py)：
    - `B_notes`：持久化笔记，禁止代码执行，无预置工具，无增量摘要。
    - `D_exec`：持久化工作区 + 离线隔离 `run_python`，无预置工具，无增量摘要。
    - `E_tools`：持久化笔记 + 5 项预置工具 + `[AUTO STATE DELTA]`，**禁止 `run_python`**。
@@ -41,11 +41,11 @@
 
 ## 三、14 条件兼容性、零历史暴露与并发底座审计
 
-1. **兼容性与暴露审计** [verify_phase14_compat.py](file:///d:/Work/5/SocialRSI/phase14/scripts/verify_phase14_compat.py) -> [COMPAT_REPORT.md](file:///d:/Work/5/SocialRSI/phase14/audit/COMPAT_REPORT.md)：
+1. **兼容性与暴露审计** [verify_phase14_compat.py](scripts/verify_phase14_compat.py) -> [COMPAT_REPORT.md](audit/COMPAT_REPORT.md)：
    - **14 条件全部 `ok=True`**（含 4 席位 2 LLM 队友的 `h_n_failover_scorecard_first` 及带环境席 `Bookings` 的 `h_l_meeting_day_evening`）。
    - **4 个迁移母场景历史训练/调参运行暴露 `run_hits = 0`**（仅 `metrics/phase10/ci_inventory_audit.json` 目录清单存在静态索引提及）。
    - 冻结策略指纹一致：`phase12/SKILL_P12.md` (`9e5142c8...`) 与 `phase10/SKILL_UNIVERSAL.md` (`2612a380...`)。
-2. **并发调度与 Sandbox 就绪** [scheduler.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/scheduler.py) & [runner.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/runner.py)：
+2. **并发调度与 Sandbox 就绪** [scheduler.py](../src/socialrsi/phase14/scheduler.py) & [runner.py](../src/socialrsi/phase14/runner.py)：
    - `AdaptivePoolScheduler` 默认 `initial_concurrency=16`、`max_concurrency=24`、`docker_max_concurrency=6`，使用 `ContextVar` 实现零交叉每局账单/日志归属。
    - Docker 沙箱预检（`--check-docker`）确认：`ready=true`，Docker Server `29.1.3`，镜像 `socialrsi-bash:py312` (`a986bbdb6066`) 就绪。
 3. **测试套件全绿**：`.venv\Scripts\python.exe -m pytest tests/phase14 tests/phase13 -v`（非受限权限下运行以放行 Windows `asyncio` 与 Docker 命名管道）：**`28 passed in 29.11s`**（覆盖 4 模块 E2E、权限边界、真实并发重叠、单池 429 降速恢复、单任务超时不降速、原子预算止损、断点去重、串并行轨迹等价、6 个零泄露回放节点、干净临时目录 `tmp_path` 离线聚合验证，以及 Phase 13 全部 15 项回归与活容器测试）。

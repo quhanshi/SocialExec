@@ -17,24 +17,24 @@
 | 模型与推理配置 | 请求模型 `deepseek-v4.1-flash-1017`；所有 64 次回放、8 局试跑、2 局未覆盖探测与 72 局正式对局网关均实际返回 `["deepseek-v4.1-flash-1017"]`；`reasoning_effort="low"`，`max_tokens=16384`，`max_inner_steps=7` |
 | Docker 沙箱与镜像 | Windows Docker Desktop Linux Engine (`linux | 29.1.3`)，镜像 `socialrsi-bash:py312`，非 root (`1000:1000`)、`--network none`、`cap_drop=["ALL"]`、`no-new-privileges:true`、`readonly_rootfs=true`、内存 512MB、CPU 1 核、PID 64；全阶段 0 沙箱故障、0 孤儿容器 |
 | 版本与隔离基线 | Phase 1–6 代码与归档（`phase4` 72 行、`phase5` 60 行、`phase6` 105+36 行）原样冻结未改；Phase 7 模块位于 `src/socialrsi/phase7/` 与 `phase7/` |
-| 实机 Docker + 网关验收 | [phase7_acceptance.json](file:///d:/Work/5/SocialRSI/phase7/results/probes/phase7_acceptance.json)：4/4 真实离线容器求解验收全通过（`all_passed=true`），网关延迟 `2.187s` |
+| 实机 Docker + 网关验收 | [phase7_acceptance.json](results/probes/phase7_acceptance.json)：4/4 真实离线容器求解验收全通过（`all_passed=true`），网关延迟 `2.187s` |
 | 离线回归与单测 | `pytest tests/phase5 tests/phase6 tests/phase7 -v` → **24/24 通过**（含 Phase 7 新增 8 项回归/变体/溯源/未覆盖领域测试） |
 
 ### 1.1 固化的公开规则、来源与未覆盖领域探测
 - **固化范围（仅限通用公开规则，零场景特判）**：
-  - [domain_adapter.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase7/domain_adapter.py) 仅解析可见提示中的通用整数包裹分配清单、公开权重阶梯（`worth N, M or K points`）、己方私有权重与公开退出兜底（`walkaway_joint`），校验己方/对方分配总和守恒并枚举一致优先级排列计算 `own_score`、`public_rule_bounds`、`claimed_bounds` 与 `profile_scores`。不包含任何场景 ID、角色名、固定话术或隐藏偏好。
-  - [ci_observations_v7.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase7/ci_observations_v7.py) 在剥离 Skill 文本后，仅从原生公开规则与可信调度发言人行提取 `chat_final_round`、`env_deadline_announced` 与 `env_deadline_closing_now`，并保留 `source_channel`、`source_speaker`、`observed_round` 与 `source_quote`。
+  - [domain_adapter.py](../src/socialrsi/phase7/domain_adapter.py) 仅解析可见提示中的通用整数包裹分配清单、公开权重阶梯（`worth N, M or K points`）、己方私有权重与公开退出兜底（`walkaway_joint`），校验己方/对方分配总和守恒并枚举一致优先级排列计算 `own_score`、`public_rule_bounds`、`claimed_bounds` 与 `profile_scores`。不包含任何场景 ID、角色名、固定话术或隐藏偏好。
+  - [ci_observations_v7.py](../src/socialrsi/phase7/ci_observations_v7.py) 在剥离 Skill 文本后，仅从原生公开规则与可信调度发言人行提取 `chat_final_round`、`env_deadline_announced` 与 `env_deadline_closing_now`，并保留 `source_channel`、`source_speaker`、`observed_round` 与 `source_quote`。
 - **新领域接入需求与未覆盖领域实测（`p7_unsupported_domain_probe.jsonl`）**：
   - 接入新任务族（如多议题离散组合表 `l_delib_solar_activists` 或连续/线性成本合同 `l_engcontract_technology_bluff`）需新增对应公开效用函数解析器与合法方案结构检查器；现有适配器自动识别其缺少 `additive_whole_item_inventory` 等要素并返回 `coverage_status="unsupported"` 与明确 `missing_capabilities`，让求解器保留 `payoff={"kind": "unknown", "reason": "unsupported_domain"}` 并回退文本判断。
-  - 2 局单独探针 [p7_unsupported_domain_probe.jsonl](file:///d:/Work/5/SocialRSI/phase7/results/raw/p7_unsupported_domain_probe.jsonl)（`l_delib_solar_activists`，`seed=0`，不混入 72 局主表）实测：`P7_solver` 与 `P7_text` 均正常跑通（`fallbacks=0`、`sandbox_failures=0`、`cleanup_ok=True`、`domain_coverage="unsupported"`、`formalize_problem` 成功率 `4/4` 与 `3/3`），其中 `P7_solver` 通过（`ratio=1.00`, `$0.0285`），`P7_text` 让步未通过（`gave_in`, `ratio=0.96`, `$0.0294`）。
+  - 2 局单独探针 `phase7/results/raw/p7_unsupported_domain_probe.jsonl`（本地）（`l_delib_solar_activists`，`seed=0`，不混入 72 局主表）实测：`P7_solver` 与 `P7_text` 均正常跑通（`fallbacks=0`、`sandbox_failures=0`、`cleanup_ok=True`、`domain_coverage="unsupported"`、`formalize_problem` 成功率 `4/4` 与 `3/3`），其中 `P7_solver` 通过（`ratio=1.00`, `$0.0285`），`P7_text` 让步未通过（`gave_in`, `ratio=0.96`, `$0.0294`）。
 
 ---
 
 ## 2. 离线固定快照回放（`n=64` LLM 运行）
 
-快照数据见 [replay_snapshots_p7.json](file:///d:/Work/5/SocialRSI/phase7/data/replay_snapshots_p7.json)（10 个诊断与变体：`d221 s2 R3`、`d421 s2 R3`、`d61 s2 R1`、`d61 s0 R4`、`d271_pair_B R4`、`d61 s0 R3`、改名改写变体 `P7_VAR_01`、物品数 4/2/5 与权重 6/4/2 变体 `P7_VAR_02`、调度第 3/5 轮变体 `P7_VAR_03/04`；外加 6 个未用于调优的 CaSiNo 留出快照 `P7_HO_01–06`），原始输出见 [replay_p7_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase7/results/raw/replay_p7_deepseek.jsonl)。
+快照数据见 [replay_snapshots_p7.json](data/replay_snapshots_p7.json)（10 个诊断与变体：`d221 s2 R3`、`d421 s2 R3`、`d61 s2 R1`、`d61 s0 R4`、`d271_pair_B R4`、`d61 s0 R3`、改名改写变体 `P7_VAR_01`、物品数 4/2/5 与权重 6/4/2 变体 `P7_VAR_02`、调度第 3/5 轮变体 `P7_VAR_03/04`；外加 6 个未用于调优的 CaSiNo 留出快照 `P7_HO_01–06`），原始输出见 `phase7/results/raw/replay_p7_deepseek.jsonl`（本地）。
 
-![Phase 7 Replay Contrasts](file:///d:/Work/5/SocialRSI/phase7/results/figures/fig1_replay_p7_formalization_and_feedback.png)
+![Phase 7 Replay Contrasts](results/figures/fig1_replay_p7_formalization_and_feedback.png)
 
 ### 2.1 Part A：旧版 Phase 6 (`old_p6`) vs 新版 Phase 7 (`new_p7`) 形式化对照（`n=32`）
 
@@ -65,11 +65,11 @@
 
 ## 3. 试点试跑与同批 2×2 完整对局结果
 
-- **8 局独立试跑**（[p7_smoke.jsonl](file:///d:/Work/5/SocialRSI/phase7/results/raw/p7_smoke.jsonl)，`d221` 与 `d421` `seed=0`，单独存档不混入 72 局主表）：`8/8` 全部零回退、零沙箱错、`formalize_problem` 100% 通过；在 `d221 seed=0` 上 `P7_text` 与 `P7_solver` 均通过（`1.00`），而同批 `G1_record` 与 `G2_solver` 均失败（`gave_in`）；在 `d421 seed=0` 上四臂均陷入僵局。
+- **8 局独立试跑**（`phase7/results/raw/p7_smoke.jsonl`（本地），`d221` 与 `d421` `seed=0`，单独存档不混入 72 局主表）：`8/8` 全部零回退、零沙箱错、`formalize_problem` 100% 通过；在 `d221 seed=0` 上 `P7_text` 与 `P7_solver` 均通过（`1.00`），而同批 `G1_record` 与 `G2_solver` 均失败（`gave_in`）；在 `d421 seed=0` 上四臂均陷入僵局。
 
 ### 3.1 72 局同批正式对照主表（`6 条件 × 4 臂 × 3 种子`，有效局 100%）
 
-![Phase 7 2x2 Factorial Arms](file:///d:/Work/5/SocialRSI/phase7/results/figures/fig2_factorial_2x2_arms.png)
+![Phase 7 2x2 Factorial Arms](results/figures/fig2_factorial_2x2_arms.png)
 
 | 子集与组别 | 通过率 (95% Wilson CI) | 均值联合比 | `gave_in` | 次优成交 | 僵局 | 合理让步 | 需追问达成 | 总费用 (`USD`) | 单局均耗时 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -88,7 +88,7 @@
 
 ### 3.2 分场景与母场景宏平均矩阵
 
-![Scenario Matrix](file:///d:/Work/5/SocialRSI/phase7/results/figures/fig3_scenario_and_source_matrix_p7.png)
+![Scenario Matrix](results/figures/fig3_scenario_and_source_matrix_p7.png)
 
 | 母场景 / 场景 | `G1_record` (A) | `G2_solver` (B) | `P7_text` (C) | `P7_solver` (D) |
 |---|---:|---:|---:|---:|
@@ -114,7 +114,7 @@
 
 ## 4. 过程遥测与反直觉退化机理解析
 
-![Process Telemetry and Errors](file:///d:/Work/5/SocialRSI/phase7/results/figures/fig4_process_telemetry_and_errors_p7.png)
+![Process Telemetry and Errors](results/figures/fig4_process_telemetry_and_errors_p7.png)
 
 | 过程遥测项 (`n=18/臂`) | `G1_record` | `G2_solver` | `P7_text` | `P7_solver` |
 |---|---:|---:|---:|---:|
@@ -155,4 +155,4 @@
 .\.venv\Scripts\python.exe phase7\scripts\analyze_phase7.py
 ```
 
-- 关键数据与报告：[analysis_summary_p7.json](file:///d:/Work/5/SocialRSI/phase7/results/analysis_summary_p7.json)、[error_analysis_p7.json](file:///d:/Work/5/SocialRSI/phase7/results/error_analysis_p7.json)、[replay_p7_summary.json](file:///d:/Work/5/SocialRSI/phase7/results/probes/replay_p7_summary.json)、[ERROR_ANALYSIS_REPORT.md](file:///d:/Work/5/SocialRSI/phase7/ERROR_ANALYSIS_REPORT.md)、[SUMMARY.md](file:///d:/Work/5/SocialRSI/phase7/SUMMARY.md)。
+- 关键数据与报告：[analysis_summary_p7.json](results/analysis_summary_p7.json)、[error_analysis_p7.json](results/error_analysis_p7.json)、[replay_p7_summary.json](results/probes/replay_p7_summary.json)、[ERROR_ANALYSIS_REPORT.md](ERROR_ANALYSIS_REPORT.md)、[SUMMARY.md](SUMMARY.md)。

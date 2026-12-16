@@ -18,7 +18,7 @@
    - **认知开销挤占**：`E_tools` / `F_full` 的上下文提示 token 达到 `B_notes` 的 `2.88x ~ 3.12x`（`165.9 万 / 179.2 万` vs `57.5 万`），低思考预算下大量步数花在维护账本和每轮校验草稿（`check_draft` 共 `170` 次），反而削弱了首轮直接追问与社交协调安抚话术（如 `E_tools` 在 `h2_n_lead_investor`、`h_n_failover` 上失分严重，`F_full` 在 `h_l_meeting_day_evening s2` 算对日程却因硬拒晚餐而未拿到窗口）。
    - **第 4 节固定节点回放对照**：剥离多轮工具调度的上下文税、直接在决策点注入干净反馈后，`rp_d429_d_r4`（坚守 42）、`rp_sweetshop_b_r6`（坚守 19,700）、`rp_d61_d_r4`（真实截止成交 37）全部分支均作出正确决策；在 `rp_kodis_b_r1` 中仅移除求解器的 `minus_solver` 分支滑向次优半额退款方案。
 4. **工程交付与下一步建议**：
-   - `p14_r3` 共 `88/88` 局零错误完成，[ci_usage.jsonl](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/ci_usage.jsonl) `1,846` 条请求精确核算 **`$30.8873`**（回放 `42` 次额外 **`$0.039088`**），并通过全新隔离临时目录离线聚合复验。
+   - `p14_r3` 共 `88/88` 局零错误完成，`phase14/runs/p14_r3/ci_usage.jsonl`（本地） `1,846` 条请求精确核算 **`$30.8873`**（回放 `42` 次额外 **`$0.039088`**），并通过全新隔离临时目录离线聚合复验。
    - **下一步建议**：不再无差别叠加多工具回合循环（会把 Prompt 膨胀 3 倍并挤占对话追问注意力）；若继续探索社交脚手架，建议改为**按需单次轻量触发 / 显式针对队友响应假设 (`simulate_branches`) 的策略研究**，而非每轮必用全套记账与草稿循环。
 
 ---
@@ -94,6 +94,6 @@
 
 ## 五、并发运行、账单对账与干净目录验证
 
-- **调度性能**（[scheduler_telemetry_all88.json](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/scheduler_telemetry_all88.json)）：总墙钟时长 **`1262.922s`**（~21.0 分钟），并发度从 `16` 平滑无错步升至峰值 **`24`**，吞吐 **`4.18 局/分`**，**`0` 次 HTTP 429 限流**，**`0` 条报错**。
-- **费用精确核对**：[ci_usage.jsonl](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/ci_usage.jsonl) 共计 **`1,846`** 条归属完整的请求记录（`B_notes: 407`, `D_exec: 447`, `E_tools: 479`, `F_full: 513`），合计 **`$30.8873`**（调度器结算 `$30.8871`，四舍五入吻合）；42 次回放 [replay_ablation.json](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/replay_ablation.json) 花费 **`$0.039088`**。
-- **干净独立目录核验**：已实测将 `p14_r3` 的 [episodes.jsonl](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/episodes.jsonl) 与 [frozen_manifest.json](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/frozen_manifest.json) 复制至全新临时目录并独立运行 `aggregate_phase14_run`，输出指标与主目录 [phase14_analysis.json](file:///d:/Work/5/SocialRSI/phase14/runs/p14_r3/phase14_analysis.json) 完全一致（`88` 局、迁移 `F − D = +0.0001`、老 8 难题 `5/6/3/5`）。
+- **调度性能**（[scheduler_telemetry_all88.json](scheduler_telemetry_all88.json)）：总墙钟时长 **`1262.922s`**（~21.0 分钟），并发度从 `16` 平滑无错步升至峰值 **`24`**，吞吐 **`4.18 局/分`**，**`0` 次 HTTP 429 限流**，**`0` 条报错**。
+- **费用精确核对**：`phase14/runs/p14_r3/ci_usage.jsonl`（本地） 共计 **`1,846`** 条归属完整的请求记录（`B_notes: 407`, `D_exec: 447`, `E_tools: 479`, `F_full: 513`），合计 **`$30.8873`**（调度器结算 `$30.8871`，四舍五入吻合）；42 次回放 [replay_ablation.json](replay_ablation.json) 花费 **`$0.039088`**。
+- **干净独立目录核验**：已实测将 `p14_r3` 的 `phase14/runs/p14_r3/episodes.jsonl`（本地） 与 [frozen_manifest.json](frozen_manifest.json) 复制至全新临时目录并独立运行 `aggregate_phase14_run`，输出指标与主目录 [phase14_analysis.json](phase14_analysis.json) 完全一致（`88` 局、迁移 `F − D = +0.0001`、老 8 难题 `5/6/3/5`）。

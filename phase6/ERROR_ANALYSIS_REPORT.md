@@ -2,7 +2,7 @@
 
 > **方法学与透明隔离原则**：本报告对 `G0_text / G1_record / G2_solver` 在 141 局正式实验（核心 105 局 + 普通合作 36 局）中产生的全部 **24 例失败**、**6 例 `B_skill` 合作失败**及 **9 例关键对比胜局**完成逐回合审阅。裁决顺序严格为：**先审角色当时可见观测、原始证据与形式化计划（`evidence`, `candidates`, `tentative_action`），再检验求解工具反馈、最终对外发言 (`message_submitted`) 与官方得分 (`ci_score`)**。所有线索不足或属于合作伙伴分类歧义的案例均单列为 **`unadjudicable`**，不强行编造归因。
 
-![Phase 6 Error Modes](file:///d:/Work/5/SocialRSI/phase6/results/figures/fig4_error_modes_p6.png)
+![Phase 6 Error Modes](results/figures/fig4_error_modes_p6.png)
 
 ---
 

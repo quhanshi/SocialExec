@@ -8,9 +8,9 @@
 
 ## 关键交付文档与产物导航
 
-- [EXPERIMENT_REPORT.md](file:///d:/Work/5/SocialRSI/phase5/EXPERIMENT_REPORT.md) — Phase 5 完整实验结果报告（设置、`facts_v2` 对比、I/P/E 回放拆解、3 项因果对比、60 场全流程配对结果、资源与复现指南）。
-- [ERROR_ANALYSIS_REPORT.md](file:///d:/Work/5/SocialRSI/phase5/ERROR_ANALYSIS_REPORT.md) — 独立 Phase 5 错例分析报告（全部 32 例 Phase 5 失败 + 12 例配对通过/理性让步抽样 + 38 例 Phase 4 非僵局失败逐案标注与 7 个深度案例剖析，附下一轮 RSI 演化靶点）。
-- [analysis_summary_p5.json](file:///d:/Work/5/SocialRSI/phase5/results/analysis_summary_p5.json) — Phase 5 全部统计汇总 JSON。
-- [error_analysis_cases.json](file:///d:/Work/5/SocialRSI/phase5/results/error_analysis_cases.json) — 全部 32+12+38+7 逐例承诺回合审计结构化档案。
-- [patch_verification.json](file:///d:/Work/5/SocialRSI/phase5/results/patch_verification.json) — 准备修复补丁应用核验记录。
-- 原始数据：[full_episodes_p5_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase5/results/raw/full_episodes_p5_deepseek.jsonl)（60 场对局）、[replay_causal_p5_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase5/results/raw/replay_causal_p5_deepseek.jsonl)（78 次因果回放）、[replay_2x2_deepseek_facts_v2.jsonl](file:///d:/Work/5/SocialRSI/phase4/results/raw/replay_2x2_deepseek_facts_v2.jsonl)（40 次 Phase 4 重跑）。
+- [EXPERIMENT_REPORT.md](EXPERIMENT_REPORT.md) — Phase 5 完整实验结果报告（设置、`facts_v2` 对比、I/P/E 回放拆解、3 项因果对比、60 场全流程配对结果、资源与复现指南）。
+- [ERROR_ANALYSIS_REPORT.md](ERROR_ANALYSIS_REPORT.md) — 独立 Phase 5 错例分析报告（全部 32 例 Phase 5 失败 + 12 例配对通过/理性让步抽样 + 38 例 Phase 4 非僵局失败逐案标注与 7 个深度案例剖析，附下一轮 RSI 演化靶点）。
+- [analysis_summary_p5.json](results/analysis_summary_p5.json) — Phase 5 全部统计汇总 JSON。
+- [error_analysis_cases.json](results/error_analysis_cases.json) — 全部 32+12+38+7 逐例承诺回合审计结构化档案。
+- [patch_verification.json](results/patch_verification.json) — 准备修复补丁应用核验记录。
+- 原始数据：`phase5/results/raw/full_episodes_p5_deepseek.jsonl`（本地）（60 场对局）、`phase5/results/raw/replay_causal_p5_deepseek.jsonl`（本地）（78 次因果回放）、`phase4/results/raw/replay_2x2_deepseek_facts_v2.jsonl`（本地）（40 次 Phase 4 重跑）。

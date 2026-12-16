@@ -26,4 +26,4 @@ Stepwise ablation outcomes for Skill, State, Solver, and Guard arms on full48.
 
 ## Historical Reports
 
-- `phase12/PHASE12_SUMMARY.md`
+- [PHASE12_SUMMARY.md](../../../phase12/PHASE12_SUMMARY.md)

@@ -26,4 +26,4 @@ Tests turn-local vs. episode-persistent private files and Docker Python executio
 
 ## Historical Reports
 
-- `phase13/PHASE13_SUMMARY.md`
+- [PHASE13_SUMMARY.md](../../../phase13/PHASE13_SUMMARY.md)

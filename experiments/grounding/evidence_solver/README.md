@@ -29,6 +29,6 @@ Source-bound evidence extractions, solver outputs, and cross-model/reasoning aud
 
 ## Historical Reports
 
-- `phase6/SUMMARY.md`
-- `phase7/SUMMARY.md`
-- `phase7/MODEL_AND_REASONING_CHECK.md`
+- [phase6/SUMMARY.md](../../../phase6/SUMMARY.md)
+- [phase7/SUMMARY.md](../../../phase7/SUMMARY.md)
+- [phase7/MODEL_AND_REASONING_CHECK.md](../../../phase7/MODEL_AND_REASONING_CHECK.md)

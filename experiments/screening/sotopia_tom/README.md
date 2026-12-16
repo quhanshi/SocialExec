@@ -27,4 +27,4 @@ Signal-audit transcripts showing proactive teammate disclosure (219/229 acquired
 
 ## Historical Reports
 
-- `reports/phase9/GATE1_AUDIT_VERIFICATION.md`
+- [GATE1_AUDIT_VERIFICATION.md](../../../reports/phase9/GATE1_AUDIT_VERIFICATION.md)

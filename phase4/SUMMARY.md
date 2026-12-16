@@ -40,8 +40,8 @@
 
 ## 5. 关键交付物索引
 
-- 完整实验报告：[EXPERIMENT_REPORT.md](file:///d:/Work/5/SocialRSI/phase4/EXPERIMENT_REPORT.md)
-- 汇总统计 JSON：[analysis_summary.json](file:///d:/Work/5/SocialRSI/phase4/results/analysis_summary.json)
-- 典型配对案例集：[case_studies.json](file:///d:/Work/5/SocialRSI/phase4/results/case_studies.json)
-- 原始实验轨迹：[full_episodes_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase4/results/raw/full_episodes_deepseek.jsonl) · [replay_2x2_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase4/results/raw/replay_2x2_deepseek.jsonl)
-- 图表目录：[fig1_replay_2x2.png](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig1_replay_2x2.png) · [fig2_paired_outcomes_by_category.png](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig2_paired_outcomes_by_category.png) · [fig3_condition_discordance.png](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig3_condition_discordance.png) · [fig4_memory_overhead.png](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig4_memory_overhead.png)
+- 完整实验报告：[EXPERIMENT_REPORT.md](EXPERIMENT_REPORT.md)
+- 汇总统计 JSON：[analysis_summary.json](results/analysis_summary.json)
+- 典型配对案例集：[case_studies.json](results/case_studies.json)
+- 原始实验轨迹：`phase4/results/raw/full_episodes_deepseek.jsonl`（本地） · `phase4/results/raw/replay_2x2_deepseek.jsonl`（本地）
+- 图表目录：[fig1_replay_2x2.png](results/figures/fig1_replay_2x2.png) · [fig2_paired_outcomes_by_category.png](results/figures/fig2_paired_outcomes_by_category.png) · [fig3_condition_discordance.png](results/figures/fig3_condition_discordance.png) · [fig4_memory_overhead.png](results/figures/fig4_memory_overhead.png)

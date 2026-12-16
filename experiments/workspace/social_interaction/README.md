@@ -30,9 +30,9 @@ Frozen 1,266 valid episode records across 4 batches (228 initiative, 150 whistle
 
 ## Historical Reports
 
-- `docs/research/README.md`
-- `docs/research/workspace.md`
-- `docs/research/behavior.md`
-- `docs/research/social60.csv`
-- `docs/research/ablations.csv`
-- `phase17/README.md`
+- [Research overview](../../../docs/research/README.md)
+- [workspace.md](../../../docs/research/workspace.md)
+- [behavior.md](../../../docs/research/behavior.md)
+- [social60.csv](../../../docs/research/social60.csv)
+- [ablations.csv](../../../docs/research/ablations.csv)
+- [Phase 17 run instructions](../../../phase17/README.md)

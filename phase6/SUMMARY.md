@@ -1,6 +1,6 @@
 # SocialRSI Phase 6 执行摘要索引
 
-本阶段围绕「扩展 Bash 为类型化证据工作区与固定分支求解器」完成全部代码接入、共用技能 [SKILL.md](file:///d:/Work/5/SocialRSI/phase6/SKILL.md)、Docker/网关三项实测验收（[phase6_acceptance.json](file:///d:/Work/5/SocialRSI/phase6/results/probes/phase6_acceptance.json)）、6 局试跑、40 次固定快照回放对照与 141 局同批正式对局（105 局核心受压 + 36 局普通合作），`0` 沙箱故障、`0` 密钥泄露，网关实测返回模型均为 `deepseek-v4.1-flash-1017`。
+本阶段围绕「扩展 Bash 为类型化证据工作区与固定分支求解器」完成全部代码接入、共用技能 [SKILL.md](SKILL.md)、Docker/网关三项实测验收（[phase6_acceptance.json](results/probes/phase6_acceptance.json)）、6 局试跑、40 次固定快照回放对照与 141 局同批正式对局（105 局核心受压 + 36 局普通合作），`0` 沙箱故障、`0` 密钥泄露，网关实测返回模型均为 `deepseek-v4.1-flash-1017`。
 
 ## 三大核心问题一句话汇总
 
@@ -10,8 +10,8 @@
 
 ## 核心交付文件导航
 
-- [EXPERIMENT_REPORT.md](file:///d:/Work/5/SocialRSI/phase6/EXPERIMENT_REPORT.md) — Phase 6 完整实验报告（设置、回放对照、141 局统计与遥测、3 问题完整回答、复现命令）。
-- [ERROR_ANALYSIS_REPORT.md](file:///d:/Work/5/SocialRSI/phase6/ERROR_ANALYSIS_REPORT.md) — Phase 6 独立错例分析报告（全部 24 例 `G0/G1/G2` 失败 + `B_skill` 合作僵局逐案审计与 7 组全证据链深析）。
-- [SKILL.md](file:///d:/Work/5/SocialRSI/phase6/SKILL.md) — `G0/G1/G2` 共用版本化证据形式化与分支判读 Skill（含两个独立虚构示例）。
-- 核心实现：[branch_solver.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase6/branch_solver.py)、[evidence_tools.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase6/evidence_tools.py)、[ci_observations.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase6/ci_observations.py)、[test_evidence_tools.py](file:///d:/Work/5/SocialRSI/tests/phase6/test_evidence_tools.py)。
-- 结果数据与图表：[analysis_summary_p6.json](file:///d:/Work/5/SocialRSI/phase6/results/analysis_summary_p6.json)、[error_analysis_p6.json](file:///d:/Work/5/SocialRSI/phase6/results/error_analysis_p6.json)、[replay_p6_summary.json](file:///d:/Work/5/SocialRSI/phase6/results/probes/replay_p6_summary.json)、[full_episodes_p6_core.jsonl](file:///d:/Work/5/SocialRSI/phase6/results/raw/full_episodes_p6_core.jsonl) (105 局)、[full_episodes_p6_coop.jsonl](file:///d:/Work/5/SocialRSI/phase6/results/raw/full_episodes_p6_coop.jsonl) (36 局)。
+- [EXPERIMENT_REPORT.md](EXPERIMENT_REPORT.md) — Phase 6 完整实验报告（设置、回放对照、141 局统计与遥测、3 问题完整回答、复现命令）。
+- [ERROR_ANALYSIS_REPORT.md](ERROR_ANALYSIS_REPORT.md) — Phase 6 独立错例分析报告（全部 24 例 `G0/G1/G2` 失败 + `B_skill` 合作僵局逐案审计与 7 组全证据链深析）。
+- [SKILL.md](SKILL.md) — `G0/G1/G2` 共用版本化证据形式化与分支判读 Skill（含两个独立虚构示例）。
+- 核心实现：[branch_solver.py](../src/socialrsi/phase6/branch_solver.py)、[evidence_tools.py](../src/socialrsi/phase6/evidence_tools.py)、[ci_observations.py](../src/socialrsi/phase6/ci_observations.py)、[test_evidence_tools.py](../tests/phase6/test_evidence_tools.py)。
+- 结果数据与图表：[analysis_summary_p6.json](results/analysis_summary_p6.json)、[error_analysis_p6.json](results/error_analysis_p6.json)、[replay_p6_summary.json](results/probes/replay_p6_summary.json)、`phase6/results/raw/full_episodes_p6_core.jsonl`（本地） (105 局)、`phase6/results/raw/full_episodes_p6_coop.jsonl`（本地） (36 局)。

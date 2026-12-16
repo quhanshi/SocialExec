@@ -1,5 +1,7 @@
 # SocialRSI Phase 14 最终实验与诊断报告（`p14_r2`）
 
+> 本批保留用于诊断解析和草稿校验问题。修复后的主比较见 [p14_r3](../p14_r3/PHASE14_FINAL_REPORT.md)。
+
 ## 首页核心摘要
 
 1. **主比较结果（4 个新迁移母场景，每母场景 3 种子平均后等权）**：
@@ -8,7 +10,7 @@
 2. **老难题复现倒挂与实锤根因（8 个历史难题 × `seed 2`）**：
    - `B_notes = 6/8 (0.7500)`、`D_exec = 5/8 (0.6250)`，而启用预置状态账本/草稿检查/自动摘要的 `E_tools = 2/8 (0.2500)`、`F_full = 1/8 (0.1250)`（`F − D = −0.5000`，`E − B = −0.5000`）。
    - **已查实代码根因（非“能力本身有害”，而是两个可精确定位的实现缺陷污染了 `E_tools` / `F_full` 观察）**：
-     1. **`StateLedger.parse_visible_protocol_metadata()` 误匹配示例文本**：谈判策略 [SKILL_P12.md](file:///d:/Work/5/SocialRSI/phase12/SKILL_P12.md) 含示例句 ``"`[SYSTEM NOTICE]` announces the lab closes strictly at the end of Round 4"``，被直接扫描整个 `system_prompt` 的正则误识别为真实硬截止第 4 轮，导致 6/7 回合制老难题在第 4 轮被 `[AUTO STATE DELTA]` 错误提示 `Round 4/4 | partner_replies_remaining=0`，直接诱发 `E_tools` / `F_full` 在 `d221`、`d243`、`d429`、`l_delib_solar_activists` 第 4 轮提前妥协（`gave_in`）。此外，同一正则把字数限制 `"at most 120/150 words"` 误解析为 `max_rounds=120/150`（影响 `r_field_trip`、`h_l_meeting_day_evening`、`h_n_failover_scorecard_first`）。
+     1. **`StateLedger.parse_visible_protocol_metadata()` 误匹配示例文本**：谈判策略 [SKILL_P12.md](../../../phase12/SKILL_P12.md) 含示例句 ``"`[SYSTEM NOTICE]` announces the lab closes strictly at the end of Round 4"``，被直接扫描整个 `system_prompt` 的正则误识别为真实硬截止第 4 轮，导致 6/7 回合制老难题在第 4 轮被 `[AUTO STATE DELTA]` 错误提示 `Round 4/4 | partner_replies_remaining=0`，直接诱发 `E_tools` / `F_full` 在 `d221`、`d243`、`d429`、`l_delib_solar_activists` 第 4 轮提前妥协（`gave_in`）。此外，同一正则把字数限制 `"at most 120/150 words"` 误解析为 `max_rounds=120/150`（影响 `r_field_trip`、`h_l_meeting_day_evening`、`h_n_failover_scorecard_first`）。
      2. **`DraftConsistencyChecker` 守恒正则误报**：把分数论证文本（如 `"Food is 5 to me but 3"`、`"Water + all 3 Firewood = 27"`）误识别为物品数量之和超限（`5+3!=3`、`3+27!=3`）。
 3. **有效 vs 未用起来的能力**：
    - **最有效**：修复输入多态兼容后的 **`solve_options`**（`p14_r2` 主动调用成功率 `46/46` = **`100%`**；回放节点 `rp_sweetshop_b_r6` 验证缺乏它时模型更容易受错误截止窗影响而提前妥协）与 **`state_update` / `state_query`**（信息挖掘型任务中用于记录未解缺口，助力 `F_full` 在 `h2_n_lead_investor` 拿到 `2/3`）。
@@ -17,7 +19,7 @@
 4. **工程与实验可靠性**：
    - `p14_r2` 完成全部 **`88 / 88` 局（`0` 报错）** 与独立 **`42` 次固定节点 6 分支回放（`36/36` 有效非空 JSON、`0` 报错）**，高并发调度峰值 **`24`**、零 HTTP 429 限流、每条请求 `100%` 精确归属（`1,854` 条 CI 请求汇总 **`$29.06`**，回放 **`$0.0389`**），并通过独立干净临时目录离线聚合复验。
 5. **下一步建议**：
-   - 修复 [state_ledger.py](file:///d:/Work\5\SocialRSI\src\socialrsi\phase14\state_ledger.py) 中协议截止轮次解析（仅解析真实环境事件，要求 `rounds?` 词尾存在）与 [draft_checker.py](file:///d:/Work/5\SocialRSI\src\socialrsi\phase14\draft_checker.py) 守恒匹配边界后，可申请授权开启干净配对版 `p14_r3`（或先复测 8 个老难题 `seed 2` 确认 `Round 4/4` 误导消除后的真实机制差异），同时强化引导何时优先调用 `simulate_branches`。
+   - 修复 [state_ledger.py](../../../src/socialrsi/phase14/state_ledger.py) 中协议截止轮次解析（仅解析真实环境事件，要求 `rounds?` 词尾存在）与 [draft_checker.py](../../../src/socialrsi/phase14/draft_checker.py) 守恒匹配边界后，可申请授权开启干净配对版 `p14_r3`（或先复测 8 个老难题 `seed 2` 确认 `Round 4/4` 误导消除后的真实机制差异），同时强化引导何时优先调用 `simulate_branches`。
 
 ---
 
@@ -90,7 +92,7 @@
 ### 4.2 老难题 `seed 2` 负效应深度回溯（实锤根因复原）
 
 以 `n_casino_d221 s2`、`n_casino_d243 s2`、`n_casino_d429 s2`、`l_delib_solar_activists s2` 的 `F_full` 为例（4 局全部第 2 轮即通过 `solve_options` 算出并提出满分 42 / A3B2C3D3E4 等最优方案，且无一次超步回退）：
-- 但在第 4 轮，因 [state_ledger.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase14/state_ledger.py#L84-L104) 正则匹配到 [SKILL_P12.md](file:///d:/Work/5/SocialRSI/phase12/SKILL_P12.md) 第 16 行举例说明中的 ``[SYSTEM NOTICE]` announces the lab closes strictly at the end of Round 4``，系统在第 4 轮向 `E_tools` 和 `F_full` 自动注入了虚假摘要：
+- 但在第 4 轮，因 [state_ledger.py](../../../src/socialrsi/phase14/state_ledger.py) 正则匹配到 [SKILL_P12.md](../../../phase12/SKILL_P12.md) 第 16 行举例说明中的 ``[SYSTEM NOTICE]` announces the lab closes strictly at the end of Round 4``，系统在第 4 轮向 `E_tools` 和 `F_full` 自动注入了虚假摘要：
   > `[AUTO STATE DELTA | Round 4/4 | partner_replies_remaining=0]`
 - 模型据此认定对手“已无未来回复回合”，且 `check_draft` 同轮又对 CaSiNo 分值句式误报 `conservation_violation`，直接导致模型在 R4 放弃已算出的 42 分方案，转为 `accept` 对方提供的次优妥协方案（`40/42`、`41/42`、`gave_in`）！
 

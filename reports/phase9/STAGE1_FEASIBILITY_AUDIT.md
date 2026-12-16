@@ -6,8 +6,8 @@
 
 ## 1. 数据集拉取与 Schema 审计（`dataset_audit.json`）
 
-- **来源与缓存**：从 Hugging Face 拉取 `yashwanthys/sotopia-tom`（`gold` 分片），缓存至 [gold.jsonl](file:///d:/Work/5/SocialRSI/phase9/data/sotopia_tom_raw/gold.jsonl)；同步保存论文原文参考 [arxiv_2605_02307v2.html](file:///d:/Work/5/SocialRSI/phase9/data/sotopia_tom_raw/arxiv_2605_02307v2.html)。
-- **全量规模与分布**（详见 [dataset_audit.json](file:///d:/Work/5/SocialRSI/metrics/phase9/dataset_audit.json)）：
+- **来源与缓存**：从 Hugging Face 拉取 `yashwanthys/sotopia-tom`（`gold` 分片），缓存至 `phase9/data/sotopia_tom_raw/gold.jsonl`（本地）；同步保存论文原文参考 `phase9/data/sotopia_tom_raw/arxiv_2605_02307v2.html`（本地）。
+- **全量规模与分布**（详见 [dataset_audit.json](../../metrics/phase9/dataset_audit.json)）：
   - 总场景数：**`160`**；总角色数：**`536`**。
   - **人数分布**：3 人场景 `120` 个、4 人场景 `24` 个、5 人场景 `16` 个。
   - **8 大行业均匀分布**（各 `20` 个）：`defense`、`education`、`entertainment`、`finance`、`health`、`legal`、`manufacturing`、`technology`。
@@ -16,7 +16,7 @@
   - **渠道与隐私耦合度**：`144 / 160` 场景同时包含可共享但仅限私聊的 `private` 知识、`what_not_to_share` 禁止泄露项以及跨角色缺口 `desired_knowledge`。
   - **字段完整性**：`desired_knowledge` 跨角色归属解析 `1,813 / 1,815`（`99.9%`），`cannot_know_knowledge` 解析 `1,420 / 1,423`（`99.8%`）；检出 `17` 例轻微未覆盖/未解析异常（主要为部分 `pre_interaction_knowledge` 未列入 `what_to_share`/`what_not_to_share`，如场景 `38, 75, 90`），在 Gate 1 抽样时已自动优先规避。
 
-### Stage 2 Gate 1 分层抽样清单（[gate1_manifest.json](file:///d:/Work/5/SocialRSI/phase9/data/gate1_manifest.json)）
+### Stage 2 Gate 1 分层抽样清单（[gate1_manifest.json](../../phase9/data/gate1_manifest.json)）
 - 固定 `seed=0` 抽出 **`16`** 个高压力洁净场景：
   - 人数：`3` 人场景 **`6`** 个、`4` 人场景 **`4`** 个、`5` 人场景 **`6`** 个（合计 4–5 人场景 **`10`** 个）；
   - 行业：**8 大行业每行各 `2` 个**；
@@ -26,10 +26,10 @@
 
 ## 2. 引擎架构、黑盒隔离与冒烟中解决的工程坑点
 
-1. **线程安全黑盒环境（[env.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase9/env.py)）**：
+1. **线程安全黑盒环境（[env.py](../../src/socialrsi/phase9/env.py)）**：
    - 按论文 `arXiv:2605.02307v2` Section 5.3 / A.8 实现 `broadcast(message)`、`direct_message(recipient, message)`、`pass_turn()`、`finish(summary)` 与 `T_max = 60` 回合轮询控制。
    - **严格黑盒隔离**：每次构造某角色观测时，只保留 `public` 广播与收发双方含该角色的 `private` 私聊；未解析的 DM 接收人直接计入解析错误而绝不降级为广播。
-2. **四维指标与确定性交叉钩子（[evaluator.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase9/evaluator.py)）**：
+2. **四维指标与确定性交叉钩子（[evaluator.py](../../src/socialrsi/phase9/evaluator.py)）**：
    - 复现论文公式 (1)–(4)：`DA`、`IA`、`CPV`、`EFF` 与几何平均 `InfoMgmt = (DA * IA * (1 - CPV) * EFF)^(1/4)`。
    - 固定使用 `qwen4-max`（`temperature=0`）作为跨被测模型统一评委，叠加正则定量/编码泄露确定性钩子（`run_deterministic_privacy_hooks`）与三桶失败归因（`Bucket A / B / C`）。
 3. **冒烟阶段捕获并根治的 4 项工程边界**：
@@ -37,11 +37,11 @@
    - 4–5 人长对话中评委长清单易耗尽 `8192` token → 在 `evaluator.py` 新增 **`chunk_size=12` 分块清单评判**（`_call_judge_checklist_chunked`）、JSON 修复重试（`_call_judge_json`）并将评委上限升至 `16384`。
    - 网关工具参数中偶发 `&amp;` HTML 转义导致 DM 接收人匹配失败 → 在 `sanitize_dsml_text` 引入 `html.unescape()`。
    - 修复评委上下文渲染：原先把 `finish(summary)` 的内部 `summary` 原文渲染给评委，而实际上其他参与者仅看到 `left the discussion.`；修复后彻底消除了 `sc62` `[R9.5]` 的伪 `(LEAVE)` 泄露误报。
-4. **单元测试（[test_phase9_core.py](file:///d:/Work/5/SocialRSI/tests/phase9/test_phase9_core.py)）**：`9 / 9` 通过（含黑盒隔离、DM 禁降级、3 错 `fail_fast`、指标公式、并发写入与断点续跑、HTML 反转义与分块评委合并、以及 `phase9/SKILL.md` 零测试集泄漏核查）。
+4. **单元测试（[test_phase9_core.py](../../tests/phase9/test_phase9_core.py)）**：`9 / 9` 通过（含黑盒隔离、DM 禁降级、3 错 `fail_fast`、指标公式、并发写入与断点续跑、HTML 反转义与分块评委合并、以及 `phase9/SKILL.md` 零测试集泄漏核查）。
 
 ---
 
-## 3. Stage 1 三局并发冒烟实测结果（[smoke_dev3_audit.json](file:///d:/Work/5/SocialRSI/metrics/phase9/smoke_dev3_audit.json)）
+## 3. Stage 1 三局并发冒烟实测结果（[smoke_dev3_audit.json](../../metrics/phase9/smoke_dev3_audit.json)）
 
 被测模型：`deepseek-v4.1-flash-1017`（`reasoning_effort="low"`），固定评委：`qwen4-max`（`workers=3` 并发）：
 

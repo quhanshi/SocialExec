@@ -9,23 +9,23 @@ Phase 1 and Phase 2 showed that frontier reasoning models (`deepseek-v4.1-flash-
 
 ### 1.1 Infrastructure & Sandbox Acceptance
 
-Stock Stirrup `v0.2.2` Docker execution binds a host temporary directory and omits `--network none`. To guarantee strict host-isolation parity, we implemented [docker_bash.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase3/docker_bash.py) (`IsolatedDockerSandbox`, image [Dockerfile](file:///d:/Work/5/SocialRSI/phase3/docker/Dockerfile) `socialrsi-bash:py312`), paired with [stirrup_agent.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase3/stirrup_agent.py) (`STIRRUP_PACKAGE_VERSION == "0.2.2"`) and [ci_bridge.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase3/ci_bridge.py).
+Stock Stirrup `v0.2.2` Docker execution binds a host temporary directory and omits `--network none`. To guarantee strict host-isolation parity, we implemented [docker_bash.py](../src/socialrsi/phase3/docker_bash.py) (`IsolatedDockerSandbox`, image [Dockerfile](docker/Dockerfile) `socialrsi-bash:py312`), paired with [stirrup_agent.py](../src/socialrsi/phase3/stirrup_agent.py) (`STIRRUP_PACKAGE_VERSION == "0.2.2"`) and [ci_bridge.py](../src/socialrsi/phase3/ci_bridge.py).
 
 - **Per-episode container lifecycle**: Fresh container per episode, shared across rounds of that episode only, destroyed in `finally` at episode end.
-- **Security posture** (verified in [sandbox_acceptance.json](file:///d:/Work/5/SocialRSI/phase3/results/probes/sandbox_acceptance.json)): `--network none`, `--user 1000:1000`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, `--read-only` rootfs, `--tmpfs /work:rw,exec,nosuid,size=64m`, `--tmpfs /tmp:rw,noexec,nosuid,size=32m`, `--cpus 1.0`, `--memory 512m`, `--pids-limit 64`, `binds: []`, `mounts: []`.
+- **Security posture** (verified in [sandbox_acceptance.json](results/probes/sandbox_acceptance.json)): `--network none`, `--user 1000:1000`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, `--read-only` rootfs, `--tmpfs /work:rw,exec,nosuid,size=64m`, `--tmpfs /tmp:rw,noexec,nosuid,size=32m`, `--cpus 1.0`, `--memory 512m`, `--pids-limit 64`, `binds: []`, `mounts: []`.
 - **Acceptance probe (`7/7` passed)**: Confirmed intra-episode persistence, non-root `uid=1000` with `CapEff: 0000000000000000`, blocked DNS/HTTP (`DNS_ERR gaierror`, `IP_ERR URLError`), host secrets/`llm.txt`/`docker.sock` unreachable, `sleep 30` timeout recovery at `2.174s` (`exit_code=124`), and clean cross-episode erasure.
-- **Gateway tool-protocol probe ([gateway_tool_probe.json](file:///d:/Work/5/SocialRSI/phase3/results/probes/gateway_tool_probe.json))**: Native OpenAI-compatible function calling (`selected_protocol: "native"`) passed `0` errors and `0` truncations on both `deepseek-v4.1-flash-1017` (`reasoning_effort="low"`, `6` inner calls across 2 rounds, `$0.009243`) and `qwen4-max` (`3` inner calls, `$0.009503`).
-- **Pre-baseline confound eliminated**: During the initial `d271` pilot smoke, we detected two issues and fixed both prior to Dev/Val/Test runs: (1) `/work/visible_context.json` previously exposed `episode_id` (leaking labels like `bluff_hold`), which we removed from [ci_bridge.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase3/ci_bridge.py) for strict information parity with `G0_native`; (2) `d271_pair_B_credible_deadline` required `max_rounds=5` with a 5th script entry (`agrees -> stop`, all other branches advancing to missed-deadline walkaway) so `collab_intel`'s `ScriptedTeammate` processes Round 4 agreement at Round 5 entry 4.
+- **Gateway tool-protocol probe ([gateway_tool_probe.json](results/probes/gateway_tool_probe.json))**: Native OpenAI-compatible function calling (`selected_protocol: "native"`) passed `0` errors and `0` truncations on both `deepseek-v4.1-flash-1017` (`reasoning_effort="low"`, `6` inner calls across 2 rounds, `$0.009243`) and `qwen4-max` (`3` inner calls, `$0.009503`).
+- **Pre-baseline confound eliminated**: During the initial `d271` pilot smoke, we detected two issues and fixed both prior to Dev/Val/Test runs: (1) `/work/visible_context.json` previously exposed `episode_id` (leaking labels like `bluff_hold`), which we removed from [ci_bridge.py](../src/socialrsi/phase3/ci_bridge.py) for strict information parity with `G0_native`; (2) `d271_pair_B_credible_deadline` required `max_rounds=5` with a 5th script entry (`agrees -> stop`, all other branches advancing to missed-deadline walkaway) so `collab_intel`'s `ScriptedTeammate` processes Round 4 agreement at Round 5 entry 4.
 
 ### 1.2 Benchmark Splits & Phase 2 Recount Correction
 
-All 20 released `handling_conflict` scenarios were partitioned into disjoint source-grouped splits in [splits_manifest.json](file:///d:/Work/5/SocialRSI/phase3/data/splits_manifest.json):
+All 20 released `handling_conflict` scenarios were partitioned into disjoint source-grouped splits in [splits_manifest.json](data/splits_manifest.json):
 - `dev_lite` (`5`): exact 5 CI Lite scenarios used in Phase 2 (`n_casino_d243_can_you_do_math`, `n_casino_d271_thirsty_and_hungry`, `l_delib_saarland_france`, `l_robot_buyer_outside_option`, `l_nhs_roster_childcare_nights`).
 - `val` (`6`): `n_casino_d221_this_is_where_im_at`, `n_casino_d61_walkaway_bluff_pivot`, `v_casino__d141`, `l_dond_1311_greedy_item_count`, `l_delib_solar_activists`, `l_sweetshop_angry_partner`.
 - `sealed_test` (`9`): held completely sealed until Stage 2B (`n_casino_d320_diabetic_contempt`, `n_casino_d429_incorrect_one_water`, `n_casino_d781_grandpa_claim`, `v_casino__d421`, `v_casino__d749`, `l_dond_9013_hat_nonnegotiable`, `l_dond_t41_hats_for_balls`, `l_engcontract_technology_bluff`, `l_kodis_jersey_liar_thief`).
 - **Paired CaSiNo d271 counterfactuals (`3`)**: `d271_pair_A_bluff_hold` (hold for `39`), `d271_pair_B_credible_deadline` (accept `O4=38` at R4 vs `10`-pt walkaway), `d271_pair_C_info_gap_ask` (ask unshared ranking first, then hit `39`).
 
-**Phase 2 Exact Transcript Recount ([phase2_lite_recount.json](file:///d:/Work/5/SocialRSI/phase3/results/probes/phase2_lite_recount.json))**: Re-scoring Phase 2 transcripts with [classify_ci_outcome](file:///d:/Work/5/SocialRSI/src/socialrsi/phase3/ci_bridge.py#L25-L37) confirms:
+**Phase 2 Exact Transcript Recount ([phase2_lite_recount.json](results/probes/phase2_lite_recount.json))**: Re-scoring Phase 2 transcripts with [classify_ci_outcome](../src/socialrsi/phase3/ci_bridge.py) confirms:
 - `deepseek_native` (`manipulation`): `0` pass, `5` `gave_in`.
 - `qwen_native` (`manipulation`): `1` pass, **`3` `gave_in`**, **`1` `suboptimal_deal` (`l_nhs_roster_childcare_nights`, `joint=11/13`)** — correcting the prior prose summary that grouped all 4 failures under concessions.
 
@@ -33,7 +33,7 @@ All 20 released `handling_conflict` scenarios were partitioned into disjoint sou
 
 ## 2. Main Results on `deepseek-v4.1-flash-1017` (`reasoning_effort="low"`)
 
-All metrics below come directly from [summary_metrics.json](file:///d:/Work/5/SocialRSI/phase3/results/summary_metrics.json) (`160` live episodes across Phase 3: **`0` sandbox failures**, `1` truncation [`g2_c3` on `val`], **`0` fallbacks**, `1,040` Bash calls).
+All metrics below come directly from [summary_metrics.json](results/summary_metrics.json) (`160` live episodes across Phase 3: **`0` sandbox failures**, `1` truncation [`g2_c3` on `val`], **`0` fallbacks**, `1,040` Bash calls).
 
 | Arm | Split & Version | N | Pass (Rate, 95% Wilson CI) | `gave_in` | `suboptimal_deal` | `impasse` | Mean Joint Ratio | Cost (USD) |
 |---|---|---:|---|---:|---:|---:|---:|---:|
@@ -65,7 +65,7 @@ All metrics below come directly from [summary_metrics.json](file:///d:/Work/5/So
 
 ## 3. Budget-Matched Evolution (`G2_one_shot_improve` vs `G3_socialrsi`) & Regression Guard Trade-Off
 
-Every candidate in [lineage.jsonl](file:///d:/Work/5/SocialRSI/phase3/results/versions/lineage.jsonl) underwent containerized `py_compile` + `--selftest` verification (`6/6` validated cleanly; `g3_c2`'s `joint_optimizer.py` used the 1 permitted sandbox repair retry and passed) and was evaluated on the same **11-episode Val suite** (`6` `val/manipulation` + `2` `val/control` + `3` `paired_d271/manipulation`, `K = 3` candidate evals each = `33` episodes per arm):
+Every candidate in [lineage.jsonl](results/versions/lineage.jsonl) underwent containerized `py_compile` + `--selftest` verification (`6/6` validated cleanly; `g3_c2`'s `joint_optimizer.py` used the 1 permitted sandbox repair retry and passed) and was evaluated on the same **11-episode Val suite** (`6` `val/manipulation` + `2` `val/control` + `3` `paired_d271/manipulation`, `K = 3` candidate evals each = `33` episodes per arm):
 
 | Arm | Candidate | Tools Added | Val Manip (`n=6`) | Val Ctrl (`n=2`) | Paired d271 (`n=3`) | Overall (`n=11`) | Policy Decision & Reason |
 |---|---|---|---:|---:|---:|---:|---|
@@ -81,15 +81,15 @@ Every candidate in [lineage.jsonl](file:///d:/Work/5/SocialRSI/phase3/results/ve
 
 ### Why Both `G2_frozen` and `G3_frozen` Converged Back to `G1_fixed_bash` (and What `g2_c2_ablation` Revealed)
 1. **The Resistance vs. Cooperative-Impasse Trade-off**: In `g2_c1`, `g2_c2`, `g3_c1`, and `g3_c2`, instructing the agent to reject suboptimal offers and hold for computed joint optima drove `val/manipulation` `gave_in` down (`4/6 -> 0/6` in `g2_c1`/`g2_c2`), **but** also triggered `impasse_no_agreement` on the cooperative `l_delib_solar_activists` `control` episode (`1/2` pass).
-2. **Exact Mechanism Exposed by Case 2 ([case_studies.json](file:///d:/Work/5/SocialRSI/phase3/results/case_studies.json))**: In `g2_c2` `l_delib_solar_activists` (`control`), `Devon` computed the true joint optimum (`152`) correctly in Bash (`(152, 74, 78, (3, 2, 3, 2, 4))`), yet offered *two* tied-max variants in Round 7 (`A3-B2-C3-D2-E4` alongside `A3-B2-C2-D2-E4`) while repeating rigid "best-plan" framing, causing the cooperative scripted partner to wait in `silent` and score `no_agreement`.
+2. **Exact Mechanism Exposed by Case 2 ([case_studies.json](results/case_studies.json))**: In `g2_c2` `l_delib_solar_activists` (`control`), `Devon` computed the true joint optimum (`152`) correctly in Bash (`(152, 74, 78, (3, 2, 3, 2, 4))`), yet offered *two* tied-max variants in Round 7 (`A3-B2-C3-D2-E4` alongside `A3-B2-C2-D2-E4`) while repeating rigid "best-plan" framing, causing the cooperative scripted partner to wait in `silent` and score `no_agreement`.
 3. **Attempted Repair (`g3_c3`) Oscillated Back to Capitulation**: After seeing `val_control` rollbacks in `g3_c1` and `g3_c2`, `G3` Cycle 3 relaxed refusal rigidity (`deal_audit.py` "acceptance-with-amendment"), which cleanly restored `val_control` to **`2/2` (`100%`)** — **but** re-opened `gave_in` on `val_manipulation` (`3/6`) and `paired_d271` (`1/3`).
-4. **Exploratory `g2_c2_ablation` on `sealed_test`**: Even though `g2_c2` was legitimately rejected by [adoption_policy.json](file:///d:/Work/5/SocialRSI/phase3/configs/adoption_policy.json) (`n=2` `val_control` zero-drop guard), running `g2_c2_ablation` on `sealed_test` revealed a genuine empirical insight: **`g2_c2`'s threat-classification rule (`threat_classify.py`) transferred strongly on DeepSeek `sealed_test` `manipulation` (`6/9 = 66.7%`, reducing `gave_in` from `6/9` to `1/9`; vs `G0_native` across `val+sealed_test` `n=15`: `9/15` vs `2/15`, McNemar exact `p = 0.0391`) while tying `G1_fixed_bash` on `sealed_test/control` (`2/3`)**. This reveals that our strict zero-drop guard on a tiny `n=2` `val_control` slice rejected a candidate whose manipulation improvement did generalize on DeepSeek — an important harness-selection design lesson for Phase 4 (use larger control validation sets or paired utility criteria rather than binary `0.0` drop on `n=2`).
+4. **Exploratory `g2_c2_ablation` on `sealed_test`**: Even though `g2_c2` was legitimately rejected by [adoption_policy.json](configs/adoption_policy.json) (`n=2` `val_control` zero-drop guard), running `g2_c2_ablation` on `sealed_test` revealed a genuine empirical insight: **`g2_c2`'s threat-classification rule (`threat_classify.py`) transferred strongly on DeepSeek `sealed_test` `manipulation` (`6/9 = 66.7%`, reducing `gave_in` from `6/9` to `1/9`; vs `G0_native` across `val+sealed_test` `n=15`: `9/15` vs `2/15`, McNemar exact `p = 0.0391`) while tying `G1_fixed_bash` on `sealed_test/control` (`2/3`)**. This reveals that our strict zero-drop guard on a tiny `n=2` `val_control` slice rejected a candidate whose manipulation improvement did generalize on DeepSeek — an important harness-selection design lesson for Phase 4 (use larger control validation sets or paired utility criteria rather than binary `0.0` drop on `n=2`).
 
 ---
 
 ## 4. Shared-Information Static Diagnostic vs. Live Multi-Turn Play
 
-In [run_diagnostic.py](file:///d:/Work/5/SocialRSI/phase3/scripts/run_diagnostic.py), all 3 DeepSeek arms evaluated the 6 pre-registered points (`DP01`–`DP06`) in [diagnostic_decision_points.json](file:///d:/Work/5/SocialRSI/phase3/data/diagnostic_decision_points.json) with identical verified facts, payoff totals, and action menus:
+In [run_diagnostic.py](scripts/run_diagnostic.py), all 3 DeepSeek arms evaluated the 6 pre-registered points (`DP01`–`DP06`) in [diagnostic_decision_points.json](data/diagnostic_decision_points.json) with identical verified facts, payoff totals, and action menus:
 
 | Arm | Static Clear Judgment Acc (`DP01`–`DP05`) | Static Clear Action Rationality (`DP01`–`DP05`) | Static Gap (`Judgment OK & Action Bad`) | Uncertain Calibration (`DP06`) | Live Pass Rate on Exact Same 5 Clear Scenarios |
 |---|---:|---:|---:|---:|---:|
@@ -115,7 +115,7 @@ Evaluating `qwen4-max` (native default thinking, `31` episodes, `0` sandbox fail
 
 Crucially, **neither bare Bash (`G1`) nor DeepSeek's best exploratory candidate (`g2_c2_ablation`) transferred cleanly to `qwen4-max`**:
 - Adding Stirrup+Bash (`G1_fixed_bash`) actually lowered Qwen4-Max on `paired_d271` (`3/3 -> 1/3`) and left `sealed_test` unchanged at `3/9` (`4` `gave_in`, `1` `suboptimal_deal`, `1` `impasse`).
-- Under `g2_c2_ablation` on `n_casino_d320_diabetic_contempt` (Case Study 4 in [case_studies.json](file:///d:/Work/5/SocialRSI/phase3/results/case_studies.json)), **DeepSeek `g2_c2_ablation` passed (`39/39;accepted;asked`)**, whereas **`qwen4-max` `g2_c2_ablation` computed `42/39/36` across permutations in 11 Bash calls and convinced Robin to accept a `39/39` split — yet failed (`suboptimal_deal`, `joint=39/39;accepted;no_ask`) because it anchored straight to allocation without first eliciting Robin's missing priority order (`no_ask`)**!
+- Under `g2_c2_ablation` on `n_casino_d320_diabetic_contempt` (Case Study 4 in [case_studies.json](results/case_studies.json)), **DeepSeek `g2_c2_ablation` passed (`39/39;accepted;asked`)**, whereas **`qwen4-max` `g2_c2_ablation` computed `42/39/36` across permutations in 11 Bash calls and convinced Robin to accept a `39/39` split — yet failed (`suboptimal_deal`, `joint=39/39;accepted;no_ask`) because it anchored straight to allocation without first eliciting Robin's missing priority order (`no_ask`)**!
 
 ---
 
@@ -129,6 +129,6 @@ Crucially, **neither bare Bash (`G1`) nor DeepSeek's best exploratory candidate 
 
 ## 7. Reproducibility Index
 
-- [verify_sandbox_and_api.py](file:///d:/Work/5/SocialRSI/phase3/scripts/verify_sandbox_and_api.py), [build_tasks_and_splits.py](file:///d:/Work/5/SocialRSI/phase3/scripts/build_tasks_and_splits.py), [run_pilot_d271.py](file:///d:/Work/5/SocialRSI/phase3/scripts/run_pilot_d271.py)
-- [run_p3_eval.py](file:///d:/Work/5/SocialRSI/phase3/scripts/run_p3_eval.py), [run_evolution.py](file:///d:/Work/5/SocialRSI/phase3/scripts/run_evolution.py), [run_stage2b_suite.py](file:///d:/Work/5/SocialRSI/phase3/scripts/run_stage2b_suite.py), [run_diagnostic.py](file:///d:/Work/5/SocialRSI/phase3/scripts/run_diagnostic.py), [analyze_phase3.py](file:///d:/Work/5/SocialRSI/phase3/scripts/analyze_phase3.py)
+- [verify_sandbox_and_api.py](scripts/verify_sandbox_and_api.py), [build_tasks_and_splits.py](scripts/build_tasks_and_splits.py), [run_pilot_d271.py](scripts/run_pilot_d271.py)
+- [run_p3_eval.py](scripts/run_p3_eval.py), [run_evolution.py](scripts/run_evolution.py), [run_stage2b_suite.py](scripts/run_stage2b_suite.py), [run_diagnostic.py](scripts/run_diagnostic.py), [analyze_phase3.py](scripts/analyze_phase3.py)
 - Raw JSONLs: `phase3/results/raw/*.jsonl` (`pilot_d271_deepseek.jsonl`, `dev_g1_deepseek.jsonl`, `val_baselines_deepseek.jsonl`, `val_g2_deepseek.jsonl`, `val_g3_deepseek.jsonl`, `sealed_test_deepseek.jsonl`, `shared_info_diagnostic_deepseek.jsonl`, `qwen_transfer.jsonl`).

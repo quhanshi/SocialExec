@@ -26,4 +26,4 @@ Multi-arm records comparing notes, executable workspace, and prebuilt capabiliti
 
 ## Historical Reports
 
-- `phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md`
+- [PHASE14_FINAL_REPORT.md](../../../phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md)

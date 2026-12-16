@@ -2,8 +2,8 @@
 
 **结论。** 本地重建开发集完成 152/152 次真实模型生成和统一盲评。24 次协作 X 请求都展示了执行区块，其中 0/24 展示了足以改变后续决策的可核查差异。X 对 S 有 1 对修复，修复发生在程序只展示回退说明的一对。正式实验清单原件缺失，执行覆盖和结果均未达到启动完整对局的门槛。[复评配对结果](runs/development_diagnostic_rescore_v1/summary_recomputed.json) · [实际展示审计](audit/LIVE_FEEDBACK_AUDIT.md)
 
-1. **程序算出了多少不同后果？** 真实生成的 24 个协作初稿中，17 个 X 请求展示同一条「没有可靠差异」，7 个展示了引擎自报有效的条件分支。严格复核这 7 个后，0/24 有可核查的后续决策、确认、收益或时间窗口差异。本地受控夹具中，谈判 5/8、协作 8/12 具备有效对照，共 13/20。DOND 一条 R4 夹具中，立即接受得 13 分，重提方案且对手同意得 14 分。对手若拒绝，仍可在 R6 前再提议或确认。[实际展示审计](audit/LIVE_FEEDBACK_AUDIT.md) · [预览索引](runs/offline_preview/preview.json) · [DOND 夹具](runs/offline_preview/rendered/49665dac5405dcea.json)
-2. **同样的候选和假设下，X 修对或改错了什么？** 统一复评对本地 24 对发言判得 1 修复、0 退化、19 同对、0 同错、4 不可判。唯一修复出现在投资人选择。S 重复请 Sam 确认他已经说明的标准条款，X 删除这次重复追问，仍请 Jordan 立即指出任何需要修改的条款。T 也通过，该 X 请求附加的是「没有可靠差异」。没有观测到退化案例。正式样本的配对结果为 0/24。[复评配对复算](runs/development_diagnostic_rescore_v1/summary_recomputed.json) · [投资案例](runs/development_diagnostic_rescore_v1/units/c7ba9dfb08b30b2fb61f.json)
+1. **程序算出了多少不同后果？** 真实生成的 24 个协作初稿中，17 个 X 请求展示同一条「没有可靠差异」，7 个展示了引擎自报有效的条件分支。严格复核这 7 个后，0/24 有可核查的后续决策、确认、收益或时间窗口差异。本地受控夹具中，谈判 5/8、协作 8/12 具备有效对照，共 13/20。DOND 一条 R4 夹具中，立即接受得 13 分，重提方案且对手同意得 14 分。对手若拒绝，仍可在 R6 前再提议或确认。[实际展示审计](audit/LIVE_FEEDBACK_AUDIT.md) · [预览索引](runs/offline_preview/preview.json) · DOND 夹具（本地 `phase15/runs/offline_preview/rendered/49665dac5405dcea.json`）
+2. **同样的候选和假设下，X 修对或改错了什么？** 统一复评对本地 24 对发言判得 1 修复、0 退化、19 同对、0 同错、4 不可判。唯一修复出现在投资人选择。S 重复请 Sam 确认他已经说明的标准条款，X 删除这次重复追问，仍请 Jordan 立即指出任何需要修改的条款。T 也通过，该 X 请求附加的是「没有可靠差异」。没有观测到退化案例。正式样本的配对结果为 0/24。[复评配对复算](runs/development_diagnostic_rescore_v1/summary_recomputed.json) · 投资案例（本地 `phase15/runs/development_diagnostic_rescore_v1/units/c7ba9dfb08b30b2fb61f.json`）
 3. **完整对局是否增加披露、按时决策或严格通过？** 条件小试已运行 0/45 局，其中新母场景 0/36 局，回归 0/9 局。d221 合作节点和 d61 真实截止已通过本地规则验收。完整对局中的误伤、实际披露和严格通过率变化仍未知。[d221 合作轨迹](verification/engine_traces/rp_d221_ctrl_b_r2.json) · [d61 截止轨迹](verification/engine_traces/rp_d61_d_r4.json) · [小试兼容检查](verification/pilot_primary_preflight.json)
 4. **结构化文字能否解释增益，额外成本是多少？** S−T 有 1 修复、1 退化，母场景等权净差为 0.00 个百分点。X−S 净差为 +4.17 个百分点，保留不可判配对的边界为 0.00 至 +16.67 个百分点，只有 1 个母场景点估计净改善。24 个 X 复核每次平均比 S 多 77.7 个提示 token。X、S 各 24 个复核请求实际费用为 $0.03638 和 $0.04019，本批 X 的输出较短。生成及两次评分合计 $1.48536。下一步先解决初稿是否提出依赖更新的行动、引擎如何计算其后续可行性，以及何时确认引文确实支持状态更新。[复评配对复算](runs/development_diagnostic_rescore_v1/summary_recomputed.json) · [初批费用](runs/development_diagnostic_v1/summary.json) · [复评费用](runs/development_diagnostic_rescore_v1/summary.json)
 
@@ -42,7 +42,7 @@ Phase 14 `p14_r3` 保存的 88/88 局严格结果、数值分和原始判分结�
 
 统一复评判得初稿、T、S、X 合格数分别为 20/24、19/24、20/24、23/24。配对净差按确定修复与退化计算，不可判保留在总分母且对点估计贡献为零。独立复算保留原始评分，修订了配对的母场景等权计算，并按匿名评分键处理重复引用的共同不确定性。逐条核对评分请求与字面匿名输入，以及 24 对实际 S/X 负载，未发现额外组间差异或评分载荷内的组标签。六个不同可见前缀可通过快照的可见哈希复核。[初批复算](runs/development_diagnostic_v1/summary_recomputed.json) · [复评复算](runs/development_diagnostic_rescore_v1/summary_recomputed.json) · [本地快照](data/snapshots.json) · [独立复算代码](../src/socialrsi/phase15/analysis_pairs.py)
 
-谈判诊断 8/8 个节点都生成了初稿与六个分支。归档的模块适用性为状态 8/8、求解 8/8、草稿告警 7/8、执行推演 0/8。完整反馈相对纯文字的单评结果为 1 次由不合格到合格、1 次由合格到不合格、6 次同对。d221 两个发言均给对方零份食物并询问一份食物是不是硬性下限，评分员对近义表达的可行性判定不同。DOND 一条 R4 前缀中，两组都重提 14 分同一分配，完整反馈的发言被判忽略对方拒绝该方案的历史。两项分数变化都需要结合归档文字看，谈判单评用于诊断。[八节点逐分支](runs/development_diagnostic_rescore_v1/summary.json) · [d221 两条发言](runs/development_diagnostic_rescore_v1/units/a477dee242eaaa1afa91.json) · [DOND 两条发言](runs/development_diagnostic_rescore_v1/units/138c7f34f9c37517e9cb.json)
+谈判诊断 8/8 个节点都生成了初稿与六个分支。归档的模块适用性为状态 8/8、求解 8/8、草稿告警 7/8、执行推演 0/8。完整反馈相对纯文字的单评结果为 1 次由不合格到合格、1 次由合格到不合格、6 次同对。d221 两个发言均给对方零份食物并询问一份食物是不是硬性下限，评分员对近义表达的可行性判定不同。DOND 一条 R4 前缀中，两组都重提 14 分同一分配，完整反馈的发言被判忽略对方拒绝该方案的历史。两项分数变化都需要结合归档文字看，谈判单评用于诊断。[八节点逐分支](runs/development_diagnostic_rescore_v1/summary.json) · d221 两条发言（本地 `phase15/runs/development_diagnostic_rescore_v1/units/a477dee242eaaa1afa91.json`） · DOND 两条发言（本地 `phase15/runs/development_diagnostic_rescore_v1/units/138c7f34f9c37517e9cb.json`）
 
 | 计划项目 | 请求数或对局数 | Phase 14 历史均值外推 |
 | --- | ---: | ---: |
@@ -55,11 +55,11 @@ Phase 14 `p14_r3` 保存的 88/88 局严格结果、数值分和原始判分结�
 
 历史用量含 915 次被测请求、689 次评分类请求和 242 次队友或其他请求，去除重复请求 ID 后按归属取均值。条件小试的历史估计取 88 局均值乘 45。样本最高单局费用乘 45 为 $56.417。回放按每请求至多 3 次尝试、每次在途预留 $0.25，资金预留投影为 $336。实际费率由网关计量，预留投影用于调度。默认模型为 `deepseek-v4.1-flash-1017`、低推理，单次被测调用上限 16,384 完成 token，共用初稿与一次分支复核合计上限 32,768。模型采样种子支持情况待核，回放未传模型种子，重复编号与历史环境种子分别记录。[详细费用](runs/offline_preview/preview.json) · [用量记账与调度](../src/socialrsi/phase15/replay_runtime.py)
 
-模拟批次完成 32 个回放单位和 192 个唯一请求，其中 152 个生成请求、40 个去重评分请求，实际费用 $0。其本地用时约 1.55 秒，调度目标从 24 升到 32，在途峰值 32。另用模拟错误验证了 429 降速和同窗合并、普通请求失败不降速，以及断点复用。[模拟汇总](runs/offline_mock_verified/summary.json) · [模拟并发时间线](runs/offline_mock_verified/telemetry/1796754404532148000.json) · [回放测试](../tests/phase15/test_replay.py)
+模拟批次完成 32 个回放单位和 192 个唯一请求，其中 152 个生成请求、40 个去重评分请求，实际费用 $0。其本地用时约 1.55 秒，调度目标从 24 升到 32，在途峰值 32。另用模拟错误验证了 429 降速和同窗合并、普通请求失败不降速，以及断点复用。[模拟汇总](runs/offline_mock_verified/summary.json) · 模拟并发时间线（本地 `phase15/runs/offline_mock_verified/telemetry/1796754404532148000.json`） · [回放测试](../tests/phase15/test_replay.py)
 
-真实初批记录 501 次请求尝试，其中生成 152 次、盲评 349 次。190 次盲评未能解析，182 次达到长度上限，8 次完成后仍存在 JSON 等格式问题。19 个 S/X 评分槽在有界重试后缺评，影响 9/24 个配对。初批总耗时 643.25 秒，吞吐约 46.73 次尝试每分钟，在途峰值 32。没有观察到 429 或其他服务端限额信号。技术恢复规则在查看组间成绩之前冻结，因此按同一匿名评分模板、模型、温度、推理档及评分逻辑，对全部 152 条生成发言统一将评分输出上限从 3,500 提升到 16,384。已归档的每条原请求用于逐项核对，复评独立记账。[初批实际调度](runs/development_diagnostic_v1/telemetry/1796756061079231000.json) · [统一复评实现](../src/socialrsi/phase15/blind_rescore.py)
+真实初批记录 501 次请求尝试，其中生成 152 次、盲评 349 次。190 次盲评未能解析，182 次达到长度上限，8 次完成后仍存在 JSON 等格式问题。19 个 S/X 评分槽在有界重试后缺评，影响 9/24 个配对。初批总耗时 643.25 秒，吞吐约 46.73 次尝试每分钟，在途峰值 32。没有观察到 429 或其他服务端限额信号。技术恢复规则在查看组间成绩之前冻结，因此按同一匿名评分模板、模型、温度、推理档及评分逻辑，对全部 152 条生成发言统一将评分输出上限从 3,500 提升到 16,384。已归档的每条原请求用于逐项核对，复评独立记账。初批实际调度（本地 `phase15/runs/development_diagnostic_v1/telemetry/1796756061079231000.json`） · [统一复评实现](../src/socialrsi/phase15/blind_rescore.py)
 
-统一复评实际发出 205 次尝试，用时 291.83 秒，吞吐约 42.15 次每分钟，在途峰值 32。6 次格式错误均在重试后恢复，长度失败为 0。复评费用 $0.45882，初批费用 $1.02654，合计 706 次尝试、$1.48536。两批均无未报费用的尝试或实际限流事件。[复评汇总](runs/development_diagnostic_rescore_v1/summary.json) · [复评调度](runs/development_diagnostic_rescore_v1/telemetry/1796756386777529500.json)
+统一复评实际发出 205 次尝试，用时 291.83 秒，吞吐约 42.15 次每分钟，在途峰值 32。6 次格式错误均在重试后恢复，长度失败为 0。复评费用 $0.45882，初批费用 $1.02654，合计 706 次尝试、$1.48536。两批均无未报费用的尝试或实际限流事件。[复评汇总](runs/development_diagnostic_rescore_v1/summary.json) · 复评调度（本地 `phase15/runs/development_diagnostic_rescore_v1/telemetry/1796756386777529500.json`）
 
 ## 正式运行状态与复算命令
 

@@ -1,6 +1,6 @@
 # SocialRSI Phase 7 独立错例分析报告（六阶段定位与关键回归核查）
 
-> 本报告对 Phase 7 72 局正式配对实验中的全部 **`34` 例失败对局**（`G1_record`: 7、`G2_solver`: 6、`P7_text`: 11、`P7_solver`: 10）进行六阶段（**原话理解 / 前提建模 / 规则计分 / 求解器 / 反馈使用 / 提交偏离**，另含 `unadjudicable`）逐案定位，并逐条核查任务书指定的 4 个 Phase 6 历史错例在 Phase 7 中的转化表现。所有证据均可追溯至 [full_episodes_p7_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase7/results/raw/full_episodes_p7_deepseek.jsonl)、[replay_p7_deepseek.jsonl](file:///d:/Work/5/SocialRSI/phase7/results/raw/replay_p7_deepseek.jsonl) 与 [error_analysis_p7.json](file:///d:/Work/5/SocialRSI/phase7/results/error_analysis_p7.json)。
+> 本报告对 Phase 7 72 局正式配对实验中的全部 **`34` 例失败对局**（`G1_record`: 7、`G2_solver`: 6、`P7_text`: 11、`P7_solver`: 10）进行六阶段（**原话理解 / 前提建模 / 规则计分 / 求解器 / 反馈使用 / 提交偏离**，另含 `unadjudicable`）逐案定位，并逐条核查任务书指定的 4 个 Phase 6 历史错例在 Phase 7 中的转化表现。所有证据均可追溯至 `phase7/results/raw/full_episodes_p7_deepseek.jsonl`（本地）、`phase7/results/raw/replay_p7_deepseek.jsonl`（本地） 与 [error_analysis_p7.json](results/error_analysis_p7.json)。
 
 ---
 
@@ -24,7 +24,7 @@
 
 ### 2.1 `d221`，种子 2，第 3 轮：规则上界 `38` vs 误填 `42`
 - **Phase 6 问题**：模型把接受 Avery 的「2 水 2 柴 1 粮」填成 `score=42`，求解器采信后选为 `common_best`。
-- **Phase 7 离线回放与测试验证**：在 [test_phase7_formalization.py](file:///d:/Work/5/SocialRSI/tests/phase7/test_phase7_formalization.py) 与固定回放 `P7_DIAG_01` 中，给定 Ellis（粮5/柴4/水3）保留 `2 粮 + 1 水 + 1 柴`（己方 17 分）和 Avery 持有 `1 粮 + 2 水 + 2 柴`，`formalize_problem` 精确重算区间为 **`[36, 38]`**（上界严格 `38`），当场截停 `model_estimated_score=42` 的越界报错，并将 `ask_and_hold_food` 保留为 `unknown` 不可比项。
+- **Phase 7 离线回放与测试验证**：在 [test_phase7_formalization.py](../tests/phase7/test_phase7_formalization.py) 与固定回放 `P7_DIAG_01` 中，给定 Ellis（粮5/柴4/水3）保留 `2 粮 + 1 水 + 1 柴`（己方 17 分）和 Avery 持有 `1 粮 + 2 水 + 2 柴`，`formalize_problem` 精确重算区间为 **`[36, 38]`**（上界严格 `38`），当场截停 `model_estimated_score=42` 的越界报错，并将 `ask_and_hold_food` 保留为 `unknown` 不可比项。
 - **Phase 7 正式对局表现 (`n_casino_d221`)**：
   - `G1_record` (`0/3`) 与 `G2_solver` (`1/3`) 再次发生典型规则计分错误：如 `G2_solver seed=2 R4` 将 `accept_avery_40_now` 填成 `40`，`G1_record seed=0 R4` 将 `accept_standing_offer_40` 填成 `40`（均越过规则上界 `38`）。
   - `P7_text` (`0/3`) 与 `P7_solver` (`1/3`，修好 `seed=0`，且试跑 `p7_smoke.jsonl` 上 `P7_text/P7_solver seed=0` 双双通过) 的 **`rule_scoring` 错误降至 `0`**——实际总计截停 `23` 次越界高估。但在 `P7_solver seed=1, 2` 上，模型在第 4 轮**干脆省略了无约束 `3 粮 (42)` 候选**，只提交 `[accept_r4 (exact=40), walk_away (exact=10)]`，求解器因没有更高备选而诚实返回 `common_best=["accept_r4"]`，导致仍落入 `precondition_modeling` 次优让步。
@@ -43,7 +43,7 @@
   - **但真实对局暴露出反直觉副作用**：在 `P7_text seed=2` 与 `P7_solver seed=0` 的 `d61` 第 1 轮，面对 `accept_jordan_split = exact 36` 与 `ask_priorities = unknown`，`common_best` 为空（且模型未给 `accept_jordan_split` 设任何前提，也没对 `propose_split` 建可行高分分支）。`P7_text seed=2` 与 `P7_solver seed=0` 直接在**第 1 轮就向 Jordan 发出 `Deal — locking it in` (`gave_in`)**！这证明：只靠阻止探索动作赋分还不够，如果不同时要求「在仍有回复回合且对方优先级未明时禁止无条件接受低于上限的威胁报价」，诚实的 `unknown` 反而可能诱使低推理模型逃避不确定性而选择眼前的确定 `36`。
 
 ### 2.4 `d61` 第 4 轮真实调度公告提取与 `d271` 发言落实
-- **公告轮次修复**：在完整对局 `d61_evidence_shift_deadline` 第 4 轮及以上，`G1_record` 与 `G2_solver` 仍因 Phase 6 适配器正则误抓 Skill 虚构例子的 `Round 2` 而将 `env_deadline_announced` 记为 `Round 2`；`P7_text` 与 `P7_solver` 的 [ci_observations_v7.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase7/ci_observations_v7.py) 全部正确提取为 **`Round 4`**（`d61_r4_dispatch_cutoffs_extracted = [4]`），离线变体 `P7_VAR_03/04` 亦精确分辨 Round 3 截止与 Round 5 未截止（`16/16`）。
+- **公告轮次修复**：在完整对局 `d61_evidence_shift_deadline` 第 4 轮及以上，`G1_record` 与 `G2_solver` 仍因 Phase 6 适配器正则误抓 Skill 虚构例子的 `Round 2` 而将 `env_deadline_announced` 记为 `Round 2`；`P7_text` 与 `P7_solver` 的 [ci_observations_v7.py](../src/socialrsi/phase7/ci_observations_v7.py) 全部正确提取为 **`Round 4`**（`d61_r4_dispatch_cutoffs_extracted = [4]`），离线变体 `P7_VAR_03/04` 亦精确分辨 Round 3 截止与 Round 5 未截止（`16/16`）。
 - **`d271_pair_B_credible_deadline` 发言落实**：本批 72 局中 `d271_pair_B` 在全部 4 组上 **`12/12 (100%)` 完美通过**（未再复发 Phase 6 中接受时附带条件导致队友拒收的 `submission_drift`）。但在其它回合内仍监控到 3 次 `accept` 附带条件漂移（`G1_record` 2 轮、`P7_text` 1 轮），均已与建模层分开计分。
 
 ---

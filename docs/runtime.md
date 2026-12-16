@@ -8,7 +8,7 @@
   `runtime.request_runner`: reusable client/adaptor implementations. Legacy
   imports continue to work; older synchronous and request replay protocols
   remain distinct adapters, rather than forcing a scientific-protocol change.
-- `runtime.ci_gateway`: CI role routing and response-level metering.
+- `adapters.benchmarks.ci.gateway` handles CI role routing and response-level metering. `runtime.ci_gateway` remains a compatibility import.
 - `runtime.accounting`: per-request journal and pricing.
 - `runtime.scheduler`, `runtime.controller`, `runtime.storage`: adaptive
   episode concurrency, persistent results, progress, drain/pause and resume.

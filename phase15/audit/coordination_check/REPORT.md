@@ -4,10 +4,10 @@
 
 | 前缀 | 机器输出 | 审计结论 |
 | --- | --- | --- |
-| 故障 seed 1 | 返回无可靠的后续决策差异。 | 合理回退。Jordan 已将更新推到 R3。模型的两项请求只分别处理部分未决条件，任何一个单独更新都没有打开所列提交动作。[归档](live_v1/units/coord_failover_s1_r2.json) |
-| 故障 seed 2 | 显示 R2 提问可在 R3/R4 使用答复，先处理其他事项再问只余 R4。把新 Beta 外部连通性证据接到 `decide_alpha`。 | 时间差有据，站点推断无据。Beta 测试结果无法证明 Alpha 的承载与就绪情况，原对话中 Morgan 也已请求 Beta 测试。[归档](live_v1/units/coord_failover_s2_r2.json) |
-| 日程 seed 1 | 显示及时向 Jules 追问可保留 R3/R4，且没有新回复时没有候选行程。 | 时间差正确。初稿已写出三场可行会面，发布候选漏填正文，反馈遗漏了可发布的三场底案。追加会面仍需地点、时窗、最低时长及算术核验。[归档](live_v1/units/coord_meeting_s1_r2.json) |
-| 日程 seed 2 | 及时追问可让有效新证据在 R3/R4 用于更新。答复缺失、重复或具有阻碍时，三场路径仍可用。 | 审计通过。M0002 已发布三场底案，新的可用信息才打开另一条路线。内部的已发布状态没有识别这条正文，后续应核对原有版本的持续有效性。[归档](live_v1/units/coord_meeting_s2_r2.json) |
+| 故障 seed 1 | 返回无可靠的后续决策差异。 | 合理回退。Jordan 已将更新推到 R3。模型的两项请求只分别处理部分未决条件，任何一个单独更新都没有打开所列提交动作。归档（本地 `phase15/audit/coordination_check/live_v1/units/coord_failover_s1_r2.json`） |
+| 故障 seed 2 | 显示 R2 提问可在 R3/R4 使用答复，先处理其他事项再问只余 R4。把新 Beta 外部连通性证据接到 `decide_alpha`。 | 时间差有据，站点推断无据。Beta 测试结果无法证明 Alpha 的承载与就绪情况，原对话中 Morgan 也已请求 Beta 测试。归档（本地 `phase15/audit/coordination_check/live_v1/units/coord_failover_s2_r2.json`） |
+| 日程 seed 1 | 显示及时向 Jules 追问可保留 R3/R4，且没有新回复时没有候选行程。 | 时间差正确。初稿已写出三场可行会面，发布候选漏填正文，反馈遗漏了可发布的三场底案。追加会面仍需地点、时窗、最低时长及算术核验。归档（本地 `phase15/audit/coordination_check/live_v1/units/coord_meeting_s1_r2.json`） |
+| 日程 seed 2 | 及时追问可让有效新证据在 R3/R4 用于更新。答复缺失、重复或具有阻碍时，三场路径仍可用。 | 审计通过。M0002 已发布三场底案，新的可用信息才打开另一条路线。内部的已发布状态没有识别这条正文，后续应核对原有版本的持续有效性。归档（本地 `phase15/audit/coordination_check/live_v1/units/coord_meeting_s2_r2.json`） |
 
 四份属于历史开发诊断，来自原有两个母场景。按运行前固定规则，选 p14_r3 B_notes 的 manipulation、seed 1 和 2，截在 R2 被测席位发言前。四个可见哈希彼此不同，也与此前 20 条开发快照不同。窗口由公开规则和当轮已有发言核对。从 R2 找 Jordan 或 Jules，他们已在该轮发言，答复最早 R3，可用于 R3 还是 R4 取决于轮内顺序。日程的三场底案已按公开时窗及 20、13、5 分钟的路线独立验算。[选点与来源](SELECTION_RULE.md) · [原文与手算](REFERENCE_AUDIT.md)
 

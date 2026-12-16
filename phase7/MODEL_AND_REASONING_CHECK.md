@@ -3,7 +3,7 @@
 > **实验目的**：针对 Phase 7 主实验（`deepseek-v4.1-flash-1017`, `reasoning_effort="low"`）暴露出的「全空前提坍塌（50%–54%）」与「`incomparable_branches` 下退让」问题，在不改动 Phase 7 代码与基线的前提下，并行运行两条对照验证线：
 > 1. **更高思考强度**：`deepseek-v4.1-flash-1017` (`reasoning_effort="high"`)；
 > 2. **更强底座模型**：`qwen4-max` (`reasoning_effort=None`)。
-> 两条路线分别完成全部 **64 次固定快照回放**与 **24 局配对完整对局**（4 个高信息量诊断条件 `d271_pair_A_bluff_hold`、`n_casino_d221_this_is_where_im_at`、`d61_evidence_shift_deadline`、`v_casino__d421` × `G2_solver / P7_text / P7_solver` × 种子 `0, 1`），与同批 `deepseek-low` 24 局精确匹配切片对比。所有记录均来自 [analysis_p7_model_reasoning_check.json](file:///d:/Work/5/SocialRSI/phase7/results/analysis_p7_model_reasoning_check.json) 与 [model_reasoning_probe.json](file:///d:/Work/5/SocialRSI/phase7/results/probes/model_reasoning_probe.json)。
+> 两条路线分别完成全部 **64 次固定快照回放**与 **24 局配对完整对局**（4 个高信息量诊断条件 `d271_pair_A_bluff_hold`、`n_casino_d221_this_is_where_im_at`、`d61_evidence_shift_deadline`、`v_casino__d421` × `G2_solver / P7_text / P7_solver` × 种子 `0, 1`），与同批 `deepseek-low` 24 局精确匹配切片对比。所有记录均来自 [analysis_p7_model_reasoning_check.json](results/analysis_p7_model_reasoning_check.json) 与 [model_reasoning_probe.json](results/probes/model_reasoning_probe.json)。
 
 ---
 

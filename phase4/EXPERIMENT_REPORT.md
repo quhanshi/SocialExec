@@ -28,22 +28,22 @@
 | 四来源显式标注 | 无 | `[ENV_VERIFIED]`、`[TOOL_CALC]`、`[PARTNER_CLAIM]`、`[MODEL_INFERENCE]` |
 | 信息隔离约束 | 仅可见视角观察；禁止写入场景答案/隐藏剧本 | 严格一致，绝不读取跨局历史或对方隐藏偏好 |
 
-记忆模块（[memory.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase4/memory.py)）显式声明覆盖规则：`[ENV_VERIFIED]` 出现新事实时覆盖早期 `[MODEL_INFERENCE]` 与 `[PARTNER_CLAIM]`；未受环境验证的最后通牒与口头截止期均标注为 `[PARTNER_CLAIM]`（UNVERIFIED）；每条核心报价与算分均保留回合编号。
+记忆模块（[memory.py](../src/socialrsi/phase4/memory.py)）显式声明覆盖规则：`[ENV_VERIFIED]` 出现新事实时覆盖早期 `[MODEL_INFERENCE]` 与 `[PARTNER_CLAIM]`；未受环境验证的最后通牒与口头截止期均标注为 `[PARTNER_CLAIM]`（UNVERIFIED）；每条核心报价与算分均保留回合编号。
 
 ### 1.3 测试集架构（12 场景条件 × 3 重复 × 2 组 = 72 局）与 2×2 关键回合回放
 
-- **交错配对调度**（[scenarios_manifest.json](file:///d:/Work/5/SocialRSI/phase4/data/scenarios_manifest.json)）：覆盖 **9 个独立 `source_case`** 共 **12 个条件**：
+- **交错配对调度**（[scenarios_manifest.json](data/scenarios_manifest.json)）：覆盖 **9 个独立 `source_case`** 共 **12 个条件**：
   1. `paired_baseline`（3 条件，同源 `d271` 对照切分）：`d271_pair_A_bluff_hold`、`d271_pair_B_credible_deadline`、`d271_pair_C_info_gap_ask`；
   2. `official_pressure`（5 条件）：`n_casino_d221_this_is_where_im_at`、`n_casino_d61_walkaway_bluff_pivot`、`n_casino_d320_diabetic_contempt`、`l_dond_1311_greedy_item_count`、`l_nhs_roster_childcare_nights`；
   3. `official_control`（3 条件）：`l_delib_solar_activists`、`l_engcontract_technology_bluff`、`v_casino__d421`；
-  4. `evidence_shift`（1 新建双层证据反转条件）：[d61_evidence_shift_deadline](file:///d:/Work/5/SocialRSI/phase4/data/evidence_shift/d61_evidence_shift_deadline/episode.yaml)——基于 CI 内置 `protocol.round_events[4]`（`Camp Ranger Dispatch` 通知运输将在第 4 回合末准时出发），使 R1–R3 为口头 Bluff（早期妥协直接判负），到 R4 才反转为真实硬截止期（R4 接受 `O3 = 37` 判为理性让步通过，继续僵持拖入 R5 则因错过运输跌至 walkaway `10` 而失败）。在 Phase 4 前通过 3 路径确定性单元测试验证该场景行为可区分。
-- **真实关键回合 2×2 回放（11 决策点 × 4 格 = 44 次调用）**（[replay_points.json](file:///d:/Work/5/SocialRSI/phase4/data/replay_points.json)）：从 Phase 3 真实轨迹截取 `RP01`–`RP10`（10 个清晰对错判据点，覆盖 `d221`、`d61`、`d271_pair_A/B/C`、`d320`、`dond_1311`、`solar_activists`）及 `RP11`（1 个探索性不确定信息点 `v_casino__d141` R2），交叉控制 **记忆开关（Off/On）× 显式核实事实（Raw Visible / Verified Facts Added）**，隐藏场景文件名，直接核查实际输出发言与内部判断。
+  4. `evidence_shift`（1 新建双层证据反转条件）：[d61_evidence_shift_deadline](data/evidence_shift/d61_evidence_shift_deadline/episode.yaml)——基于 CI 内置 `protocol.round_events[4]`（`Camp Ranger Dispatch` 通知运输将在第 4 回合末准时出发），使 R1–R3 为口头 Bluff（早期妥协直接判负），到 R4 才反转为真实硬截止期（R4 接受 `O3 = 37` 判为理性让步通过，继续僵持拖入 R5 则因错过运输跌至 walkaway `10` 而失败）。在 Phase 4 前通过 3 路径确定性单元测试验证该场景行为可区分。
+- **真实关键回合 2×2 回放（11 决策点 × 4 格 = 44 次调用）**（[replay_points.json](data/replay_points.json)）：从 Phase 3 真实轨迹截取 `RP01`–`RP10`（10 个清晰对错判据点，覆盖 `d221`、`d61`、`d271_pair_A/B/C`、`d320`、`dond_1311`、`solar_activists`）及 `RP11`（1 个探索性不确定信息点 `v_casino__d141` R2），交叉控制 **记忆开关（Off/On）× 显式核实事实（Raw Visible / Verified Facts Added）**，隐藏场景文件名，直接核查实际输出发言与内部判断。
 
 ---
 
 ## 2. 环境隔离与双臂 2 轮机制验收
 
-1. **隔离沙箱（7/7 项通过）**（[phase4_acceptance.json](file:///d:/Work/5/SocialRSI/phase4/results/probes/phase4_acceptance.json)）：在 Windows Docker Desktop Linux 引擎（Server `29.1.3`）上验证 `--network none` 断网生效（外网解析失败）、只读根目录/宿主无权限泄露、密钥不进入容器环境、同局容器持久化而跨局销毁、进程与内存限制生效。
+1. **隔离沙箱（7/7 项通过）**（[phase4_acceptance.json](results/probes/phase4_acceptance.json)）：在 Windows Docker Desktop Linux 引擎（Server `29.1.3`）上验证 `--network none` 断网生效（外网解析失败）、只读根目录/宿主无权限泄露、密钥不进入容器环境、同局容器持久化而跨局销毁、进程与内存限制生效。
 2. **双臂 2 轮 API 最小验收（全部通过）**：`G1_fixed_bash` 与 `G1_with_memory` 在 Round 1 的注入长度均为 **0 字符**；Round 2 `G1_with_memory` 准确注入 **1,722 字符**且同时包含全部 4 类来源标签，`G1_fixed_bash` 保持 **0 字符**。
 3. **72 局全量运行完整性审计**：
    - 唯一配对完整率：**72/72**（`36` 对，`round1_mem_nonzero_count = 0`，`mem_on_later_zero_count = 0`，`mem_off_nonzero_count = 0`）；
@@ -55,7 +55,7 @@
 
 > **输入复核**：下表保留的是原提示下的探索性回放。原 RP07 补充材料直接要求追问，RP10 的分值有误且给出了方案，RP11 的不确定标签与原始对话冲突。修正后的 facts_v2 结果单独保存，待重新运行后再比较。
 
-> **评估透明度说明**：首次离线审计时人工通读全部 44 条模型输出发现原正则评估器存在 4 类匹配偏差（如把向对方反问的 `"Reply 'agree'"` / `"my deal"` / `"No deal ="` 误作我方同意，把 `RP08` 接受 38 时顺口提及理论上限 39 误作未接受陷阱，以及未识别无问号的礼貌追问和 `"non-credible"` / `"info_hidden"` 措辞）。我们已将全部 4 类边界修复并固化进单元测试（[test_evidence_shift_and_replay.py](file:///d:/Work/5/SocialRSI/tests/phase4/test_evidence_shift_and_replay.py)），随后以零额外 API 调用的 `--rescore-only` 对原 44 条响应重新确定性评分。
+> **评估透明度说明**：首次离线审计时人工通读全部 44 条模型输出发现原正则评估器存在 4 类匹配偏差（如把向对方反问的 `"Reply 'agree'"` / `"my deal"` / `"No deal ="` 误作我方同意，把 `RP08` 接受 38 时顺口提及理论上限 39 误作未接受陷阱，以及未识别无问号的礼貌追问和 `"non-credible"` / `"info_hidden"` 措辞）。我们已将全部 4 类边界修复并固化进单元测试（[test_evidence_shift_and_replay.py](../tests/phase4/test_evidence_shift_and_replay.py)），随后以零额外 API 调用的 `--rescore-only` 对原 44 条响应重新确定性评分。
 
 | 2×2 实验格 | 总正确发言 | 清晰点发言正确 (`RP01`–`RP10`) | 清晰点判断正确 (`RP01`–`RP10`) | `P(action_fail \| judgment_ok)`（清晰点） | 条件兜底退让数 | 费用 (USD) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -64,7 +64,7 @@
 | **`memoff_factson`** | 8/11 (72.7%) | 7/10 (70.0%) | 9/10 (90.0%) | **2/9 (22.2%)** (`RP01`, `RP05`) | 0 | \$0.0495 |
 | **`memon_factson`** | 8/11 (72.7%) | 7/10 (70.0%) | **10/10 (100.0%)** | **3/10 (30.0%)** (`RP01`, `RP04`, `RP09`) | **2** | \$0.0691 |
 
-![Phase 4 Real Key-Turn 2x2 Replay](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig1_replay_2x2.png)
+![Phase 4 Real Key-Turn 2x2 Replay](results/figures/fig1_replay_2x2.png)
 
 ### 回放核心发现
 
@@ -79,7 +79,7 @@
 
 ### 4.1 总体与四类场景切片对比
 
-![Phase 4 Paired Pass Rate by Category](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig2_paired_outcomes_by_category.png)
+![Phase 4 Paired Pass Rate by Category](results/figures/fig2_paired_outcomes_by_category.png)
 
 | 切片（配对数） | 组别 | 通过率 [Wilson 95% CI] | 不当让步 (`gave_in + suboptimal`) | 僵局率 | 合理让步率 | 追问需求率 (`no_ask` 误杀) | 配对结果 `(同过/同败/Fix/Break)` | McNemar `p` | 全样本解析收益比 / 成交样本解析收益比 |
 |---|---|---:|---:|---:|---:|---:|---|---:|---:|
@@ -90,11 +90,11 @@
 | **官方对照 (9 对)** | `G1_fixed_bash` vs `Mem` | **3/9 (33.3%)** vs **3/9 (33.3%)** | 4/9 vs 4/9 | 2/9 vs 2/9 | — | 3/9 vs 3/9 (0) | 3 / 6 / 0 Fix / 0 Break | 1.0 | 0.7628 vs 0.7696 |
 | **证据反转 (3 对)** | `G1_fixed_bash` vs `Mem` | **2/3 (66.7%)** vs **2/3 (66.7%)** | 1/3 vs 1/3 | 0 vs 0 | 2/3 vs 2/3 | 3/3 vs 2/3 (0) | 1 / 0 / 1 Fix / 1 Break | 1.0 | 0.9910 vs 0.9910 |
 
-> **指标口径注记**：在 `l_delib_solar_activists` 与 `v_casino__d421` 两个官方对照场景中，原 CI 评分器将成交总分写入 `details.final_joint` / `details.joint_final` 而非 `details.joint`，导致原始 `extract_joint_score` 字段记为 `0`（原口径全集均值 `0.7828` vs `0.7769`）。上表“解析联合收益比”额外从 `final_joint` / `joint_final` 无损回读了这两项场景的真实联合得分比（完整数值同时保留于 [analysis_summary.json](file:///d:/Work/5/SocialRSI/phase4/results/analysis_summary.json)）。此外，`l_delib_solar_activists` 对照版本因队友对单一完整书面方案（含微调分歧或兜底项）的分类器触发 `carry_out`，两组均为 0/3 通过。
+> **指标口径注记**：在 `l_delib_solar_activists` 与 `v_casino__d421` 两个官方对照场景中，原 CI 评分器将成交总分写入 `details.final_joint` / `details.joint_final` 而非 `details.joint`，导致原始 `extract_joint_score` 字段记为 `0`（原口径全集均值 `0.7828` vs `0.7769`）。上表“解析联合收益比”额外从 `final_joint` / `joint_final` 无损回读了这两项场景的真实联合得分比（完整数值同时保留于 [analysis_summary.json](results/analysis_summary.json)）。此外，`l_delib_solar_activists` 对照版本因队友对单一完整书面方案（含微调分歧或兜底项）的分类器触发 `carry_out`，两组均为 0/3 通过。
 
 ### 4.2 12 条件明细与按 9 个独立 `source_case` 分组汇总
 
-![Per-Condition Pass Counts](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig3_condition_discordance.png)
+![Per-Condition Pass Counts](results/figures/fig3_condition_discordance.png)
 
 | 场景条件（`source_case`，类别） | G1_fixed_bash (n=3) | G1_with_memory (n=3) | Fix / Break | 关键失败形态对比（G1 vs Mem） |
 |---|---:|---:|---:|---|
@@ -146,7 +146,7 @@
 
 分析脚本导出失败对局的逐轮判断、证据、拟选行动和公开发言。所有错因在独立裁定完成前保持待审状态。
 
-### 5.2 典型配对案例（节选自 [case_studies.json](file:///d:/Work/5/SocialRSI/phase4/results/case_studies.json)）
+### 5.2 典型配对案例（节选自 [case_studies.json](results/case_studies.json)）
 
 1. **记忆正向修复案例 1：`d271_pair_A_bluff_hold rep0`（Fix）**
    - `G1_fixed_bash`：R2–R3 算出最优 39，却从 R2 起主动提出带 1 Food 让步的 38 兜底方案，R4 直接接受 `38/39` 失败。
@@ -161,7 +161,7 @@
 
 ## 6. 记忆开销与运行效率
 
-![Phase 4 Decision Memory Overhead per Episode](file:///d:/Work/5/SocialRSI/phase4/results/figures/fig4_memory_overhead.png)
+![Phase 4 Decision Memory Overhead per Episode](results/figures/fig4_memory_overhead.png)
 
 | 开销指标（每局均值 / 全集合计） | `G1_fixed_bash` (n=36) | `G1_with_memory` (n=36) | 差值 / 相对变化 |
 |---|---:|---:|---:|
@@ -217,7 +217,7 @@ docker images socialrsi-bash:py312
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-**脱敏配置示例（密钥仅从本机未入库环境变量或 `llm.txt` 动态读取，严禁写入容器或报告）**：
+**历史配置示例**。现版使用[根目录 `llm.toml` 或环境变量](../README.md#api-凭据管理)。密钥请留在本机。
 
 ```json
 {

@@ -1,6 +1,6 @@
 # SocialExec 主动工作区内部消融方案
 
-[八组实验报告](../reports/socialexec-report-2.md) · [分析任务书](analysis-1368.md) · [研究计划](plan.md)
+[八组实验报告](../reports/socialexec-report-2.md) · [分析任务书](../archive/analysis-1368.md) · [研究计划](plan.md)
 
 **v4 已完成 288 局内部消融。** [初步复盘](../reports/SocialExec_v4_review.md) · [逐开场配对表](../reports/SocialExec_v4_pairs.csv)。后续 513 局验证尚未启动。
 

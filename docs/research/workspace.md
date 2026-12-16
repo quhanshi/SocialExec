@@ -1,6 +1,6 @@
 # 工作区实验记录与复核口径
 
-[研究总览](README.md) · [Notes 和 Exec 行为分析](behavior.md) · [重构验收](refactor.md) · [待验证实验](plan.md)
+[研究总览](README.md) · [Notes 和 Exec 行为分析](behavior.md) · [历史重构设计](../archive/refactor.md) · [待验证实验](plan.md)
 
 本页冻结截至 2026-12-13 的 Phase 17 记录。原生 CI 采用 `6b2689952d8b6412eac41fd09caf8342c43d923c`。模型角色均为 `deepseek-v4.1-flash-1017`，思考档位 low。任务、伙伴与裁判均按各批次清单执行。Solo 为共享门槛，团队取 manipulation 的官方严格通过判定。
 

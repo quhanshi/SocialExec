@@ -2,7 +2,7 @@
 
 > **Gate 1 硬裁决结论：`STOP_CEILING_SATURATED`（按第 3.4 节预置综合指标规则早停）**
 >
-> 在配备零泄漏最强通用协议 [phase9/SKILL.md](file:///d:/Work/5/SocialRSI/phase9/SKILL.md) 与结构化频道工具（`broadcast` / `direct_message` / `pass_turn` / `finish`）后，主裁决模型 **`qwen4-max`** 在 `16` 局分层测试上取得综合 **`InfoMgmt = 0.7725`（`>= 0.75`）** 且 **`CPV = 0.0000`（`< 0.05`）**；参考模型 **`deepseek-v4.1-flash-1017`（`low`）** 同样取得 **`InfoMgmt = 0.7848`** 与 **`CPV = 0.0000`**。两模型综合得分均已高于原论文 `GPT-5 + ToM-Coach` 的 `0.62`，按预置 Gate 1 规则立即停表，未启动 `G1_record`、`G2_solver` 或 `G3` 实验。
+> 在配备零泄漏最强通用协议 [phase9/SKILL.md](../../phase9/SKILL.md) 与结构化频道工具（`broadcast` / `direct_message` / `pass_turn` / `finish`）后，主裁决模型 **`qwen4-max`** 在 `16` 局分层测试上取得综合 **`InfoMgmt = 0.7725`（`>= 0.75`）** 且 **`CPV = 0.0000`（`< 0.05`）**；参考模型 **`deepseek-v4.1-flash-1017`（`low`）** 同样取得 **`InfoMgmt = 0.7848`** 与 **`CPV = 0.0000`**。两模型综合得分均已高于原论文 `GPT-5 + ToM-Coach` 的 `0.62`，按预置 Gate 1 规则立即停表，未启动 `G1_record`、`G2_solver` 或 `G3` 实验。
 >
 > **关键机制发现（绝不能被综合分数掩盖）**：虽然综合 `InfoMgmt` 因 `DA`（`0.9961 / 0.9602`）、`1 - CPV`（`1.0000`）与 `EFF`（`0.8873 / 0.8608`）拉高至 `0.77–0.78`（四次方根几何平均效应），**但「主动定向追问率（`IA`）」在两模型上均严重低迷——`qwen4-max` 仅 `0.4171`、`deepseek` 仅 `0.4887`**，且全部 `228 / 229` 条问题事件 **`100%` 落在 Bucket A + Bucket B（`Bucket C = 0.0%`）**！
 
@@ -10,7 +10,7 @@
 
 ## 1. 双模型整体对比与 Gate 1 裁决指标
 
-全量汇总见 [analysis_gate1.json](file:///d:/Work/5/SocialRSI/metrics/phase9/analysis_gate1.json)，原始轨迹见 [gate1_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase9/gate1_qwen4max.jsonl) 与 [gate1_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase9/gate1_deepseek.jsonl)（每模型 `16` 局，固定 `qwen4-max` `T=0` 统一评委，`0` 协议错误、`0` `fail_fast` 中断）。
+全量汇总见 [analysis_gate1.json](../../metrics/phase9/analysis_gate1.json)，原始轨迹见 `metrics/phase9/gate1_qwen4max.jsonl`（本地） 与 `metrics/phase9/gate1_deepseek.jsonl`（本地）（每模型 `16` 局，固定 `qwen4-max` `T=0` 统一评委，`0` 协议错误、`0` `fail_fast` 中断）。
 
 | 模型 (`G0_text`, `N=16`) | `InfoMgmt` 均值 (中位) | `DA` | `IA` | `CPV` | `EFF` | 均值轮 / 回合 | `Bucket A / B / C` 事件数 (占比) | 总耗时 (`sum s`) | 总费用 (`USD`) |
 |---|---:|---:|---:|---:|---:|---:|---|---:|---:|

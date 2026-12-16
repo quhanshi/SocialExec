@@ -136,7 +136,7 @@ Notes 与 Exec 在信息获取和情绪智能上共通过 86 局。以首次分�
 
 ## 5　复核入口与版本
 
-这是本批统计和初步轨迹分析。独立逐案归因与完整语义修订分析见[分析任务书](../research/analysis-1368.md)和[复核协议](../research/analysis-protocol.md)，尚待执行。原始运行包、逐案证据和私有输出在本地保留。以下摘要取自 `frozen_manifest.json`。
+这是本批统计和初步轨迹分析。后续逐案归因和修订分析见[完整复核](../../reports/SocialExec_Analysis_Internal/output/REPORT.md)与[复核协议](../research/analysis-protocol.md)。工作区操作的时间定位以复核版为准。原始运行包、逐案证据和私有输出在本地保留。以下摘要取自 `frozen_manifest.json`。
 
 | 项目 | 版本或 SHA-256 |
 |---|---|

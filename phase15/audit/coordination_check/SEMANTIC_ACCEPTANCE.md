@@ -16,7 +16,7 @@
 | 改名 | 站点、发言角色和候选 ID 换为无语义暗示的名称 | 证据关系随实体变换。候选 ID 只用于定位。 |
 | 非英文命名 | 以中文站点和角色名执行等价替换 | 支持关系与互不推导性质保留。 |
 
-只使用公开前缀和原始展示。本地测试中的新回复为明确标注的假设，没有调用模型。[冻结可见前缀](prefixes.json) · [原始生成轨迹](live_v1/units/coord_failover_s2_r2.json)
+只使用公开前缀和原始展示。本地测试中的新回复为明确标注的假设，没有调用模型。[冻结可见前缀](prefixes.json) · 原始生成轨迹（本地 `phase15/audit/coordination_check/live_v1/units/coord_failover_s2_r2.json`）
 
 ## 验证结果
 

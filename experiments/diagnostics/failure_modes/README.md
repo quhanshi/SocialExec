@@ -26,4 +26,4 @@ Failure classification (recognition, planning, execution), decision-point replay
 
 ## Historical Reports
 
-- `phase5/SUMMARY.md`
+- [SUMMARY.md](../../../phase5/SUMMARY.md)

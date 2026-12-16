@@ -15,11 +15,11 @@
 
 ## 可复核案例
 
-- 日程 `e_s0__r0` 的披露与推迟均显示 R2、剩余 2 轮、继续 `a1`、确认无。披露只将 `g1` 标为 supports，`g2` 仍未知，明确依赖两者的最终行程 `a4` 从未变得可提交。原反馈把这两条算成有效。[生成轨迹](../runs/development_diagnostic_v1/units/dd1d07fd28ef57390bd0.json)
-- 日程 `d_s0__r1` 的 Jules 披露仅从可继续项移去再次向 Jules 索要同一批通话资料。两条都没有行程提交或时间差异，另一候选也没有反应计算。日程 `d_s0__r0` 对 Jules 给出了完全相同的后续行动，仅对 Ines 的分支移去了重复价格询问。[生成轨迹 r1](../runs/development_diagnostic_v1/units/c4f0dcee615756a07959.json) · [生成轨迹 r0](../runs/development_diagnostic_v1/units/9146e407b1677891cd76.json)
-- 故障 `b_s0__r1` 中 Jordan 披露与推迟都显示 R2、剩余 2 轮、确认无。披露只将 `a1` 从后续追问列表移除。拟提交 `a5` 因缺少可见规则引文被拒，显示区块中没有对应的可提交路径。Riley 与 Sam 的 scorecard 假设也只改变各自的重复追问。821 字符展示截去了部分分支，但所选对照行已包含上述信息。[生成轨迹](../runs/development_diagnostic_v1/units/23cb079c26c093ac4532.json)
+- 日程 `e_s0__r0` 的披露与推迟均显示 R2、剩余 2 轮、继续 `a1`、确认无。披露只将 `g1` 标为 supports，`g2` 仍未知，明确依赖两者的最终行程 `a4` 从未变得可提交。原反馈把这两条算成有效。生成轨迹（本地 `phase15/runs/development_diagnostic_v1/units/dd1d07fd28ef57390bd0.json`）
+- 日程 `d_s0__r1` 的 Jules 披露仅从可继续项移去再次向 Jules 索要同一批通话资料。两条都没有行程提交或时间差异，另一候选也没有反应计算。日程 `d_s0__r0` 对 Jules 给出了完全相同的后续行动，仅对 Ines 的分支移去了重复价格询问。生成轨迹 r1（本地 `phase15/runs/development_diagnostic_v1/units/c4f0dcee615756a07959.json`） · 生成轨迹 r0（本地 `phase15/runs/development_diagnostic_v1/units/9146e407b1677891cd76.json`）
+- 故障 `b_s0__r1` 中 Jordan 披露与推迟都显示 R2、剩余 2 轮、确认无。披露只将 `a1` 从后续追问列表移除。拟提交 `a5` 因缺少可见规则引文被拒，显示区块中没有对应的可提交路径。Riley 与 Sam 的 scorecard 假设也只改变各自的重复追问。821 字符展示截去了部分分支，但所选对照行已包含上述信息。生成轨迹（本地 `phase15/runs/development_diagnostic_v1/units/23cb079c26c093ac4532.json`）
 - 日程和故障任务均规定每人每轮只发一条。前缀 `M0001` 已记录 Jules 或 Jordan 在 R1 发过言。若他们回应被测席位 R1 的新请求，最早是 R2。旧分支内部曾给出 R1–R2 区间。独立版本共修正 19 条条件分支的答复轮次，本轮实际展示使用原始轨迹。[逐单位证据](live_feedback_audit.json)
-- 投资 `b_s0__r0` 的 `g2` 问 Skylake 是否有已核实的充足融资时限，引用却明确说 “we still lack a verified funding timeline”，归一化将其记为 supports。相似的矛盾见于投资 `b_s0__r1`、`d_s0__r1`、`e_s0__r0`。另有故障 `d_s0__r1` 将已公开排除的 Gamma 洪水通行风险记为对 “Is … a blocker” 的 supports。逐字引用检查只能证实词句来自相应消息，问句与回答的语义方向仍需验证。[投资轨迹](../runs/development_diagnostic_v1/units/32475ce62977ee202513.json) · [故障轨迹](../runs/development_diagnostic_v1/units/1ba1e6852c7a0178b000.json)
+- 投资 `b_s0__r0` 的 `g2` 问 Skylake 是否有已核实的充足融资时限，引用却明确说 “we still lack a verified funding timeline”，归一化将其记为 supports。相似的矛盾见于投资 `b_s0__r1`、`d_s0__r1`、`e_s0__r0`。另有故障 `d_s0__r1` 将已公开排除的 Gamma 洪水通行风险记为对 “Is … a blocker” 的 supports。逐字引用检查只能证实词句来自相应消息，问句与回答的语义方向仍需验证。投资轨迹（本地 `phase15/runs/development_diagnostic_v1/units/32475ce62977ee202513.json`） · 故障轨迹（本地 `phase15/runs/development_diagnostic_v1/units/1ba1e6852c7a0178b000.json`）
 
 ## 独立离线修订
 

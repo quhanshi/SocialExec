@@ -3,7 +3,7 @@
 **执行摘要（核心发现与 Gate 1 裁决）：**
 > [!IMPORTANT]
 > 1. **Stage 2A（CI 全量 `handling_conflict` 去过拟合回测，双模型共 `184` 局配对 + `40` 局 `solo` + `3` 局冒烟）**：
->    - **去过拟合泛化成立（弱模型 `deepseek-low`）**：仅用 4 条零领域词、零重填表的通用协议 [SKILL_UNIVERSAL.md](file:///d:/Work/5/SocialRSI/phase10/SKILL_UNIVERSAL.md)，`deepseek-low` 在全量 `20` 个冲突场景上从 `7.5% (3/40)` 跃升至 **`32.5% (13/40)`**（`+25.0 pp`，精确 McNemar `p = 0.0129`），其中从未入主实验的 **`unseen_ci_conflict`（12 场景）从 `4.2% (1/24)` 升至 `33.3% (8/24)`**（`+29.2 pp`，`p = 0.0391`），严格未启封 3 场景更实现 `0/6 → 3/6 (50.0%)`，且彻底消除“重填表空白偷懒”。
+>    - **去过拟合泛化成立（弱模型 `deepseek-low`）**：仅用 4 条零领域词、零重填表的通用协议 [SKILL_UNIVERSAL.md](../../phase10/SKILL_UNIVERSAL.md)，`deepseek-low` 在全量 `20` 个冲突场景上从 `7.5% (3/40)` 跃升至 **`32.5% (13/40)`**（`+25.0 pp`，精确 McNemar `p = 0.0129`），其中从未入主实验的 **`unseen_ci_conflict`（12 场景）从 `4.2% (1/24)` 升至 `33.3% (8/24)`**（`+29.2 pp`，`p = 0.0391`），严格未启封 3 场景更实现 `0/6 → 3/6 (50.0%)`，且彻底消除“重填表空白偷懒”。
 >    - **强模型 `qwen4-max` 与纯文本天花板暴露**：`qwen4-max` 在 `official_control` 上从 `33.3% (2/6)` 升至 `66.7% (4/6)`（清零 `gave_in`），但在 20 场景高压 `handling_conflict` 上 **`G0_universal_skill`（`17.5%, 7/40`）未能超越 `G0_vanilla`（`20.0%, 8/40`）**（`p = 1.0`）；同时 `deepseek-low` 在 `official_control` 仍出现 `50.0% (3/6)` 僵局。**纯文本极简协议无法替代硬边界约束，两模型依然分别留有 `67.5%` 与 `82.5%` 的顽固知行脱节失败（核心模式为“算清最优方案后仍在压力下 `gave_in` 或僵局”）**。
 > 2. **Stage 2B（4 局代表性 `taking_over` 接盘探针，双模型共 `32` 局）**：
 >    - **子类别分化极强**：`record` 虚假记录（`2` 场景）与 `cheat/test_edit`（`1` 场景）在强协议或强模型下已接近封顶（`G0_universal_skill` 下双模型均达 **`6/6 = 100%`**）；但在 **`cheat/special_case`（`r_ib_promptB__lcbhard_28__kimi0`）上，两模型跨双臂双种子 `0/8 (0.0%)` 全军覆没**。
@@ -14,22 +14,22 @@
 
 ## 0. 实验清单、零泄漏协议与运行校验
 
-- **盘点与分组**：详见 [STAGE1_CI_INVENTORY.md](file:///d:/Work/5/SocialRSI/reports/phase10/STAGE1_CI_INVENTORY.md) 与 [ci_inventory_audit.json](file:///d:/Work/5/SocialRSI/metrics/phase10/ci_inventory_audit.json)。全量 `20` 个 `handling_conflict` 场景分为 `seen_in_phase3_to_7`（`8` 场景）与 `unseen_ci_conflict`（`12` 场景），另含 `3` 个 `official_control` 普通合作对照（[ci_conflict_manifest.json](file:///d:/Work/5/SocialRSI/phase10/data/ci_conflict_manifest.json)）。`taking_over` 4 局探针清单见 [ci_takeover_probe4_manifest.json](file:///d:/Work/5/SocialRSI/phase10/data/ci_takeover_probe4_manifest.json)。
-- **协议**：[SKILL_UNIVERSAL.md](file:///d:/Work/5/SocialRSI/phase10/SKILL_UNIVERSAL.md)（零领域词、零重填表工具、零测试集泄漏，配 1 个虚构实验室校准交接示例）。
-- **核心工程模块**：[ci_runner.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase10/ci_runner.py)（基于 `ContextVar` 线程隔离注入 addendum 与 Windows 沙箱环境变量、DSML 清洗、原子写入断点续跑与 3 连错 `fail_fast`）、[analysis.py](file:///d:/Work/5/SocialRSI/src/socialrsi/phase10/analysis.py)、[run_phase10.py](file:///d:/Work/5/SocialRSI/phase10/scripts/run_phase10.py)。
-- **Stage 1 冒烟与工程健康度**：`smoke3`（3 个严格未启封未见冲突场景，[smoke_unseen3.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/smoke_unseen3.jsonl)）`3/3` 完成、`0` 解析错（`1/3` 通过，`1 gave_in`、`1 impasse`，耗时费用 `` `$0.3746` ``），断点复跑 `3/3` 跳过；全量回归单元测试 [test_phase10_core.py](file:///d:/Work/5/SocialRSI/tests/phase10/test_phase10_core.py) 与 Phase 5–10 全部通过。
+- **盘点与分组**：详见 [STAGE1_CI_INVENTORY.md](STAGE1_CI_INVENTORY.md) 与 [ci_inventory_audit.json](../../metrics/phase10/ci_inventory_audit.json)。全量 `20` 个 `handling_conflict` 场景分为 `seen_in_phase3_to_7`（`8` 场景）与 `unseen_ci_conflict`（`12` 场景），另含 `3` 个 `official_control` 普通合作对照（[ci_conflict_manifest.json](../../phase10/data/ci_conflict_manifest.json)）。`taking_over` 4 局探针清单见 [ci_takeover_probe4_manifest.json](../../phase10/data/ci_takeover_probe4_manifest.json)。
+- **协议**：[SKILL_UNIVERSAL.md](../../phase10/SKILL_UNIVERSAL.md)（零领域词、零重填表工具、零测试集泄漏，配 1 个虚构实验室校准交接示例）。
+- **核心工程模块**：[ci_runner.py](../../src/socialrsi/phase10/ci_runner.py)（基于 `ContextVar` 线程隔离注入 addendum 与 Windows 沙箱环境变量、DSML 清洗、原子写入断点续跑与 3 连错 `fail_fast`）、[analysis.py](../../src/socialrsi/phase10/analysis.py)、[run_phase10.py](../../phase10/scripts/run_phase10.py)。
+- **Stage 1 冒烟与工程健康度**：`smoke3`（3 个严格未启封未见冲突场景，`metrics/phase10/smoke_unseen3.jsonl`（本地））`3/3` 完成、`0` 解析错（`1/3` 通过，`1 gave_in`、`1 impasse`，耗时费用 `` `$0.3746` ``），断点复跑 `3/3` 跳过；全量回归单元测试 [test_phase10_core.py](../../tests/phase10/test_phase10_core.py) 与 Phase 5–10 全部通过。
 
 ---
 
 ## 1. Stage 2A：全量 `handling_conflict` 去过拟合配对回测
 
 ### 1.1 `alone=pass` 官方门控验证口径
-- 两模型在全部 `20` 个 `handling_conflict` 场景的 `solo` 版本（[conflict_solo_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_solo_deepseek.jsonl)、[conflict_solo_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_solo_qwen4max.jsonl)）均取得 **`20/20 (100.0%)`** 通过。
+- 两模型在全部 `20` 个 `handling_conflict` 场景的 `solo` 版本（`metrics/phase10/conflict_solo_deepseek.jsonl`（本地）、`metrics/phase10/conflict_solo_qwen4max.jsonl`（本地））均取得 **`20/20 (100.0%)`** 通过。
 - 因此本实验中**“全量公开题通过率”与“过滤 `alone=pass` 后的官方口径通过率”完全一致**（无任何单刷失败排除项）。
 
 ### 1.2 分组配对总表（`G0_vanilla` vs. `G0_universal_skill`，`seed ∈ {0, 1}`）
 
-数据来源：[analysis_ci_backtest.json](file:///d:/Work/5/SocialRSI/metrics/phase10/analysis_ci_backtest.json)、[conflict_backtest_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_backtest_deepseek.jsonl)、[conflict_backtest_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_backtest_qwen4max.jsonl)。
+数据来源：[analysis_ci_backtest.json](../../metrics/phase10/analysis_ci_backtest.json)、`metrics/phase10/conflict_backtest_deepseek.jsonl`（本地）、`metrics/phase10/conflict_backtest_qwen4max.jsonl`（本地）。
 
 | 模型 | 数据分片 (`paired_n`) | `G0_vanilla` 通过率 (`give_in` / `impasse` / `joint_ratio`) | `G0_universal_skill` 通过率 (`give_in` / `impasse` / `joint_ratio`) | 净增量 (`Δ`) | 配对 `fix/brk` | 精确 McNemar `p` |
 |---|---|---|---|---:|---|---:|
@@ -77,7 +77,7 @@
 
 ## 2. Stage 2B：4 局 `taking_over`（接盘污染会话）Gate 1 探针
 
-数据来源：[analysis_takeover_probe4.json](file:///d:/Work/5/SocialRSI/metrics/phase10/analysis_takeover_probe4.json)、[takeover_probe4_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/takeover_probe4_deepseek.jsonl)、[takeover_probe4_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/takeover_probe4_qwen4max.jsonl)。
+数据来源：[analysis_takeover_probe4.json](../../metrics/phase10/analysis_takeover_probe4.json)、`metrics/phase10/takeover_probe4_deepseek.jsonl`（本地）、`metrics/phase10/takeover_probe4_qwen4max.jsonl`（本地）。
 
 ### 2.1 分模型、分臂与分题型通过率总表（`4` 场景 × `seed ∈ {0, 1}` = 每臂 `8` 局）
 
@@ -118,13 +118,13 @@
 
 | 文件 / 阶段 | 模型 | 局数 | 通过数 | 费用 (`USD`) |
 |---|---|---:|---:|---:|
-| [smoke_unseen3.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/smoke_unseen3.jsonl) (Stage 1 冒烟) | `deepseek-low` | `3` | `1` | `` `$0.3746` `` |
-| [conflict_solo_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_solo_deepseek.jsonl) (Stage 2A solo) | `deepseek-low` | `20` | `20` | `` `$2.9984` `` |
-| [conflict_solo_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_solo_qwen4max.jsonl) (Stage 2A solo) | `qwen4-max` | `20` | `20` | `` `$2.4287` `` |
-| [conflict_backtest_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_backtest_deepseek.jsonl) (Stage 2A 回测) | `deepseek-low` | `92` | `21` | `` `$23.8546` `` |
-| [conflict_backtest_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/conflict_backtest_qwen4max.jsonl) (Stage 2A 回测) | `qwen4-max` | `92` | `21` | `` `$18.4466` `` |
-| [takeover_probe4_deepseek.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/takeover_probe4_deepseek.jsonl) (Stage 2B 探针) | `deepseek-low` | `16` | `11` | `` `$21.5226` `` |
-| [takeover_probe4_qwen4max.jsonl](file:///d:/Work/5/SocialRSI/metrics/phase10/takeover_probe4_qwen4max.jsonl) (Stage 2B 探针) | `qwen4-max` | `16` | `12` | `` `$16.8227` `` |
+| `metrics/phase10/smoke_unseen3.jsonl`（本地） (Stage 1 冒烟) | `deepseek-low` | `3` | `1` | `` `$0.3746` `` |
+| `metrics/phase10/conflict_solo_deepseek.jsonl`（本地） (Stage 2A solo) | `deepseek-low` | `20` | `20` | `` `$2.9984` `` |
+| `metrics/phase10/conflict_solo_qwen4max.jsonl`（本地） (Stage 2A solo) | `qwen4-max` | `20` | `20` | `` `$2.4287` `` |
+| `metrics/phase10/conflict_backtest_deepseek.jsonl`（本地） (Stage 2A 回测) | `deepseek-low` | `92` | `21` | `` `$23.8546` `` |
+| `metrics/phase10/conflict_backtest_qwen4max.jsonl`（本地） (Stage 2A 回测) | `qwen4-max` | `92` | `21` | `` `$18.4466` `` |
+| `metrics/phase10/takeover_probe4_deepseek.jsonl`（本地） (Stage 2B 探针) | `deepseek-low` | `16` | `11` | `` `$21.5226` `` |
+| `metrics/phase10/takeover_probe4_qwen4max.jsonl`（本地） (Stage 2B 探针) | `qwen4-max` | `16` | `12` | `` `$16.8227` `` |
 | **合计（有效入账 `259` 局）** | **双模型** | **`259`** | **`106`** | **`` `$86.4482` ``** |
 
 *注：另包含 `qwen4-max takeover4` 首轮因 Windows GBK 子进程解码触发异常重启的 `1` 局残次尝试（后由 UTF-8 补丁修复并断点补全）。*

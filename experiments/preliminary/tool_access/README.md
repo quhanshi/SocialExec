@@ -3,8 +3,8 @@
 - **Experiment ID**: `preliminary/tool_access`
 - **Legacy Phase**: Phase 3
 - **Protocol Version**: `stirrup_bash_v3`
-- **Status**: `archived_readable`
-- **Entrypoint**: `python -m socialrsi info preliminary/tool_access`
+- **Status**: `runnable`
+- **Entrypoint**: `python -m socialrsi preview --experiment preliminary/tool_access`
 - **Legacy Entrypoint**: `src/socialrsi/phase3/ci_bridge.py`
 
 ## Summary
@@ -26,5 +26,5 @@ Isolated Linux container bash execution transcripts and CI negotiation outcomes 
 
 ## Historical Reports
 
-- `phase3/SUMMARY.md`
-- `RESEARCH_CONCLUSIONS_PHASE1_TO_4.md`
+- [SUMMARY.md](../../../phase3/SUMMARY.md)
+- [phase1-4.md](../../../docs/archive/phase1-4.md)
