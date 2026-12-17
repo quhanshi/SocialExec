@@ -16,11 +16,13 @@ from socialrsi.adapters.benchmarks.avalon import (
     load_avalon_openings,
 )
 from socialrsi.adapters.benchmarks.avalon.openings import DEFAULT_OPENINGS_PATH, UPSTREAM_COMMIT
-from socialrsi.adapters.models.config import resolve_role_credentials
+from socialrsi.adapters.models.config import DEFAULT_MODEL, resolve_role_credentials
+from socialrsi.agents.workspace_actions import ACTION_ARMS, EXEC_ARMS
 from socialrsi.agents.workspace_seat import FOUR_ARMS, WorkspaceSeatAgent, arm_capability_spec
 from socialrsi.analysis.benchmark_summary import build_summary_report
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.experiments.resources import ROOT, load_universal_skill, sha256_file
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL
 from socialrsi.runtime.accounting import load_prices
 from socialrsi.runtime.billing import BalanceReading, load_billing
 from socialrsi.runtime.controller import execute_batch
@@ -30,7 +32,6 @@ EXPERIMENT_ID = "workspace/avalon"
 UPSTREAM = UPSTREAM_COMMIT
 ARMS = FOUR_ARMS
 SPLIT_SEED = 1701
-DEFAULT_MODEL = "deepseek-v4.1-flash-1017"
 DEFAULT_RUNS_ROOT = ROOT / "runs" / "avalon"
 
 POLICY = BudgetPolicy(
@@ -39,7 +40,7 @@ POLICY = BudgetPolicy(
     max_private_steps_per_turn=5,
     max_tool_calls_per_turn=12,
     max_subcalls_per_turn=0,
-    max_tokens_per_call=4096,
+    max_tokens_per_call=MAX_TOKENS_PER_CALL,
     max_total_tokens_per_turn=65536,
 )
 
@@ -248,6 +249,8 @@ def play(
         "format_repair_attempts": len(repair_attempts_log),
         **score_dict,
     }
+    if agent.actions:
+        record["workspace_actions"] = agent.actions.counts
     trace = {
         "record_key": episode.record_key,
         "pair_key": episode.pair_key,
@@ -283,6 +286,7 @@ def _build_frozen_manifest(episodes: list[Episode], *, run_mode: str, args: Any,
                 "adapters/benchmarks/avalon/naive_agents.py",
                 "adapters/benchmarks/avalon/openings.py",
                 "agents/workspace_seat.py",
+                "agents/workspace_actions.py",
                 "agents/tool_loop.py",
                 "adapters/models/tool_chat.py",
                 "adapters/benchmarks/ci/dual_workspace.py",
@@ -347,6 +351,7 @@ def _preview_payload(episodes: list[Episode], args: Any) -> dict[str, Any]:
         "belief_probe": bool(getattr(args, "belief_probe", False)),
         "episodes": len(episodes),
         "paired_units": manifest["paired_units"],
+        "max_tokens_per_call": POLICY.max_tokens_per_call,
         "arms": dict(Counter(ep.arm for ep in episodes)),
         "unique_openings_by_evaluated_seat": dict(sorted(by_seat.items())),
         "unique_openings_by_leader_offset": dict(sorted(by_offset.items())),
@@ -358,7 +363,7 @@ def run(episodes: list[Episode], args: Any, directory: Path) -> dict[str, Any]:
     from socialrsi.adapters.benchmarks.ci.docker_runner import image_id
     from socialrsi.adapters.models.tool_chat import ToolChat
 
-    image = image_id() if any(ep.arm == "exec" for ep in episodes) else None
+    image = image_id() if any(ep.arm in EXEC_ARMS for ep in episodes) else None
     default, credentials = resolve_role_credentials(args.model, ROOT)
     skill, _, skill_hash = load_universal_skill()
     frozen = _build_frozen_manifest(episodes, run_mode="live", args=args, skill_hash=skill_hash, image=image)
@@ -614,7 +619,7 @@ def add_parser(commands: Any) -> None:
         p.add_argument("--split", choices=("smoke", "screen", "holdout"), default="screen")
         p.add_argument("--limit", type=int)
         p.add_argument("--repeats", type=int, nargs="+", default=[0])
-        p.add_argument("--arms", choices=ARMS, nargs="+")
+        p.add_argument("--arms", choices=(*ARMS, *ACTION_ARMS), nargs="+")
         p.add_argument("--model", default=DEFAULT_MODEL)
         p.add_argument("--effort", choices=("low", "high"), default="low")
         p.add_argument("--belief-probe", action="store_true")

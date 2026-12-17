@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import time
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 import uuid
 
 from socialrsi.agents.consult_service import (
@@ -403,6 +403,7 @@ def run_private_chat_turn(
     consult_view: ConsultView | None = None,
     bind_python_consult: Callable[[Callable[[dict[str, Any]], dict[str, Any]] | None], None] | None = None,
     closing_prompt: str = DEFAULT_CLOSING_PROMPT,
+    before_turn: Callable[[TurnBudgetTracker], Iterable[dict[str, Any]]] | None = None,
     on_step: Callable[[int, int], None] | None = None,
     on_tool_event: Callable[[dict[str, Any]], None] | None = None,
     on_subcall_event: Callable[[dict[str, Any]], None] | None = None,
@@ -421,6 +422,19 @@ def run_private_chat_turn(
     call_records: list[dict[str, Any]] = []
     consult_events: list[dict[str, Any]] = []
     extra = dict(call_kwargs or {})
+
+    if before_turn is not None:
+        for event in before_turn(tracker):
+            events.append(event)
+            if on_tool_event is not None:
+                on_tool_event(event)
+            result = json.loads(event["output"])
+            text = result.get("content", result.get("stdout") or result.get("stderr")
+                              or result.get("error") or result.get("preview", ""))
+            preview = dict(tool=event["name"], **event["args"], ok=result["ok"], text=text[:1400],
+                           truncated=bool(result.get("output_truncated")) or len(text) > 1400
+                           or result.get("next_offset") is not None)
+            convo = _append_user_instruction(convo, "Private scheduled data: " + json.dumps(preview, ensure_ascii=False))
 
     extra_defs = extra_registry.definitions(seat_role) if extra_registry is not None else []
     extra_allowed = extra_registry.allowed_names(seat_role) if extra_registry is not None else set()

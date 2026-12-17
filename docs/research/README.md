@@ -1,20 +1,50 @@
 # SocialExec 研究总览
 
-更新于 2026-12-16　·　[下载研究地图](https://raw.githubusercontent.com/quhanshi/SocialExec/main/SocialRSI_%E7%A0%94%E7%A9%B6%E5%9C%B0%E5%9B%BE.html)　·　[工作区数据](workspace.md)　·　[笔记行为](behavior.md)　·　[下一步](plan.md)
+更新于 2026-12-17　·　[下载研究地图](https://raw.githubusercontent.com/quhanshi/SocialExec/main/SocialRSI_%E7%A0%94%E7%A9%B6%E5%9C%B0%E5%9B%BE.html)　·　[工作区数据](workspace.md)　·　[笔记行为](behavior.md)　·　[下一步](plan.md)
 
-**可执行工作区能否缩小模型在多轮合作中判断与行动之间的差距？** 我们让模型自己决定何时追问队友、保存证据、运行程序，以及如何根据结果改写发言或交付成果。
+**可执行工作区能改善多轮合作吗？** 当信息分散在队友手中、互动又不断改变局面时，模型能否借助私有笔记和程序验证，把线索用在下一次提问、决策或交付中？我们比较固定策略、跨轮笔记与可执行工作区，检验哪些任务受益、为什么受益。[查看研究方法图](../../figures/SocialExec_method.png)
+
+**[工作区能力盘点与研究优先级](workspace-capabilities.md)**　按能力核对实际使用、对照结果与后续研究价值。重点看缺失条件如何影响程序验证，以及发言前的复核有没有改变行动。
 
 ## 最新进展
 
+**[定向询问分支收尾，撤掉 Skill 后文件有用吗？](../reports/CI_HiddenBench_close.md)**　364 局四组同期对照。只给定向提醒与再加文件，CI 分别答对 33/38、31/38，HiddenBench 分别答对 15/53、16/53。无 Skill 时文件组独赢的 5 局都没有跨轮读回。保留定向提醒作强基线，下一步从四个环境的既有轨迹检查判断维护和错误恢复的实际需求。
+
+**[问到线索之后，模型会用它改正决定吗？](../reports/CI_HiddenBench_cue.md)**　同期六组对照中，定向询问相对一般核验让 CI 多答对 23/114 局，HiddenBench 两轮讨论只多答对 1/106 局。两边都未复现定向提醒下 Notes 稳定领先。固定讨论后补入相同的真实线索，改变来源标题会大幅改变终投。真实讨论中，单删 Skill 的来源条款没有提高个人正确率，撤掉整份 Skill 的探索结果值得独立复核。
+
+**[首批定向提醒对照](../reports/CI_cue.md)**　同样加提醒，Notes 和 Skill 在 57 个固定开场分别答对 48 和 43 局，差值 +8.77 个百分点，场景配对 95% 区间为 −5.26 到 +24.56。Notes 独赢 9 局，其中 8 局在取得资料前没调用工具。另有模型队友的 51 局中，全体模型成员答对的局数分别为 43 与 39。
+
+**[模型什么时候会主动问到关键条件？](../reports/CI_notes_mechanism.md)**　在另外 63 段尚未获得信息的对话中，Skill 加一句核实提醒后，具体请求率按场景等权提高 17.01 个百分点，95% 区间为 8.68 到 25.83。给 Skill 开放 Notes 提高 2.19 个百分点，区间为 −6.46 到 11.01。242 对目录回执未见明确空清单的稳定增益。重放只评发言，后续[六组实验](../reports/CI_HiddenBench_cue.md)另测实际披露和终答。
+
+**[提前公开队友的记录后，Exec 的优势还剩多少？](../reports/CI_information456.md)**　Flash 1214 的 456 局对照中，分散时 Exec 比 Base 多答对 11 局，提前公开后少答对 2 局。两组差距缩小 22.81 个百分点，95% 区间为 14.04 到 33.33。公开组接近满分，后续要区分策略提示、工具可见性和主动核验的作用。[旧批披露与终答复核](../reports/CI_information_history.md)
+
+**[同一段对话多试四次，补问优势还在吗？](../reports/CI_repeat672.md)**　新增 672 条发言中，Exec 对 Notes 的场景等权补问率差为 −2.86 个百分点，95% 区间为 −11.46 到 +4.43。两种工作区相对 Skill 的点估计均为正。重复采样覆盖原来 16 个场景，尚未验证新场景下的团队交付。
+
+**[Exec 的收益出现在哪一步？](../reports/SocialExec_mechanism_audit.md)**　CI 固定开场的信息获取和情绪任务中，Exec 独赢 Base 的 26 局均未在队友披露信息或重新参与前运行 Python。两批都没有调用工具的相同组合上，Exec 对 Notes 的胜负方向也不稳定。下一步分开检验工具界面、实际计算结果与公开行动。
+
+**[四个基准的实验全景](../reports/SocialExec_four_benchmarks.md)**　14 个批次的基线、消融与证据边界。两轮 CI 对齐 171 个聊天场景与种子组合后，Exec 从 76 局变为 75 局，Notes 从 86 局变为 60 局。排名反转仍需解释。[方法明细](../reports/SocialExec_four_benchmarks.csv) · [聊天题逐项对照](../reports/CI_chat57_comparison.csv)
+
 [按批次查报告](../reports/README.md) · [按功能找实验](../../experiments/README.md) · [查历史设计和旧版结果](../archive/README.md)
+
+**2026-12-16 · [CI 可执行工作区四组对照 32 局](../reports/CI_exec_actions32.md)**　同样的 8 个开场，原始 Exec、可指定回读、可登记脚本、两项都开放分别通过 6、5、6、5 局。34 次 Python 全部直接传入代码，模型没有登记回读或执行。下一步看模型能否在队友补充条件后修改已有计算并纠正行动。[逐局配对表](../reports/CI_exec_actions32_pairs.csv) · [实验命令](../../experiments/workspace/exec-actions.md)
+
+**2026-12-16 · [NCP-ExploreToM 与 AvalonBench 首轮 480 局](../reports/NCP_Avalon_screen480.md)**　离线重放评分一致。NCP 中 Exec 通过 23/60，Notes 22/60，Base 33/60。Exec 输给 Notes 的 7 局中，4 局曾同时达成所有目标。Avalon 中 Exec 与 Base 同为 22/60，Exec 没有调用工具。两批均有输出截断，先复核行动机会与达标后的误改。[配对表](../reports/NCP_Avalon_screen480_pairs.csv)
+
+**[CI 与 HiddenBench 联合计划](plan.md)**　一个成员有了工作区，能否问出缺失条件、核实队友提供的证据、改正行动并保留正确判断？先在两边的已有轨迹上区分纠错、误改和队友响应，再看团队成绩。三个批次均未确认执行能力带来稳定增益。
+
+**2026-12-16 · [HiddenBench 补跑与跨组复盘](../reports/HiddenBench_168.md)**　全信息独立初投平均席位正确率 94.79%。单席位结构化沟通为 31.25%，全队两轮结构化沟通为 42.71%。全队组和 Base 同为 8/24 局取得正确多数。第 39 题出现用自己的事实编号否定队友真实线索的案例，纳入误拒证据的复核。[七组配对表](../reports/HiddenBench_168_pairs.csv)
+
+[HiddenBench 首轮 96 局](../reports/HiddenBench_pilot96.md)中，Exec 与 Base 的被测席位终投均答对 8/24，Notes 答对 7/24。Exec 对 Notes 的 1 票差距在初投时已存在。5 次 Python 均用于查看目录或打印短句。
+
+**[主动工作区 v4](active-workspace.md) 已完成 288 局内部筛选。** 在 36 个相同开场上，完整动态 U08 通过 18 局，普通自检 U01 通过 14 局，原始 Exec U00 通过 20 局。U08 对 U01 独赢 7 局、独输 3 局，净差 +11.1 个百分点，95% 区间为 −8.3 至 +30.6。7 个独赢开场均未出现自动程序警告，其中 6 个 U00 也通过。下一步[先查普通自检何时出现分歧，暂缓扩大验证](plan.md)。
 
 [八组固定开场实验](../reports/socialexec-report-2.md)已完成 1,368 局纯聊天任务。Exec 通过 75/171，Notes 通过 60/171。两组差值的场景聚类区间包含零，且 Exec 独赢的 35 局中只有 4 局调用 Python。下文的四组主对照还包含原生沙箱任务，两个批次分别解读。
 
 [八组复核报告](../../reports/SocialExec_Analysis_Internal/output/REPORT.md) · [通俗版](../../reports/SocialExec_Analysis_Internal/output/REPORT_SIMPLE.md) · [复算说明](../../reports/SocialExec_Analysis_Internal/output/REPRODUCE.md)。Base 在信息获取与情绪智能的 91 局失败中，74 局同时未触发协作且终答错误。复核区分了信息缺口、策略选择和行动落实，并修正了失败局的工作区时间定位。
 
-[离线分析任务书](../archive/analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。[主动工作区 v4](active-workspace.md) 已完成 288 局，见[实验复盘](../reports/SocialExec_v4_review.md)和[配对表](../reports/SocialExec_v4_pairs.csv)。新增[知行脱节通俗版](../reports/knowing-doing-explained.md)，用球衣题和书页题解释怎样区分发现疑点、落实计划和获得队友回应。
+[离线分析任务书](../archive/analysis-1368.md)和[标注协议](analysis-protocol.md)说明如何核对行动前证据、伙伴反馈和评判分歧。参阅 [v4 实验复盘](../reports/SocialExec_v4_review.md)、[配对表](../reports/SocialExec_v4_pairs.csv)和[知行脱节通俗版](../reports/knowing-doing-explained.md)。[离线研究地图](../../SocialRSI_研究地图.html)可逐步播放球衣题与书页题，对照疑点、行动和队友回应。
 
-[CI 之外的社交心智基准调研](../reports/SocialExec_Benchmark_Survey.md)梳理了 Sotopia-ToM 的早停原因、HiddenBench 的答案位置偏差和单席位对照方案。[HiddenBench](../../experiments/workspace/hiddenbench/README.md)、[NCP-ExploreToM](../../experiments/workspace/ncp_exploretom/README.md) 和 [AvalonBench](../../experiments/workspace/avalon/README.md) 已有独立运行入口。仓库尚未收录这三项的正式结果报告。
+[CI 之外的社交心智基准调研](../reports/SocialExec_Benchmark_Survey.md)梳理了 Sotopia-ToM 的早停原因、HiddenBench 的答案位置偏差和单席位对照方案。[HiddenBench](../../experiments/workspace/hiddenbench/README.md)、[NCP-ExploreToM](../../experiments/workspace/ncp_exploretom/README.md) 和 [AvalonBench](../../experiments/workspace/avalon/README.md) 已有独立运行入口。
 
 ## 可执行工作区的定义
 

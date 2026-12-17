@@ -1,4 +1,4 @@
-"""Empirical API capability probe for deepseek-v4.1-flash-1017."""
+"""Empirical API capability probe for the configured model."""
 
 from __future__ import annotations
 

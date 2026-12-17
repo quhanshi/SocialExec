@@ -10,6 +10,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"src"))
 
+from socialrsi.adapters.models.config import CI_MODELS, DEFAULT_MODEL
 from socialrsi.experiments import social_interaction as runner
 from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 
@@ -28,7 +29,7 @@ def main():
         c.add_argument("--scenarios",nargs="+",help="Explicit official scenario names, for targeted engineering rechecks")
         c.add_argument("--arms",nargs="+",choices=tuple(ARM_MODES),default=None)
         c.add_argument("--seeds",nargs="+",type=int)
-        c.add_argument("--model",default="deepseek-v4.1-flash-1017",choices=("deepseek-v4.1-flash-1017","qwen4-max"))
+        c.add_argument("--model",default=DEFAULT_MODEL,choices=CI_MODELS)
         c.add_argument("--effort",choices=("low","high"),default="low")
         c.add_argument("--limit-per-dimension",type=int)
         c.add_argument("--shuffle-seed",type=int,default=1701)

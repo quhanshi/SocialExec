@@ -4,17 +4,26 @@ Reused by Study A (`workspace/fixed_opening_v1`) and Study B (`workspace/perspec
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Sequence
 from unittest.mock import patch
 
+from socialrsi.adapters.models.config import DEFAULT_MODEL, LEGACY_FLASH
 from socialrsi.adapters.benchmarks.ci.dual_adapter import CURRENT, instrument_live_history
 from socialrsi.adapters.benchmarks.ci.dual_workspace import DualWorkspace, tools_for
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 from socialrsi.adapters.benchmarks.ci.opening import Opening
 from socialrsi.analysis.loader import load_manifest, load_valid_episodes, transcript_folder
 from socialrsi.experiments import social_interaction as si
+
+
+def source_task(task, sources):
+    """The Phase 17 prefix belongs to the original model, never to the new actor."""
+    if sources == ("p17_next408_v1", "p17_social60_s12_v1") and task.model == DEFAULT_MODEL:
+        return replace(task, model=LEGACY_FLASH)
+    return task
 
 
 def load_base_openings(
@@ -38,6 +47,7 @@ def load_base_openings(
         for task in ordered:
             if bool(task.seed) != bool(batch):
                 continue
+            task = source_task(task, sources)
             key = task.record_key
             if key not in inventory or key not in rows or inputs["environment_by_path"][task.path] != "chat":
                 raise ValueError(f"Missing Base chat task {key}")
@@ -74,7 +84,7 @@ def build_opening_sources(
             "scenario": t.scenario,
             "seed": t.seed,
             "source": sources[int(bool(t.seed))],
-            "base_key": t.record_key,
+            "base_key": source_task(t, sources).record_key,
             "sha256": openings[t.scenario, t.seed].sha256,
             "partner_first": openings[t.scenario, t.seed].partner_first,
         }

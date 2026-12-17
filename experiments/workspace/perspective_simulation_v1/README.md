@@ -21,7 +21,7 @@
   2. 首轮第 ② 步对原样草稿执行真实工具或真实隔离 Docker Python 调用（目标为公开频道第一位发言的真实队友，排除系统事件与被测方），正常首轮共 3 次模型调用（含 1 次子调用）、1 次逻辑工具执行。
   3. 首轮第 ③ 步主模型看到原草稿与不透露底层接口的假设回执后给出唯一公开消息。
   4. 第 2 轮起开放完整对应接口与跨轮 Notes，允许自由决定是否使用工具或编写 Python 编排代码。
-- **统一预算上限（每被测回合）**：模型调用 ≤ 5、私有步骤 ≤ 4、工具执行 ≤ 8（Python 含咨询合计 1 次复合工具执行）、子调用 ≤ 1、单次输出（含思考）≤ 8,192 tokens、累计输入+输出 ≤ 65,536 tokens，始终预留公开收尾。
+- **统一预算上限（每被测回合）**：模型调用 ≤ 5、私有步骤 ≤ 4、工具执行 ≤ 8（Python 含咨询合计 1 次复合工具执行）、子调用 ≤ 1、[单次输出上限](../../../configs/workspace.yaml)默认 8,192 tokens（含思考）、累计输入+输出 ≤ 65,536 tokens，始终预留公开收尾。
 
 ## 零付费验收命令
 
@@ -45,18 +45,18 @@ uv run --no-sync python -X utf8 -m socialrsi perspective summary --run-id perspe
 以下是默认四组示例。选择一种配置即可。六组逐局文件为 `episodes_360.csv`，位于对应运行目录中。
 
 ```powershell
-# 启动或续跑默认 240 局（默认输出到 runs/perspective_b240_v1/，可传 --runs-root 自定义）
-uv run --no-sync python -X utf8 -m socialrsi perspective run --run-id perspective_b240_v1 --max-balance-drop 10 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
+# 启动或续跑默认 240 局（默认输出到 runs/perspective_b240_v1_1214/，可传 --runs-root 自定义）
+uv run --no-sync python -X utf8 -m socialrsi perspective run --run-id perspective_b240_v1_1214 --max-balance-drop 10 --concurrency 16 --max-concurrency 24 --docker-concurrency 6
 
 # 查询实时进度 / 暂停 / 查看账户余额
-uv run --no-sync python -X utf8 -m socialrsi status runs/perspective_b240_v1
-uv run --no-sync python -X utf8 -m socialrsi pause runs/perspective_b240_v1
+uv run --no-sync python -X utf8 -m socialrsi status runs/perspective_b240_v1_1214
+uv run --no-sync python -X utf8 -m socialrsi pause runs/perspective_b240_v1_1214
 uv run --no-sync python -X utf8 -m socialrsi balance
 
 # 完成后执行严格配对汇总并导出 JSON / 60 行配对 CSV / 240 行逐局 CSV / 盲评校准集
-uv run --no-sync python -X utf8 -m socialrsi perspective summary --run-id perspective_b240_v1
+uv run --no-sync python -X utf8 -m socialrsi perspective summary --run-id perspective_b240_v1_1214
 ```
 
-输出文件（保存在 `runs/perspective_b240_v1/`，不随代码提交）：
+输出文件（保存在 `runs/perspective_b240_v1_1214/`，不随代码提交）：
 - `frozen_manifest.json`、`episodes.jsonl`、`requests.jsonl`、`balance.json`、`transcripts/`、`attempts/`
 - `perspective_summary.json`、`paired_60.csv`、`episodes_240.csv`、`prediction_calibration_blind.jsonl`

@@ -251,6 +251,7 @@ class RuntimeMonitor:
         self.lock = threading.RLock()
         self.states = {}
         self.recent = deque()
+        self.completed_rates = deque()
         self.history = {}
         self.thread_rate_history = {}
         self.history_step = 5.0
@@ -375,7 +376,11 @@ class RuntimeMonitor:
                 self._set_phase(s, "BACKOFF")
             elif event == "request_record":
                 row = data["row"]
-                tokens = (row.get("usage") or {}).get("output_tokens") or 0
+                output = (row.get("usage") or {}).get("output_tokens")
+                tokens = output or 0
+                latency = row.get("latency_s")
+                if row.get("ok") and output is not None and latency and latency > 0:
+                    self.completed_rates.append((now, tokens, latency))
                 s["requests"] += 1
                 s["tokens"] += tokens
                 s["cost"] += row.get("cost_usd") or 0
@@ -411,7 +416,7 @@ class RuntimeMonitor:
 
     def _ensure_history_index(self, now):
         # Incremental time buckets; coarsen by powers of two for long
-        # sessions so total tokens, per-thread avg speed, and 429 markers stay aligned.
+        # sessions so total tokens, per-request speed, and 429 markers stay aligned.
         index = max(0, int((now - self.started) / self.history_step))
         while index >= 512:
             merged = {}
@@ -559,7 +564,7 @@ class RuntimeMonitor:
         out = Text(no_wrap=True, overflow="crop")
         peak_txt = f"peak {_fmt_rate_tick(self._avg_rate_peak)}/s"
         rate_txt = f"{avg_rate:,.1f} tok/s"
-        unit_txt = "avg/thread"
+        unit_txt = "avg/req 30s"
         pad_gap = " " * gap_w
 
         # Line 1: sliding pointer + historical peak (right-aligned to total_width)
@@ -690,7 +695,7 @@ class RuntimeMonitor:
         return out
 
     def _chart(self, bins, limited, width, height=10, *, span_s=None, thread_rates=None):
-        """Current-session total output tok/s (left Y) and per-thread avg tok/s (right Y)."""
+        """Current-session total output tok/s (left Y) and per-request tok/s (right Y)."""
         if width < 32 or height < 5 or not bins:
             return None
         n = len(bins)
@@ -1050,6 +1055,7 @@ class RuntimeMonitor:
         *,
         span_s=None,
         thread_rates=None,
+        avg_rate=None,
     ):
         inner = max(24, width - 4)
         done = resumed + snapshot["completed"]
@@ -1072,12 +1078,8 @@ class RuntimeMonitor:
         right_w = inner - left_w - 5 if two_col else 0
 
         # ---- Top KPI Header (aligned with chart/table on left, Phase Trail on right) ----
-        if rows:
-            avg_rate = sum(_row_rate(r) for r in rows) / len(rows)
-        elif active > 0 and rate > 0:
-            avg_rate = float(rate) / active
-        else:
-            avg_rate = 0.0
+        if avg_rate is None:  # Standalone demo with synthetic rows.
+            avg_rate = sum(_row_rate(r) for r in rows) / len(rows) if rows else 0.0
         if avg_rate > self._avg_rate_peak:
             self._avg_rate_peak = avg_rate
         gauge_top, _, gauge_labels = _nice_y_ticks(self._avg_rate_peak, intervals=4)
@@ -1418,8 +1420,8 @@ class RuntimeMonitor:
                 th_l = Text("\U000f012a Throughput" if self.nerd else "Throughput", style="bold white")
                 if thread_rates is not None:
                     for tot_lbl, avg_lbl, gap in (
-                        ("━ total", "━ avg/thr", "  ") if self.nerd else ("- total", "- avg/thr", "  "),
-                        ("━ tot", "━ /thr", " ") if self.nerd else ("- tot", "- /thr", " "),
+                        ("━ total", "━ avg/req", "  ") if self.nerd else ("- total", "- avg/req", "  "),
+                        ("━ tot", "━ /req", " ") if self.nerd else ("- tot", "- /req", " "),
                     ):
                         th_legend = Text()
                         th_legend.append(gap)
@@ -1531,13 +1533,11 @@ class RuntimeMonitor:
                 self.rate_limits_recent.popleft()
             rate = sum(t for _, t in self.recent) / min(60, max(1, now - self.started))
 
-            active_cnt = snapshot.get("active", 0)
-            if rows:
-                cur_avg_rate = sum(_row_rate(r) for r in rows) / len(rows)
-            elif active_cnt > 0 and rate > 0:
-                cur_avg_rate = float(rate) / active_cnt
-            else:
-                cur_avg_rate = 0.0
+            # Usage arrives at completion. A one-call task may already have left active_keys.
+            while self.completed_rates and now - self.completed_rates[0][0] > 30:
+                self.completed_rates.popleft()
+            seconds = sum(duration for _, _, duration in self.completed_rates)
+            cur_avg_rate = sum(n for _, n, _ in self.completed_rates) / seconds if seconds else 0.0
             self._record_thread_rate(now, cur_avg_rate)
             bins, limited, span = self._history_bins(now)
             thread_rates = self._thread_rate_bins(now)
@@ -1551,7 +1551,8 @@ class RuntimeMonitor:
                     f"| balance {_fmt_balance(balance.get('remaining'))} {balance.get('unit') or ''} "
                     f"| drawdown {_fmt_balance(balance.get('drawdown'))}/{_fmt_balance(balance.get('limit'))} "
                     f"| input {usage['input_tokens']:,} output {usage['output_tokens']:,} "
-                    f"| completed {rate:.0f} tok/s | {pause_reason or balance.get('error') or 'running'}\n"
+                    f"| completed {rate:.0f} tok/s | avg/req {cur_avg_rate:.1f} tok/s "
+                    f"| {pause_reason or balance.get('error') or 'running'}\n"
                 )
                 self.stream.flush()
             return
@@ -1574,6 +1575,7 @@ class RuntimeMonitor:
                 height,
                 span_s=span,
                 thread_rates=thread_rates,
+                avg_rate=cur_avg_rate,
             ),
             refresh=True,
         )

@@ -9,10 +9,13 @@ import sys
 import time
 from typing import Sequence
 
+from socialrsi.adapters.models.config import CI_MODELS, DEFAULT_MODEL
 from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
 from socialrsi.experiments import (
     active_workspace,
+    decision_replay,
+    first_message,
     avalon,
     external_baselines,
     fixed_opening,
@@ -34,6 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     active_workspace.add_parser(commands)
+    decision_replay.add_parser(commands)
+    first_message.add_parser(commands)
     hiddenbench.add_parser(commands)
     ncp_exploretom.add_parser(commands)
     avalon.add_parser(commands)
@@ -67,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
         c.add_argument("--scenarios", nargs="+", help="Explicit official scenario names")
         c.add_argument("--arms", nargs="+", choices=tuple(ARM_MODES), default=None)
         c.add_argument("--seeds", nargs="+", type=int)
-        c.add_argument("--model", default="deepseek-v4.1-flash-1017", choices=("deepseek-v4.1-flash-1017", "qwen4-max"))
+        c.add_argument("--model", default=DEFAULT_MODEL, choices=CI_MODELS)
         c.add_argument("--effort", choices=("low", "high"), default="low")
         c.add_argument("--limit-per-dimension", type=int)
         c.add_argument("--shuffle-seed", type=int, default=1701)
@@ -198,6 +203,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = ncp_exploretom.dispatch(args)
         elif args.command == "avalon":
             result = avalon.dispatch(args)
+        elif args.command == "first-message":
+            result = first_message.dispatch(args)
+        elif args.command == "decision-replay":
+            result = decision_replay.dispatch(args)
         elif args.command == "active-workspace":
             result = active_workspace.dispatch(args)
         elif args.command == "fixed-opening":
@@ -232,6 +241,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if not args.run_dir:
                     parser.exit(2, "Provide run_dir, --social60, or --ablations\n")
                 exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
+                if exp_id == first_message.EXPERIMENT_ID:
+                    parser.error("Use first-message summary")
+                if exp_id == decision_replay.EXPERIMENT_ID:
+                    parser.error("Use decision-replay summary")
                 if exp_id == hiddenbench.EXPERIMENT_ID:
                     parser.error("Use hiddenbench summary --run-id ID")
                 if exp_id == ncp_exploretom.EXPERIMENT_ID:
@@ -259,6 +272,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
         elif args.command == "preview":
             exp_id = lookup_experiment(args.experiment, root=ROOT).experiment_id
+            if exp_id == first_message.EXPERIMENT_ID:
+                parser.error("Use first-message preview")
+            if exp_id == decision_replay.EXPERIMENT_ID:
+                parser.error("Use decision-replay preview")
             if exp_id == hiddenbench.EXPERIMENT_ID:
                 parser.error("Use hiddenbench preview")
             elif exp_id == ncp_exploretom.EXPERIMENT_ID:
@@ -304,6 +321,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 raise ValueError(f"Preview is not configured for archived experiment {exp_id!r}")
         elif args.command == "run":
+            if args.experiment == first_message.EXPERIMENT_ID:
+                parser.error("Use first-message run --max-balance-drop CAP")
+            if args.experiment == decision_replay.EXPERIMENT_ID:
+                parser.error("Use decision-replay run --max-balance-drop CAP")
             if args.experiment == hiddenbench.EXPERIMENT_ID:
                 parser.error("Use hiddenbench run --run-id ID --max-balance-drop CAP")
             if args.experiment == ncp_exploretom.EXPERIMENT_ID:

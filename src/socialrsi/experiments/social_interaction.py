@@ -68,7 +68,9 @@ from socialrsi.adapters.benchmarks.ci.loader import (
     verify_checkout,
 )
 from socialrsi.adapters.benchmarks.ci.scoring import takeover_opportunity
-from socialrsi.adapters.models.config import ModelRoleSpec, load_gateway_credentials
+from socialrsi.adapters.models.config import (
+    CI_MODELS, DEFAULT_MODEL, LEGACY_FLASH, ModelRoleSpec, load_gateway_credentials,
+)
 from socialrsi.agents.prompts import assemble_workspace_addendum, uses_skill as _uses_skill
 from socialrsi.agents.registry import ToolRegistry
 from socialrsi.analysis.workspace_behavior import (
@@ -163,7 +165,7 @@ def plan(
     dimensions=None,
     arms=None,
     seeds=None,
-    model: str = "deepseek-v4.1-flash-1017",
+    model: str = DEFAULT_MODEL,
     effort: str = "low",
     limit_per_dimension: int | None = None,
     shuffle_seed: int = 1701,
@@ -222,7 +224,7 @@ def plan(
         raise ValueError("Use official test seeds 0,1,2")
     if limit_per_dimension is not None and limit_per_dimension < 1:
         raise ValueError("Expected positive scenario limit")
-    if effort not in ("low", "high") or model not in ("deepseek-v4.1-flash-1017", "qwen4-max"):
+    if effort not in ("low", "high") or model not in CI_MODELS:
         raise ValueError("Unsupported model or effort")
     data = json.loads((ci_root(root) / "benchmark" / "final_set.json").read_text(encoding="utf-8-sig"))
     tasks, gates, controls = [], {}, {}
@@ -330,7 +332,7 @@ def _fingerprint_source_files(root: Path) -> list[Path]:
         pkg / "experiments" / "social_interaction.py",
         pkg / "env.py",
     ]
-    for res_id in ("ci_sandbox_dockerfile_v1", "universal_skill_v1", "ci_roles_v1"):
+    for res_id in ("ci_sandbox_dockerfile_v1", "universal_skill_v1", "ci_roles_v1", "ci_roles_v2"):
         try:
             candidates.append(resolve_resource_path(res_id, root=root))
         except FileNotFoundError:
@@ -584,7 +586,8 @@ def execute(
     model, effort = tasks[0].model, tasks[0].reasoning_effort
     evaluated = profiles.get(model, default)
     billing = load_billing(root, default, evaluated_credentials=[evaluated])
-    roles, _roles_path, roles_sha = load_role_config(root)
+    role_id = "ci_roles_v1" if model == LEGACY_FLASH else "ci_roles_v2"
+    roles, _roles_path, roles_sha = load_role_config(root, resource_id=role_id)
     partner, judge = roles["partner_config"], roles["judge_config"]
     frozen["role_models"] = {
         "partner": partner["model"],
@@ -593,7 +596,7 @@ def execute(
         "judge_effort": judge.get("reasoning_effort"),
     }
     skill, _skill_path, skill_sha = load_universal_skill(root)
-    frozen["resource_hashes"] = {"universal_skill_v1": skill_sha, "ci_roles_v1": roles_sha}
+    frozen["resource_hashes"] = {"universal_skill_v1": skill_sha, role_id: roles_sha}
     runtime: dict = {}
 
     eval_role = ModelRoleSpec(alias=model, actual_model=model, reasoning_effort=effort, api_key_env="SOCIALEXEC_EVAL_KEY")

@@ -155,7 +155,7 @@ def test_python_consult_retains_metering_and_episode_scope(tmp_path: Path) -> No
 
 
 def test_study_b_output_cap() -> None:
-    assert study_b.POLICY.max_tokens_per_call == 8192
+    assert study_b.POLICY.max_tokens_per_call == study_b.MAX_TOKENS_PER_CALL
     assert study_b.POLICY.max_total_tokens_per_turn == 65536
 
 
@@ -651,7 +651,7 @@ def test_full_240_episode_fake_run_resume_strict_summary_and_fault_injection(tmp
     monkeypatch.setattr(si, "verify_checkout", lambda r: None)
     monkeypatch.setattr(si, "image_id", lambda *a, **k: "sha256:fake-test-image")
     monkeypatch.setattr(si, "load_billing", lambda *a, **k: _OfflineBilling())
-    monkeypatch.setattr(si, "load_role_config", lambda r: ({"partner_config": {"model": "deepseek-v4.1-flash-1017", "reasoning_effort": "low"}, "judge_config": {"model": "deepseek-v4.1-flash-1017", "reasoning_effort": "low"}}, fake_root / "roles.json", "roles_sha"))
+    monkeypatch.setattr(si, "load_role_config", lambda r, **_: ({"partner_config": {"model": "deepseek-v4.1-flash-1017", "reasoning_effort": "low"}, "judge_config": {"model": "deepseek-v4.1-flash-1017", "reasoning_effort": "low"}}, fake_root / "roles.json", "roles_sha"))
     monkeypatch.setattr(si, "load_universal_skill", lambda r: (skill_text, fake_root / "skill.md", "skill_sha"))
     monkeypatch.setattr(si, "configure_ci_env", lambda **k: None)
     monkeypatch.setattr(si, "load_ci", lambda r: (fake_ep, types.SimpleNamespace(OPENAI_COMPAT={}), fake_sb, types.SimpleNamespace(JUDGE_MODEL="p17-judge", SECOND_RATER="p17-judge", TIEBREAK_RATER="p17-judge")))

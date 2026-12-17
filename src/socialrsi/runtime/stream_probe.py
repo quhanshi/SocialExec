@@ -10,6 +10,7 @@ import uuid
 import httpx
 import openai
 
+from socialrsi.adapters.models.config import DEFAULT_MODEL
 from socialrsi.env import load_gateway_credentials
 from socialrsi.runtime.accounting import UsageJournal, usage_report
 from socialrsi.runtime.ci_gateway import StreamingClient, _CAPTURE, _on_request, _on_response
@@ -18,7 +19,7 @@ from socialrsi.runtime.transport import raw_chat
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model",default="deepseek-v4.1-flash-1017")
+    p.add_argument("--model",default=DEFAULT_MODEL)
     p.add_argument("--root",type=Path,default=Path.cwd())
     args=p.parse_args()
     root=args.root.resolve()

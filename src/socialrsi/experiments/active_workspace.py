@@ -23,7 +23,7 @@ RUNS = ROOT / "runs/active_workspace"
 ARMS = {"U00": "direct", "U01": "", "U08": "CREA", "U09": "REA",
         "U10": "CEA", "U06": "CRA", "U07": "CRE", "U11": "CREA"}
 PILOT_LIMITS = {"per_arm": 0.25, "pooled_draft": 0.15, "min_episodes": 2}
-CHAT_POLICY = replace(base.DEFAULT_CHAT_POLICY, max_tokens_per_call=8192)
+CHAT_POLICY = base.DEFAULT_CHAT_POLICY
 
 
 class PilotProtocolError(ValueError):
@@ -35,7 +35,7 @@ def read(path):
 
 
 class Study:
-    def __init__(self):
+    def __init__(self, *, legacy=False):
         self.design = read(PLAN / "design.json")
         if self.design["arms"] != ARMS or self.design["fixed"] != "U11" or self.design["pilot"] != 32:
             raise ValueError("Unexpected ablation design")
@@ -44,7 +44,10 @@ class Study:
         self.refs = {(r["scenario"], r["seed"]): (r["source"], r["sha256"]) for r in sources}
         if len(sources) != 36 or set(self.refs) != {(s, i) for s in scenarios for i in (0, 1)}:
             raise ValueError("Invalid opening inventory")
-        originals = base.plan(arms=["exec"], seeds=[0, 1], stage="all", scenarios=scenarios,
+        model = base.LEGACY_FLASH if legacy else base.DEFAULT_MODEL
+        if not legacy:
+            self.design["id"] += "_1214"
+        originals = base.plan(model=model, arms=["exec"], seeds=[0, 1], stage="all", scenarios=scenarios,
                               dimensions=base.si.SOCIAL_DIMENSIONS, environment="chat")
         lookup = {(t.scenario, t.seed): t for t in originals}
         with (PLAN / "schedule.csv").open(encoding="utf-8-sig", newline="") as stream:
@@ -399,7 +402,8 @@ def add_parser(commands):
     actions.add_parser("preview", help="Show the frozen schedule and group sizes offline")
     actions.add_parser("check", help="Replay all fixed openings to decision one offline")
     actions.add_parser("smoke", help="Check all eight chat protocols with synthetic replies")
-    actions.add_parser("summary", help="Rebuild summary and review templates for a completed run")
+    summary = actions.add_parser("summary", help="Rebuild summary and review templates for a completed run")
+    summary.add_argument("--legacy", action="store_true", help="Summarize the original Flash 1017 screen")
     run = actions.add_parser("run", help="Start or resume the fixed 288-episode run")
     run.add_argument("--max-balance-drop", required=True, type=float, help="Cumulative account drawdown cap")
     run.add_argument("--max-tokens", type=int)
@@ -410,7 +414,7 @@ def add_parser(commands):
 
 
 def dispatch(args):
-    study = Study()
+    study = Study(legacy=getattr(args, "legacy", False))
     if args.action == "preview":
         return study.preview()
     if args.action == "smoke":

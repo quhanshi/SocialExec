@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from socialrsi.analysis.loader import load_manifest, load_valid_episodes
-from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary
+from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary, workspace_action_totals
 from socialrsi.runtime.accounting import usage_report
 
 DEFAULT_REFERENCE_ARMS = ("base", "skill", "notes", "exec")
@@ -55,6 +55,7 @@ def summarize_external_baselines(
 
     for arm, items in sorted(grouped_arm.items()):
         by_arm[arm] = _rate(items)
+        by_arm[arm].update(workspace_action_totals(items))
         n = len(items)
         turns = max(1, sum(int(r.get("method_turns") or 0) for r in items))
 

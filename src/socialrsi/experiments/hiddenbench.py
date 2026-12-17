@@ -14,11 +14,14 @@ from socialrsi.adapters.benchmarks.hiddenbench import (
     DEFAULT_DATA_PATH, DEFAULT_PROMPT_DIR, HiddenBenchBenchmarkAdapter, HiddenBenchTask,
     load_hiddenbench_tasks,
 )
-from socialrsi.adapters.models.config import resolve_role_credentials
+from socialrsi.adapters.models.config import DEFAULT_MODEL, resolve_role_credentials
 from socialrsi.agents.hiddenbench import HiddenBenchAgent
+from socialrsi.agents.workspace_actions import ACTION_ARMS, EXEC_ARMS
 from socialrsi.analysis.benchmark_summary import validate_and_load_run
+from socialrsi.analysis.stats import workspace_action_totals
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.experiments.resources import ROOT, load_universal_skill, sha256_file
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL
 from socialrsi.runtime.accounting import load_prices
 from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.controller import execute_batch
@@ -27,11 +30,11 @@ from socialrsi.runtime.storage import save_snapshot
 EXPERIMENT_ID = "workspace/hiddenbench"
 UPSTREAM = "3be6ca16973e4fb751ffc0dfb7eb11f2d28335d1"
 BASE_ARMS = ("base", "skill", "notes", "exec")
-ARMS = (*BASE_ARMS, "structured_single", "structured_all")
+ARMS = (*BASE_ARMS, "structured_single", "structured_all", *ACTION_ARMS)
 SPLIT_SEED = 1701
 POLICY = BudgetPolicy(protocol_version="strict_tool_v2", max_model_calls_per_turn=6,
                       max_private_steps_per_turn=6, max_tool_calls_per_turn=12,
-                      max_subcalls_per_turn=0, max_tokens_per_call=4096,
+                      max_subcalls_per_turn=0, max_tokens_per_call=MAX_TOKENS_PER_CALL,
                       max_total_tokens_per_turn=65536)
 
 
@@ -96,18 +99,34 @@ def opening(task):
     return adapter, state, digest
 
 
-def play(task, call_model, *, skill, image=None, semaphore=None):
+def play(task, call_model, *, skill, image=None, semaphore=None, prefix=None, capture=False, reminder=""):
     adapter, state, digest = opening(task)
+    if prefix is not None:
+        if capture or prefix["seed"] != state.seed:
+            raise ValueError("Unexpected HiddenBench prefix")
+        for seat in state.seats:
+            vote = json.dumps(prefix["initial_votes"][seat])
+            adapter.execute_action(state, adapter.parse_action(state, vote))
+        for post in prefix["discussion"]:
+            if post["seat"] != state.current_seat or post["seat"] == task.focus or post["round"] != 1:
+                raise ValueError("Mismatched public prefix")
+            adapter.execute_action(state, adapter.parse_action(state, post["text"]))
+        if state.phase != "discussion" or state.current_seat != task.focus:
+            raise ValueError("Expected first focal turn")
     events = []
     agent = HiddenBenchAgent(arm=task.arm, focus_seat=task.focus, call_model=call_model,
                              model=task.model, reasoning_effort=task.effort, skill=skill,
                              budget_policy=POLICY, image=image, semaphore=semaphore, event_sink=events.append)
+    agent.discussion_reminder = reminder
     while not adapter.is_terminal(state):
         seat = state.current_seat
+        if capture and state.phase == "discussion" and seat == task.focus:
+            break
         system, *history = adapter.messages(state, seat)
         for attempt in range(3):
             text = agent.respond(seat=seat, phase=state.phase, round_no=state.round_no,
-                                 max_rounds=state.max_rounds, system=system["content"], messages=history)
+                                 max_rounds=state.max_rounds, system=system["content"], messages=history,
+                                 retry=attempt > 0)
             try:
                 action = adapter.parse_action(state, text)
                 break
@@ -126,6 +145,8 @@ def play(task, call_model, *, skill, image=None, semaphore=None):
     record = dict(record_key=task.record_key, question=task.question.id, source=task.question.source,
                   profile=task.profile, seed=task.seed, arm=task.arm, focus=task.focus,
                   rounds=state.max_rounds, opening_sha256=digest, **usage, **adapter.score(state))
+    if agent.actions:
+        record["workspace_actions"] = agent.actions.counts
     # This trace is for offline analysis only. Only adapter.messages ever enters a turn.
     trace = dict(seed=state.seed, opening=[asdict(p) for p in state.opening],
                  initial_votes=state.initial_votes, discussion=state.discussion_messages,
@@ -137,12 +158,13 @@ def run(tasks, args, directory, frozen):
     from socialrsi.adapters.benchmarks.ci.docker_runner import image_id
     from socialrsi.adapters.models.tool_chat import ToolChat
 
-    image = image_id() if any(t.arm == "exec" for t in tasks) else None
+    image = image_id() if any(t.arm in EXEC_ARMS for t in tasks) else None
     default, credentials = resolve_role_credentials(args.model, ROOT)
     skill, _, skill_hash = load_universal_skill()
     sources = [Path(__file__), DEFAULT_DATA_PATH, *DEFAULT_PROMPT_DIR.glob("*.txt"),
                *(ROOT / "src/socialrsi" / f for f in (
                    "adapters/benchmarks/hiddenbench.py", "agents/hiddenbench.py", "agents/tool_loop.py",
+                   "agents/workspace_actions.py",
                    "adapters/models/tool_chat.py", "adapters/benchmarks/ci/dual_workspace.py"))]
     frozen.update(skill_sha256=skill_hash, docker_image_id=image, budget=asdict(POLICY),
                   hashes={p.relative_to(ROOT).as_posix(): sha256_file(p) for p in sources})
@@ -162,12 +184,12 @@ def run(tasks, args, directory, frozen):
                          secrets=(default.api_key, credentials.api_key))
 
 
-def paired(rows, reference):
+def paired(rows, reference, treatment="exec"):
     pairs = {(r["question"], r["seed"], r["arm"]): r for r in rows}
     diffs = {}
     for r in rows:
         other = pairs.get((r["question"], r["seed"], reference))
-        if r["arm"] != "exec" or other is None:
+        if r["arm"] != treatment or other is None:
             continue
         if (r["focus"], r["opening_sha256"]) != (other["focus"], other["opening_sha256"]):
             raise ValueError("Unmatched HiddenBench opening")
@@ -205,6 +227,7 @@ def summary(directory):
         metrics = ("evaluated_initial_correct", "evaluated_final_correct", "pre_average_accuracy",
                    "post_average_accuracy", "pre_majority_accuracy", "post_majority_accuracy", "discussion_gain")
         result["arms"][arm] = dict(
+            **workspace_action_totals(group),
             episodes=len(group), **{k: round(mean(r[k] for r in group), 4) for k in metrics
                                     if group and group[0][k] is not None},
             **{k: sum(r[k] for r in group) for k in ("model_calls", "input_tokens", "output_tokens",
@@ -212,6 +235,9 @@ def summary(directory):
     if manifest["profile"] == "hidden":
         result["exec_vs_notes"] = paired(rows, "notes")
         result["exec_vs_skill"] = paired(rows, "skill")
+        for arm in ACTION_ARMS:
+            if arm in manifest["arms"] and "exec" in manifest["arms"]:
+                result[f"{arm}_vs_exec"] = paired(rows, "exec", arm)
         result["by_source"] = {source: paired([r for r in rows if r["source"] == source], "notes")
                                for source in sorted({r["source"] for r in rows})}
     return result
@@ -232,7 +258,7 @@ def add_parser(commands):
         parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
         parser.add_argument("--arms", choices=ARMS, nargs="+")
         parser.add_argument("--full-profile", action="store_true")
-        parser.add_argument("--model", default="deepseek-v4.1-flash-1017")
+        parser.add_argument("--model", default=DEFAULT_MODEL)
         parser.add_argument("--effort", default="low", choices=("low", "high"))
         if operation == "run":
             parser.add_argument("--concurrency", default=4, type=int)
@@ -263,5 +289,5 @@ def dispatch(args):
                     rounds_by_arm=rounds_by_arm,
                     arms=Counter(t.arm for t in tasks), episodes=len(tasks), native_turns=turns)
     if args.operation == "preview":
-        return dict(**overview, openings=len(openings), api_calls=0)
+        return dict(**overview, openings=len(openings), max_tokens_per_call=POLICY.max_tokens_per_call, api_calls=0)
     return run(tasks, args, directory, dict(**overview, openings=openings, keys=[t.record_key for t in tasks]))

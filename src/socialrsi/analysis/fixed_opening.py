@@ -57,6 +57,15 @@ def historical_diagnostic(tasks, source_root, sources):
     return dict(groups)
 
 
+def study_key(opening, arm, tasks):
+    """Keep the original opening key while indexing the treatment by the live model."""
+    key = opening["base_key"].replace("::base::", f"::{arm}::", 1)
+    parts = key.split("::")
+    if tasks and len(parts) >= 3 and parts[0] == "p17":
+        parts[2] = tasks[0].get("model", parts[2])
+    return "::".join(parts)
+
+
 def summarize(directory: Path, *, study_id, arms, source_hash, policy):
     manifest = load_manifest(directory)
     if not manifest or manifest.get("experiment_id") != study_id or not manifest.get("role_models"):
@@ -69,7 +78,7 @@ def summarize(directory: Path, *, study_id, arms, source_hash, policy):
             or contract["policy"] != asdict(policy) or set(contract["conditions"]) != set(arms)):
         raise ValueError("Inconsistent study protocol or opening set")
     planned = {t["record_key"]: t for t in manifest["tasks"]}
-    expected = {o["base_key"].replace("::base::", f"::{arm}::"): (o, arm)
+    expected = {study_key(o, arm, manifest["tasks"]): (o, arm)
                 for o in sources for arm in arms}
     report = load_episode_report(directory)
     if len(expected) != len(manifest["tasks"]) or set(expected) != set(planned) or set(expected) != set(report.valid):

@@ -182,8 +182,8 @@ def test_versioned_resources_resolve_from_resources_dir_and_match_pinned_hashes(
 
     roles, roles_path, _ = res_mod.load_role_config(ROOT)
     assert roles_path.is_relative_to(ROOT / "resources")
-    assert roles["partner_config"]["model"] == "deepseek-v4.1-flash-1017"
-    assert roles["judge_config"]["model"] == "deepseek-v4.1-flash-1017"
+    assert roles["partner_config"]["model"] == "deepseek-v4.1-flash-1214"
+    assert roles["judge_config"]["model"] == "deepseek-v4.1-flash-1214"
 
     docker_ctx = res_mod.resolve_docker_context(ROOT)
     assert docker_ctx.is_relative_to(ROOT / "resources")

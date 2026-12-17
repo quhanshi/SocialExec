@@ -17,6 +17,7 @@ from statistics import fmean
 from typing import Any, Mapping, Sequence
 
 from socialrsi.adapters.benchmarks.ci.opening import Opening, digest
+from socialrsi.analysis.fixed_opening import study_key
 from socialrsi.analysis.loader import load_episode_report, load_manifest, resolve_episode_artifact
 from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary
 from socialrsi.runtime.accounting import usage_report
@@ -303,7 +304,7 @@ def summarize_perspective_study(
 
     planned = {t["record_key"]: t for t in manifest.get("tasks", [])}
     expected = {
-        o["base_key"].replace("::base::", f"::{arm}::"): (o, arm)
+        study_key(o, arm, manifest["tasks"]): (o, arm)
         for o in sources
         for arm in arms
     }

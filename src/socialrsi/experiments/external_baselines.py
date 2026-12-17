@@ -20,6 +20,7 @@ import time
 from typing import Any, Sequence
 from unittest.mock import patch
 
+from socialrsi.adapters.models.config import CI_MODELS, DEFAULT_MODEL, LEGACY_FLASH
 from socialrsi.adapters.benchmarks.ci.catalog import DEFAULT_DIMENSIONS, DIMENSIONS, FULL_SCREENS, PIN, SCREENS
 from socialrsi.adapters.benchmarks.ci.docker_runner import (
     NativeDockerRunner,
@@ -37,6 +38,7 @@ from socialrsi.adapters.benchmarks.interactive.adapter import NegotiationBenchma
 from socialrsi.adapters.benchmarks.interactive.turn_adapter import NegotiationTurnAdapter
 from socialrsi.adapters.models.config import ModelRoleSpec, load_gateway_credentials
 from socialrsi.agents.methods import EXTERNAL_METHOD_ARMS, create_method
+from socialrsi.agents.workspace_actions import ACTION_ARMS, WorkspaceActions, action_tools
 from socialrsi.core.models import BudgetPolicy, WorkspaceLimits
 from socialrsi.experiments import opening_study as shared_opening
 from socialrsi.experiments import social_interaction as si
@@ -47,6 +49,7 @@ from socialrsi.experiments.resources import (
     resolve_resource_path,
     sha256_file as sha,
 )
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, activity, diagnostic_error, load_prices
 from socialrsi.runtime.billing import load_billing
 from socialrsi.runtime.controller import execute_batch
@@ -57,7 +60,7 @@ from socialrsi.workspace.sandbox import check_docker_sandbox_ready
 
 EXPERIMENT_ID = "baselines/external_methods"
 REFERENCE_ARMS = ("base", "skill", "notes", "exec")
-ALL_BASELINE_ARMS = (*EXTERNAL_METHOD_ARMS, *REFERENCE_ARMS)
+ALL_BASELINE_ARMS = (*EXTERNAL_METHOD_ARMS, *REFERENCE_ARMS, *ACTION_ARMS)
 FORMAL_ALL_ARMS = (*REFERENCE_ARMS, *EXTERNAL_METHOD_ARMS)
 DEFAULT_EXTERNAL_ARMS = EXTERNAL_METHOD_ARMS
 DEFAULT_OPENING_SOURCES = ("p17_next408_v1", "p17_social60_s12_v1")
@@ -68,7 +71,7 @@ DEFAULT_CHAT_POLICY = BudgetPolicy(
     max_model_calls_per_turn=6,
     max_tool_calls_per_turn=12,
     max_subcalls_per_turn=2,
-    max_tokens_per_call=4096,
+    max_tokens_per_call=MAX_TOKENS_PER_CALL,
     max_total_tokens_per_turn=65536,
     reserve_public_closing=True,
 )
@@ -79,7 +82,7 @@ DEFAULT_SANDBOX_POLICY = BudgetPolicy(
     max_model_calls_per_turn=14,
     max_tool_calls_per_turn=24,
     max_subcalls_per_turn=4,
-    max_tokens_per_call=4096,
+    max_tokens_per_call=MAX_TOKENS_PER_CALL,
     max_total_tokens_per_turn=131072,
     reserve_public_closing=True,
 )
@@ -126,7 +129,7 @@ def plan(
     dimensions: Sequence[str] | None = None,
     arms: Sequence[str] | None = None,
     seeds: Sequence[int] | None = None,
-    model: str = "deepseek-v4.1-flash-1017",
+    model: str = DEFAULT_MODEL,
     effort: str = "low",
     limit_per_dimension: int | None = None,
     shuffle_seed: int = 1701,
@@ -138,6 +141,8 @@ def plan(
     if environment not in ("all", "chat", "sandbox"):
         raise ValueError(f"Unsupported environment filter: {environment!r}")
     selected_arms = _validate_arms(arms)
+    if set(selected_arms).intersection(ACTION_ARMS) and environment != "chat":
+        raise ValueError("Scheduled Exec arms require --environment chat")
     if stage not in ("all", *SCREENS, *FULL_SCREENS):
         raise ValueError(f"Unknown stage: {stage!r}")
 
@@ -168,7 +173,7 @@ def plan(
         if environment != "all" and env != environment:
             continue
         for arm in selected_arms:
-            if arm in REFERENCE_ARMS:
+            if arm in REFERENCE_ARMS or arm in ACTION_ARMS:
                 effective_skill = arm != "base"
             else:
                 effective_skill = bool(use_skill)
@@ -207,7 +212,7 @@ def _fingerprint_source_files(root: Path) -> list[Path]:
         pkg / "experiments" / "resources.py",
         pkg / "experiments" / "external_baselines.py",
     ]
-    for res_id in ("ci_sandbox_dockerfile_v1", "universal_skill_v1", "ci_roles_v1"):
+    for res_id in ("ci_sandbox_dockerfile_v1", "universal_skill_v1", "ci_roles_v1", "ci_roles_v2"):
         try:
             candidates.append(resolve_resource_path(res_id, root=root))
         except FileNotFoundError:
@@ -271,6 +276,7 @@ def check_openings_offline(
     opening_sources: tuple[str, str] = DEFAULT_OPENING_SOURCES,
     chat_budget_policy: BudgetPolicy = DEFAULT_CHAT_POLICY,
     study=None,
+    on_decision=None,
 ) -> dict[str, Any]:
     """Offline CI preflight: verify every planned branch replays its frozen Base opening to decision 1 (0 API calls)."""
     root = Path(root).resolve()
@@ -301,6 +307,8 @@ def check_openings_offline(
                 f"Unexpected preflight call tools={actual_tools!r} vs expected={expected['tools']!r}, "
                 f"max_tokens={kwargs.get('max_tokens')!r}"
             )
+        if on_decision is not None:
+            on_decision(task, system, messages, opening.sha256)
         raise AtDecision
 
     skill = si.load_universal_skill(root)[0]
@@ -329,12 +337,12 @@ def check_openings_offline(
     ):
         for task in tasks:
             is_ext = task.arm in EXTERNAL_METHOD_ARMS
-            interface = task.arm if study is None else "exec"
+            interface = "exec" if study is not None or task.arm in ACTION_ARMS else task.arm
             mode = "none" if is_ext else workspace_mode(interface, "chat")
             addendum = (skill if task.use_skill else "") if is_ext else si.workspace_addendum(interface, skill, "chat")
             current_addendum["val"] = addendum
             opening = openings[(task.scenario, task.seed)]
-            replay = OpeningReplay(opening, addendum)
+            replay = OpeningReplay(opening, addendum, announcement=getattr(task, "announcement", ""))
             if is_ext or mode == "none":
                 expected["tools"] = None
             else:
@@ -350,9 +358,13 @@ def check_openings_offline(
                 chat_budget_policy=chat_budget_policy,
                 chat_output_cap=chat_budget_policy.max_tokens_per_call,
                 opening_replay=replay,
+                chat_reminder=getattr(task, "chat_reminder", ""),
                 turn_method=create_method(task.arm) if is_ext else None,
                 turn_method_python_executor=_PreflightPythonStub() if task.arm in ("codeact", "voi_exec") else None,
             )
+            if task.arm in ACTION_ARMS:
+                scope.chat_turn_runner = WorkspaceActions(scope.workspace, task.arm)
+                expected["tools"].extend(scope.chat_turn_runner.tools)
             if study is not None:
                 study.configure_scope(task.arm, scope)
                 if scope.chat_turn_runner is not None:
@@ -426,8 +438,18 @@ def preview(
         "method_manifests": method_manifests,
         "arm_skill": {a: any(t.use_skill for t in tasks if t.arm == a) for a in counts},
     }
-    wire = json.dumps(protocol, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     files = _fingerprint_source_files(root)
+    if any(hasattr(t, "announcement") for t in tasks):
+        files.append(root / "scripts" / "ci_information.py")
+        protocol["information"] = "scripted seat record before first decision; paired final correctness gap change"
+    if any(getattr(t, "chat_reminder", "") for t in tasks):
+        files.append(root / "scripts" / "ci_cue.py")
+        protocol["chat_reminder"] = "evaluated chat only, after tool instructions; primary Notes vs Skill final accuracy"
+        if "notes_no_skill" in counts:
+            files.append(root / "scripts" / "ci_cue_close.py")
+            protocol["chat_reminder"] = "evaluated chat only; primary notes_no_skill minus base final accuracy"
+            protocol["information"] = "distributed only; secondary difference in Notes gain without vs with Skill"
+    wire = json.dumps(protocol, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
     return {
         "experiment_id": EXPERIMENT_ID,
@@ -449,7 +471,8 @@ def preview(
                 **(
                     {"manifest": method_manifests[arm]}
                     if arm in method_manifests
-                    else {"workspace_mode": arm}
+                    else {"workspace_mode": "exec", "optional_tools": [t["name"] for t in action_tools(arm)]}
+                    if arm in ACTION_ARMS else {"workspace_mode": arm}
                 ),
             }
             for arm in counts
@@ -733,7 +756,7 @@ def execute(
     if study is not None:
         study.freeze(frozen, tasks, run_dir)
     needs_docker = study is not None or any(
-        t.arm in ("codeact", "voi_exec", "exec") or t.environment == "sandbox"
+        t.arm in ("codeact", "voi_exec", "exec", *ACTION_ARMS) or t.environment == "sandbox"
         for t in tasks
     )
     image = image_id() if needs_docker else "disabled-no-docker"
@@ -744,7 +767,8 @@ def execute(
     model, effort = tasks[0].model, tasks[0].reasoning_effort
     evaluated = profiles.get(model, default)
     billing = load_billing(root, default, evaluated_credentials=[evaluated])
-    roles, _roles_path, roles_sha = load_role_config(root)
+    role_id = "ci_roles_v1" if model == LEGACY_FLASH else "ci_roles_v2"
+    roles, _roles_path, roles_sha = load_role_config(root, resource_id=role_id)
     partner, judge = roles["partner_config"], roles["judge_config"]
     frozen["role_models"] = {
         "partner": partner["model"],
@@ -753,7 +777,7 @@ def execute(
         "judge_effort": judge.get("reasoning_effort"),
     }
     skill, _skill_path, skill_sha = load_universal_skill(root)
-    frozen["resource_hashes"] = {"universal_skill_v1": skill_sha, "ci_roles_v1": roles_sha}
+    frozen["resource_hashes"] = {"universal_skill_v1": skill_sha, role_id: roles_sha}
     runtime: dict[str, Any] = {}
 
     eval_role = ModelRoleSpec(alias=model, actual_model=model, reasoning_effort=effort, api_key_env="SOCIALEXEC_EVAL_KEY")
@@ -820,7 +844,7 @@ def execute(
             append_jsonl_atomic(attempt_dir / "ci_events.jsonl", redact(event))
 
         is_external = task.arm in EXTERNAL_METHOD_ARMS
-        interface = task.arm if study is None else "exec"
+        interface = "exec" if study is not None or task.arm in ACTION_ARMS else task.arm
         mode = "none" if is_external else workspace_mode(interface, environment)
         if is_external:
             addendum = skill if task.use_skill else ""
@@ -842,7 +866,8 @@ def execute(
 
         private = DualWorkspace(mode, image=image, semaphore=scheduler.docker_semaphore, event_sink=trace_event)
         native = NativeDockerRunner(image, semaphore=scheduler.docker_semaphore)
-        replay = OpeningReplay(openings[(task.scenario, task.seed)], addendum) if fixed_openings else None
+        replay = (OpeningReplay(openings[(task.scenario, task.seed)], addendum,
+                                announcement=getattr(task, "announcement", "")) if fixed_openings else None)
         scope = EpisodeScope(
             model=task.model,
             episode_id=meta["id"],
@@ -857,10 +882,13 @@ def execute(
             sandbox_budget_policy=sandbox_budget_policy,
             chat_output_cap=chat_budget_policy.max_tokens_per_call,
             opening_replay=replay,
+            chat_reminder=getattr(task, "chat_reminder", ""),
             turn_method=turn_method,
             turn_method_python_executor=py_exec,
         )
 
+        if task.arm in ACTION_ARMS:
+            scope.chat_turn_runner = WorkspaceActions(private, task.arm)
         if study is not None:
             study.configure_scope(task.arm, scope)
         started = time.monotonic()
@@ -942,7 +970,8 @@ def execute(
                 "turns": scope.turn_outcomes,
                 "native_docker_runs": native.runs,
                 "workspace_events": private.events,
-                **({"active_turns": scope.chat_turn_runner.log} if scope.chat_turn_runner else {}),
+                **({"scheduled_events": scope.chat_turn_runner.log} if task.arm in ACTION_ARMS else
+                   {"active_turns": scope.chat_turn_runner.log} if scope.chat_turn_runner else {}),
             },
         )
         return {
@@ -959,6 +988,7 @@ def execute(
             "fixed_openings": fixed_openings,
             **({"opening_sha256": replay.sha256, "opening_verified": True} if replay is not None else {}),
             **_extract_method_metrics(scope.turn_outcomes),
+            **({"workspace_actions": scope.chat_turn_runner.counts} if task.arm in ACTION_ARMS else {}),
             "path_anchor": "run_dir",
             "transcript_path": (out / "official.json").relative_to(run_dir).as_posix(),
             "private_trace_path": (out / "private.json").relative_to(run_dir).as_posix(),
@@ -1209,7 +1239,7 @@ def add_parser(commands) -> None:
     parser.add_argument("--environment", choices=("all", "chat", "sandbox"), default="all")
     parser.add_argument("--arms", nargs="+", choices=ALL_BASELINE_ARMS, default=None)
     parser.add_argument("--seeds", nargs="+", type=int)
-    parser.add_argument("--model", default="deepseek-v4.1-flash-1017", choices=("deepseek-v4.1-flash-1017", "qwen4-max"))
+    parser.add_argument("--model", default=DEFAULT_MODEL, choices=CI_MODELS)
     parser.add_argument("--effort", choices=("low", "high"), default="low")
     parser.add_argument("--limit-per-dimension", type=int)
     parser.add_argument("--shuffle-seed", type=int, default=1701)

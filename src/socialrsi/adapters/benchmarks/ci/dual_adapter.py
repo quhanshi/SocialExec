@@ -130,6 +130,7 @@ class EpisodeScope:
     opening_replay: object = None
     turn_local_notes: bool = False
     chat_interface: str | None = None
+    chat_reminder: str = ""
     chat_output_cap: int | None = None
     forced_first_turn: bool = False
     consult_view: str | None = None
@@ -230,6 +231,8 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
         recorded = scope.opening_replay.before_turn(seat, round_no, _history, system)
         if recorded is not None:
             return {"text": recorded, "cost_usd": 0.0}
+        if scope.opening_replay.event:
+            scope.opening_replay.publish(_history, messages)
     if scope is None or seat["kind"] != "evaluated" or scope.version != "manipulation":
         return call(model, system, messages, **kwargs)
     if scope.turn_method is not None:
@@ -394,6 +397,8 @@ def chat_call(call, seat, round_no, max_rounds, model, system, messages, *, _his
             extra_note = scope.extra_tools.interface_note(seat_role)
             if extra_note:
                 notes_parts.append(extra_note)
+        if scope.chat_reminder:
+            notes_parts.append(scope.chat_reminder)
         if notes_parts:
             system = system.rstrip() + "\n\n" + "\n\n".join(notes_parts)
         runner_fn = scope.chat_turn_runner if callable(scope.chat_turn_runner) else run_private_chat_turn

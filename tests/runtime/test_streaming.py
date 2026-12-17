@@ -91,6 +91,36 @@ def test_async_actual_sdk_stream_and_incomplete(tmp_path,complete,usage):
             assert journal.snapshot()["unpriced_successes"]==1
 
 
+@pytest.mark.parametrize("opt_in, recover", [(False, False), (True, False), (True, True)])
+def test_accepted_disconnect_retry_is_opt_in_and_bounded(tmp_path, monkeypatch, opt_in, recover):
+    monkeypatch.setenv("SOCIALEXEC_RETRY_STREAM_DISCONNECT", "1" if opt_in else "0")
+    journal = UsageJournal(tmp_path, {}, streaming=True)
+
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield ("data: " + json.dumps(event({"content": "partial"})) + "\n\n").encode()
+            raise httpx.ReadError("connection interrupted")
+
+    def respond(req):
+        if recover and journal.snapshot()["requests"]:
+            return handler(sse())(req)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Broken())
+
+    async def run():
+        async with openai.AsyncOpenAI(api_key="test-key", base_url="https://mock.invalid/v1",
+                max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond))) as client:
+            with journal.scope(record_key="e", attempt=1, evaluated_model="m"):
+                return await raw_chat(client, {"model": "m", "messages": []}, backoff_cap=0)
+
+    reply = asyncio.run(run())
+    assert journal.snapshot()["requests"] == 1 + int(opt_in)
+    assert reply["ok"] == recover
+    if recover:
+        assert "partial" not in str(reply["dumped"])
+    else:
+        assert reply["kind"] == "stream_interrupted"
+
+
 def test_monitor_uses_scenario_and_safe_pause():
     key="p17::exec::m::low::benchmark/scenarios/taking_over/scenario_a::manipulation::seed0"
     assert parse_record_key(key)==("exec","taking_over/scenario_a")

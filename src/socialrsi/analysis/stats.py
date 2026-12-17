@@ -6,6 +6,17 @@ from statistics import fmean
 from typing import Mapping, Sequence
 
 
+def workspace_action_totals(rows):
+    """Include non-users in the denominator, keeping registrations distinct from actual runs."""
+    counts = [r["workspace_actions"] for r in rows if "workspace_actions" in r]
+    if not counts:
+        return {}
+    return {"workspace_actions": {
+        k: {"calls": sum(c[k] for c in counts), "episodes": sum(c[k] > 0 for c in counts)}
+        for k in counts[0]
+    }}
+
+
 def paired_contingency(pairs: Sequence[tuple[bool, bool]]) -> dict[str, int | float | None]:
     """Compute exact 2x2 contingency counts and percentage-point net delta for paired outcomes."""
     both_pass = sum(a and b for a, b in pairs)

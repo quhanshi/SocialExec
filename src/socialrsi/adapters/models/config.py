@@ -14,6 +14,11 @@ from socialrsi.env import (
 )
 
 
+DEFAULT_MODEL = "deepseek-v4.1-flash-1214"
+LEGACY_FLASH = "deepseek-v4.1-flash-1017"
+CI_MODELS = (DEFAULT_MODEL, LEGACY_FLASH, "qwen4-max")
+
+
 @dataclass(frozen=True)
 class ModelRoleSpec:
     """Explicit separation between logical role alias, actual model ID, and thinking effort."""

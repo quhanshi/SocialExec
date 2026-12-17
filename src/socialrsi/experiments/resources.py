@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 class ResourceSpec:
     resource_id: str
     canonical_rel: str
-    legacy_rel: str
+    legacy_rel: str | None = None
     expected_sha256: str | None = None
 
 
@@ -29,6 +29,10 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         canonical_rel="resources/skills/universal_v1.md",
         legacy_rel="phase10/SKILL_UNIVERSAL.md",
         expected_sha256="abfc00b09cf4036e0c5018e63a7a89dd8a0bb2d32f6dd5eed06262276df2ca2c",
+    ),
+    "ci_roles_v2": ResourceSpec(
+        resource_id="ci_roles_v2",
+        canonical_rel="resources/roles/ci_default_v2.json",
     ),
     "ci_roles_v1": ResourceSpec(
         resource_id="ci_roles_v1",
@@ -58,14 +62,14 @@ def resolve_resource_path(resource_id: str, *, root: Path = ROOT, verify_hash: b
     spec = RESOURCE_SPECS[resource_id]
     root_path = Path(root)
     canonical = root_path / spec.canonical_rel
-    legacy = root_path / spec.legacy_rel
+    legacy = root_path / spec.legacy_rel if spec.legacy_rel else None
     if canonical.is_file():
         chosen = canonical
-    elif legacy.is_file():
+    elif legacy and legacy.is_file():
         chosen = legacy
     else:
         raise FileNotFoundError(
-            f"Resource {resource_id!r} not found at {canonical} or legacy fallback {legacy}"
+            f"Resource {resource_id!r} not found at {canonical}" + (f" or legacy fallback {legacy}" if legacy else "")
         )
     if verify_hash and spec.expected_sha256 is not None:
         actual = sha256_file(chosen)
@@ -82,7 +86,7 @@ def load_universal_skill(root: Path = ROOT, *, resource_id: str = "universal_ski
     return text, path, sha256_file(path)
 
 
-def load_role_config(root: Path = ROOT, *, resource_id: str = "ci_roles_v1") -> tuple[dict[str, Any], Path, str]:
+def load_role_config(root: Path = ROOT, *, resource_id: str = "ci_roles_v2") -> tuple[dict[str, Any], Path, str]:
     path = resolve_resource_path(resource_id, root=root)
     raw = json.loads(path.read_text(encoding="utf-8-sig"))
     roles = {

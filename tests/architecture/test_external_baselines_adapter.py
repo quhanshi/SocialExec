@@ -654,7 +654,7 @@ def test_default_no_skill_and_opt_in_skill_manifest(tmp_path: Path) -> None:
     (tmp_path / "resources" / "skills").mkdir(parents=True)
     (tmp_path / "resources" / "skills" / "universal_v1.md").write_text("UNIVERSAL SKILL", encoding="utf-8")
     (tmp_path / "resources" / "roles").mkdir(parents=True)
-    (tmp_path / "resources" / "roles" / "ci_default_v1.json").write_text(
+    (tmp_path / "resources" / "roles" / "ci_default_v2.json").write_text(
         json.dumps({"partner_config": {"model": "p", "reasoning_effort": "low"}, "judge_config": {"model": "j", "reasoning_effort": "low"}}),
         encoding="utf-8",
     )
@@ -688,7 +688,7 @@ def test_multithreaded_execute_with_runtime_monitor_and_summary(monkeypatch, tmp
     (tmp_path / "resources" / "skills").mkdir(parents=True)
     (tmp_path / "resources" / "skills" / "universal_v1.md").write_text("UNIVERSAL SKILL", encoding="utf-8")
     (tmp_path / "resources" / "roles").mkdir(parents=True)
-    (tmp_path / "resources" / "roles" / "ci_default_v1.json").write_text(
+    (tmp_path / "resources" / "roles" / "ci_default_v2.json").write_text(
         json.dumps({"partner_config": {"model": "p", "reasoning_effort": "low"}, "judge_config": {"model": "j", "reasoning_effort": "low"}}),
         encoding="utf-8",
     )

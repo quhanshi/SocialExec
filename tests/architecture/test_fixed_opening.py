@@ -67,11 +67,11 @@ def test_matched_turns(arm):
     ws = DualWorkspace(study.si.workspace_mode(c.source_arm, "chat"))
     scope = ci.EpisodeScope("m", "ep", "manipulation", "skill", ws, None, None, extra_tools=c.tools,
                             chat_budget_policy=study.POLICY, chat_interface=c.interface,
-                            turn_local_notes=c.turn_local_notes, chat_output_cap=4096)
+                            turn_local_notes=c.turn_local_notes, chat_output_cap=study.POLICY.max_tokens_per_call)
     seen = []
 
     def model(model, system, history, tools=None, **kw):
-        assert kw["max_tokens"] == 4096
+        assert kw["max_tokens"] == study.MAX_TOKENS_PER_CALL
         names = [t["name"] for t in tools or []]
         assert names == {"skill": [], "reflection": ["private_reflect"]}.get(
             arm, ["private_list", "private_read", "private_write"])
@@ -101,6 +101,6 @@ def test_matched_turns(arm):
 @pytest.mark.skipif(not all((study.si.ROOT / "phase17/runs" / r).exists() for r in study.SOURCES),
                     reason="Local frozen opening sources unavailable")
 def test_frozen_openings_end_at_first_decision_without_model():
-    proc = subprocess.run([sys.executable, "-m", "socialrsi", "fixed-opening", "check"],
+    proc = subprocess.run([sys.executable, "-X", "utf8", "-m", "socialrsi", "fixed-opening", "check"],
                           text=True, encoding="utf-8", capture_output=True, check=True)
     assert json.loads(proc.stdout) == {"verified_branches": 132, "openings": 33, "api_calls": 0}

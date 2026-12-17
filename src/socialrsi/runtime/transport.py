@@ -87,6 +87,9 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
     """Historical raw-create shape plus classification and response headers."""
     started = time.perf_counter()
     model = kwargs.get("model","unknown")
+    # An accepted stream can already be billed. Only opt in to one fresh request
+    # for a network disconnect, never for malformed or incomplete model output.
+    retry_disconnect = os.environ.get("SOCIALEXEC_RETRY_STREAM_DISCONNECT") == "1"
     for attempt in range(1, max_retries+2):
         guard_paid_request()
         t0 = time.perf_counter()
@@ -126,9 +129,18 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
                            request_id=getattr(exc,"request_id",None) or headers.get("x-request-id"), elapsed_s=time.perf_counter()-t0)
         pulse("request_end")
         retry_after = retry_after_seconds(headers)
-        if kind not in ("retry","limit") or attempt > max_retries:
+        cause = exc.__cause__ if isinstance(exc, StreamInterruptedError) else exc
+        disconnected = (
+            retry_disconnect and kind == "stream_interrupted" and status == 200
+            and isinstance(cause, (openai.APIConnectionError, httpx.TransportError))
+            and getattr(exc, "usage", None) is None
+        )
+        if attempt > max_retries or (kind not in ("retry","limit") and not disconnected):
             break
         delay = min(backoff_cap, (1.5**(attempt-1))*backoff_base + random.uniform(0,jitter))
+        if disconnected:
+            retry_disconnect = False
+            delay = max(delay, min(5.0, backoff_cap))
         pulse("backoff",seconds=max(delay,retry_after or 0))
         await asyncio.sleep(max(delay, retry_after or 0))
     error = f"{type(exc).__name__}: {exc}"

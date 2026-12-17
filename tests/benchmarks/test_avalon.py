@@ -216,7 +216,11 @@ def test_belief_probe_isolated_and_optional() -> None:
     scripted = exp._make_scripted_model([ep_off, ep_on])
 
     rec_off, trace_off = exp.play(ep_off, scripted, skill="SKILL")
-    rec_on, trace_on = exp.play(ep_on, scripted, skill="SKILL")
+    def checked_call(*args, **kwargs):
+        assert kwargs["max_tokens"] == exp.POLICY.max_tokens_per_call
+        return scripted(*args, **kwargs)
+
+    rec_on, trace_on = exp.play(ep_on, checked_call, skill="SKILL")
 
     assert rec_off["belief_probe"] == {"status": "not_measured"}
     assert rec_on["belief_probe"]["status"] == "measured"

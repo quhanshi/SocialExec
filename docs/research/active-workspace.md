@@ -135,7 +135,7 @@ $cap = Read-Host "本批累计余额下降上限"
 uv run --no-sync python -X utf8 -m socialrsi active-workspace run --max-balance-drop $cap
 ```
 
-默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。输出位于 `runs/active_workspace/aw_chat_screen288_v4/`。
+默认初始并发 8、最大 24、Docker 4，可用 `--concurrency`、`--max-concurrency`、`--docker-concurrency` 调整。Flash 1214 输出位于 `runs/active_workspace/aw_chat_screen288_v4_1214/`。旧版 288 局保留在 `aw_chat_screen288_v4/`，复算使用 `active-workspace summary --legacy`。
 
 **首批放行条件**　前 32 局通过完整性检查后，程序将技术指标、各组事件计数和暂停原因写入 `pilot_check.json`。各项异常按己方行动轮计数，同一轮内多次截断只计一次。以下阈值是本次实验的工程保护设置，随运行清单冻结。
 

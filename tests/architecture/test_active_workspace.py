@@ -7,6 +7,7 @@ import pytest
 from socialrsi.experiments.active_workspace import ARMS, Study, base, read, summarize
 from socialrsi.agents.active_workspace import ACTION, CAPTURE
 from socialrsi.experiments import active_workspace, cli
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL
 from socialrsi.runtime.billing import BalanceReading
 
 
@@ -239,7 +240,7 @@ def simulate_episode(study, task, *, malformed=False):
 
     def call(model, system, messages, **kwargs):
         assert ("with plain text and no tool calls" in system) == direct
-        assert kwargs["max_tokens"] == 8192
+        assert kwargs["max_tokens"] == MAX_TOKENS_PER_CALL
         if not direct:
             if kwargs.get("tools"):
                 assert '"draft"' in system and '"public"' not in system
@@ -346,11 +347,14 @@ def test_validate_and_summarize(tmp_path):
     assert "U08" not in (tmp_path / "review_before.json").read_text()
 
 
-def test_v4_budget_is_local_and_shared_by_all_entry_points(monkeypatch):
+def test_v4_budget_is_shared_by_all_entry_points(monkeypatch):
     study = Study()
-    assert study.preview()["run_id"] == "aw_chat_screen288_v4"
-    assert study.preview()["max_tokens_per_call"] == 8192
-    assert base.DEFAULT_CHAT_POLICY.max_tokens_per_call == 4096
+    assert study.preview()["run_id"] == "aw_chat_screen288_v4_1214"
+    assert study.preview()["model"] == "deepseek-v4.1-flash-1214"
+    assert Study(legacy=True).preview()["run_id"] == "aw_chat_screen288_v4"
+    assert study.preview()["max_tokens_per_call"] == MAX_TOKENS_PER_CALL
+    assert base.DEFAULT_CHAT_POLICY.max_tokens_per_call == MAX_TOKENS_PER_CALL
+    assert base.DEFAULT_SANDBOX_POLICY.max_tokens_per_call == MAX_TOKENS_PER_CALL
     assert active_workspace.CHAT_POLICY.max_total_tokens_per_turn == 65536
     preview, check, execute = Mock(), Mock(), Mock(return_value={"state": "paused"})
     monkeypatch.setattr(base, "preview", preview)
@@ -381,7 +385,7 @@ def test_no_tool_phases_do_not_inherit_schemas_or_execute_calls():
     seen = []
     def call(model, system, messages, tools, **kw):
         seen.append(tools)
-        assert kw["max_tokens"] == 8192
+        assert kw["max_tokens"] == MAX_TOKENS_PER_CALL
         if len(seen) <= 4:
             assert "private_register_check" in {t["name"] for t in tools}
             out = {"tool_calls": [{"id": "t", "name": "private_list", "input": {}}]}

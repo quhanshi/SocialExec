@@ -12,7 +12,7 @@ from socialrsi.analysis.loader import (
     load_episode_report,
     load_manifest,
 )
-from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary
+from socialrsi.analysis.stats import paired_contingency, scenario_cluster_summary, workspace_action_totals
 from socialrsi.runtime.accounting import usage_report
 
 
@@ -120,6 +120,7 @@ def _arm_metrics(
 
     out = {
         "planned": expected_count,
+        **workspace_action_totals(group),
         "completed": completed,
         "denominator": denom,
         "successes": successes,
@@ -149,6 +150,7 @@ def paired_exec_comparisons(
     rows: list[dict[str, Any]],
     *,
     references: tuple[str, ...] = ("base", "skill", "notes"),
+    treatment: str = "exec",
     primary_metric: str = "pass",
     pair_key_fn: Callable[[dict[str, Any]], str],
     cluster_key_fn: Callable[[dict[str, Any]], str],
@@ -169,13 +171,13 @@ def paired_exec_comparisons(
         pair_outcomes: list[tuple[bool, bool]] = []
         cluster_diffs: dict[str, list[int]] = {}
         for pkey in pair_keys:
-            exec_row = by_pair_arm.get((pkey, "exec"))
+            exec_row = by_pair_arm.get((pkey, treatment))
             ref_row = by_pair_arm.get((pkey, ref))
             if exec_row is None or ref_row is None:
                 continue
             if opening_check_fn(exec_row) != opening_check_fn(ref_row):
                 raise BatchValidationError(
-                    f"Unmatched opening/seed between exec and {ref} for pair_key={pkey!r}"
+                    f"Unmatched opening/seed between {treatment} and {ref} for pair_key={pkey!r}"
                 )
             ev = exec_row.get(primary_metric)
             rv = ref_row.get(primary_metric)
@@ -186,14 +188,14 @@ def paired_exec_comparisons(
             cluster_diffs.setdefault(cluster_key_fn(exec_row), []).append(int(eb) - int(rb))
 
         if not pair_outcomes:
-            comparisons[f"exec_vs_{ref}"] = None
+            comparisons[f"{treatment}_vs_{ref}"] = None
             continue
         cont = paired_contingency(pair_outcomes)
         clust = scenario_cluster_summary(cluster_diffs, seed=seed, n_boot=2000)
-        comparisons[f"exec_vs_{ref}"] = {
+        comparisons[f"{treatment}_vs_{ref}"] = {
             "pairs": cont["pairs"],
             "clusters": clust["scenarios"],
-            "exec_only": cont["left_only"],
+            f"{treatment}_only": cont["left_only"],
             "ref_only": cont["right_only"],
             "ties": int(cont["both_pass"] or 0) + int(cont["both_fail"] or 0),
             "both_pass": cont["both_pass"],
@@ -267,6 +269,13 @@ def build_summary_report(
         cluster_key_fn=cluster_key_fn,
         opening_check_fn=opening_check_fn,
     ) if "exec" in expected_arms_set else {}
+    if "exec" in expected_arms_set:
+        for arm in manifest_arms:
+            if arm.startswith("exec_"):
+                paired.update(paired_exec_comparisons(
+                    rows, treatment=arm, references=("exec",), primary_metric=primary_metric,
+                    pair_key_fn=pair_key_fn, cluster_key_fn=cluster_key_fn, opening_check_fn=opening_check_fn,
+                ))
 
     parse_failure_episodes = [r["record_key"] for r in rows if r.get("parse_failed")]
     no_opp_episodes = [r["record_key"] for r in rows if r.get("no_action_opportunity")]

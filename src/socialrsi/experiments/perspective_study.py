@@ -30,6 +30,7 @@ from socialrsi.analysis.perspective_study import summarize_perspective_study
 from socialrsi.core.models import BudgetPolicy, WorkspaceLimits
 from socialrsi.experiments import opening_study as shared_opening
 from socialrsi.experiments import social_interaction as si
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL
 from socialrsi.workspace.python_consult_bridge import execute_bridged_python
 
 STUDY = "workspace/perspective_simulation_v1"
@@ -40,7 +41,7 @@ ALL_ARMS = ARMS + DIAGNOSTIC_ARMS
 SOURCES = ("p17_next408_v1", "p17_social60_s12_v1")
 OPENINGS_SHA256 = "c2c8376d9f789e543f594584998b5116b98a6e3abe2cf8991f0fdeaa5757c970"
 SHUFFLE_SEED = 1701
-DEFAULT_RUN_ID = "perspective_b240_v1"
+DEFAULT_RUN_ID = "perspective_b240_v1_1214"
 
 POLICY = BudgetPolicy(
     protocol_version="strict_forced_first_v1",
@@ -49,7 +50,7 @@ POLICY = BudgetPolicy(
     max_tool_calls_per_turn=8,
     max_subcalls_per_turn=1,
     reserve_public_closing=True,
-    max_tokens_per_call=8192,
+    max_tokens_per_call=MAX_TOKENS_PER_CALL,
     max_total_tokens_per_turn=65536,
 )
 

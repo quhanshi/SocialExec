@@ -17,8 +17,8 @@ Implements the Chapter 5 external comparison methods from `docs/reports/socialex
 
 ### Unified Strict Budget Ceilings
 
-- **CI Chat (`DEFAULT_CHAT_POLICY`, `strict_tool_v2`)**: `max_private_steps_per_turn=6`, `max_model_calls_per_turn=6`, `max_tool_calls_per_turn=12`, `max_subcalls_per_turn=2`, `max_tokens_per_call=4096`, `max_total_tokens_per_turn=65536`, `reserve_public_closing=True`.
-- **CI Sandbox (`DEFAULT_SANDBOX_POLICY`, `strict_tool_v2`)**: `max_private_steps_per_turn=12`, `max_model_calls_per_turn=14`, `max_tool_calls_per_turn=24`, `max_subcalls_per_turn=4`, `max_tokens_per_call=4096`, `max_total_tokens_per_turn=131072`, `reserve_public_closing=True`.
+- **CI Chat (`DEFAULT_CHAT_POLICY`, `strict_tool_v2`)**: `max_private_steps_per_turn=6`, `max_model_calls_per_turn=6`, `max_tool_calls_per_turn=12`, `max_subcalls_per_turn=2`, `max_tokens_per_call=8192`, `max_total_tokens_per_turn=65536`, `reserve_public_closing=True`.
+- **CI Sandbox (`DEFAULT_SANDBOX_POLICY`, `strict_tool_v2`)**: `max_private_steps_per_turn=12`, `max_model_calls_per_turn=14`, `max_tool_calls_per_turn=24`, `max_subcalls_per_turn=4`, `max_tokens_per_call=8192`, `max_total_tokens_per_turn=131072`, `reserve_public_closing=True`.
 
 ## Commands
 
@@ -44,8 +44,8 @@ $pilot = @(
 uv run --no-sync python -X utf8 -m socialrsi baselines check-openings @pilot
 if ($LASTEXITCODE -ne 0) { throw "Opening replay failed" }
 # Paid pilot. Repeat this command with identical arguments to resume.
-uv run --no-sync python -X utf8 -m socialrsi baselines run @pilot --fixed-openings --run-id pilot_ext_24_v3 --max-balance-drop 2
-uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_ext_24_v3
+uv run --no-sync python -X utf8 -m socialrsi baselines run @pilot --fixed-openings --run-id pilot_ext_24_v3_1214 --max-balance-drop 2
+uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_ext_24_v3_1214
 ```
 
 VoI recommendation rates use valid decisions. Fallback rates use all turns. Means use the reported counts of valid decisions with a numeric value for the respective field. A missing mean or recommendation rate indicates no eligible observations. Inspection adoption requires a successful call with the recommended name and arguments. Free-form recommendations require offline review. Python counts track dispatched execution attempts, including failed attempts.
@@ -63,14 +63,14 @@ $voi = @(
 )
 uv run --no-sync python -X utf8 -m socialrsi baselines check-openings @voi
 if ($LASTEXITCODE -ne 0) { throw "Opening replay failed" }
-uv run --no-sync python -X utf8 -m socialrsi baselines run @voi --fixed-openings --run-id pilot_voi_6_v22 --max-balance-drop 1
-uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_voi_6_v22
+uv run --no-sync python -X utf8 -m socialrsi baselines run @voi --fixed-openings --run-id pilot_voi_6_v22_1214 --max-balance-drop 1
+uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id pilot_voi_6_v22_1214
 ```
 
 VoI v2.2 quotes the scenario as data during private modeling. Each backend may rebuild an invalid or truncated model once from the original observations within the same turn budget. Every request counts toward the method totals. Review these fields under `process_metrics[arm]`.
 
 - `voi.first_failure_reasons` separates non-JSON replies, malformed JSON, truncation and schema errors before retry. `retry_turns` counts dispatched retries and `retry_recovered_turns` counts those that produced a validated model. A later evaluation can still fail. `fallback_reasons` counts the final failure once per turn.
-- `truncated_calls` includes all recorded method calls that stopped at the output limit, including retries. The per-call ceiling remains 4,096 tokens.
+- `truncated_calls` includes all recorded method calls that stopped at the output limit, including retries. The per-call ceiling comes from [configs/workspace.yaml](../../../configs/workspace.yaml).
 - `codeact.step_kinds` separates direct environment calls (`action_only`), successful steps containing arithmetic, comparisons, comprehensions or common aggregation calls (`computation`), `other` and `failed`. This static estimate cannot prove that a computed value affected the public action. Older episode summaries lack these classifications.
 
 ### 3. Formal Full Runs (`social60` Chat w/ Fixed Openings + `social60` Sandbox)
@@ -79,12 +79,12 @@ VoI v2.2 quotes the scenario as data during private modeling. Each backend may r
 # Pure Chat (57 scenarios x 3 seeds x 8 arms = 1,368 episodes, unified frozen Base openings)
 uv run --no-sync python -X utf8 -m socialrsi baselines preview --stage social60 --environment chat --fixed-openings --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2
 uv run --no-sync python -X utf8 -m socialrsi baselines check-openings --stage social60 --environment chat --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2
-uv run --no-sync python -X utf8 -m socialrsi baselines run --stage social60 --environment chat --fixed-openings --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2 --run-id formal_chat_8arms_v1 --max-balance-drop 25
+uv run --no-sync python -X utf8 -m socialrsi baselines run --stage social60 --environment chat --fixed-openings --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2 --run-id formal_chat_8arms_v1_1214 --max-balance-drop 25
 
 # Native Sandbox (3 scenarios x 3 seeds x 8 arms = 72 episodes, live environment)
 uv run --no-sync python -X utf8 -m socialrsi baselines preview --stage social60 --environment sandbox --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2
-uv run --no-sync python -X utf8 -m socialrsi baselines run --stage social60 --environment sandbox --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2 --run-id formal_sandbox_8arms_v1 --max-balance-drop 10
+uv run --no-sync python -X utf8 -m socialrsi baselines run --stage social60 --environment sandbox --arms base skill notes exec self_refine codeact voi_text voi_exec --seeds 0 1 2 --run-id formal_sandbox_8arms_v1_1214 --max-balance-drop 10
 
 # Offline Summary (reports vs_base, vs_skill, vs_notes, vs_exec)
-uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id formal_chat_8arms_v1
+uv run --no-sync python -X utf8 -m socialrsi baselines summary --run-id formal_chat_8arms_v1_1214
 ```

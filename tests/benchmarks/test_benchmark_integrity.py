@@ -10,7 +10,19 @@ from socialrsi.adapters.models import tool_chat
 from socialrsi.analysis.loader import BatchValidationError, EpisodeConflictError
 from socialrsi.env import ModelCredentials
 from socialrsi.experiments import avalon, hiddenbench, ncp_exploretom
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL, load_output_limit
 from socialrsi.runtime import transport
+
+
+def test_workspace_output_limit(tmp_path):
+    for experiment in (avalon, hiddenbench, ncp_exploretom):
+        assert experiment.POLICY.max_tokens_per_call == MAX_TOKENS_PER_CALL
+    path = tmp_path / "workspace.yaml"
+    path.write_text("max_tokens_per_call: 3210")
+    assert load_output_limit(path) == 3210
+    path.write_text("max_tokens_per_call: 0")
+    with pytest.raises(ValueError, match="max_tokens_per_call"):
+        load_output_limit(path)
 
 
 @pytest.mark.parametrize("stream", [True, False])

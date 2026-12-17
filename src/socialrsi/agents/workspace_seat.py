@@ -1,4 +1,4 @@
-"""Shared four-arm seat agent for non-CI interactive benchmarks (NCP-ExploreToM & AvalonBench)."""
+"""Shared seat agent for NCP-ExploreToM and AvalonBench."""
 from __future__ import annotations
 
 import hashlib
@@ -11,11 +11,13 @@ from socialrsi.adapters.benchmarks.ci.dual_workspace import (
     tools_for,
 )
 from socialrsi.agents.tool_loop import run_private_chat_turn
+from socialrsi.agents.workspace_actions import ACTION_ARMS, ACTION_NOTE, EXEC_ARMS, WorkspaceActions, action_tools
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import activity, normalize_usage, pulse
 from socialrsi.workspace.errors import SandboxInfrastructureError
 
 FOUR_ARMS: tuple[str, ...] = ("base", "skill", "notes", "exec")
+SUPPORTED_ARMS = (*FOUR_ARMS, *ACTION_ARMS)
 
 NOTES_INTERFACE_PROMPT = (
     "Optional private workspace: private_list, private_read, and private_write maintain "
@@ -33,12 +35,12 @@ EXEC_PYTHON_INTERFACE_PROMPT = (
 
 def private_interface_note(arm: str, *, max_private_steps: int) -> str:
     """Return benchmark-agnostic private workspace instructions for the given arm."""
-    if arm not in FOUR_ARMS:
-        raise ValueError(f"Unknown four-arm condition {arm!r}")
+    if arm not in SUPPORTED_ARMS:
+        raise ValueError(f"Unknown workspace condition {arm!r}")
     if arm in {"base", "skill"}:
         return ""
     note = NOTES_INTERFACE_PROMPT
-    if arm == "exec":
+    if arm in EXEC_ARMS:
         note += EXEC_PYTHON_INTERFACE_PROMPT
     return (
         f"{note} Up to {max_private_steps} private tool steps are available this turn. "
@@ -49,23 +51,25 @@ def private_interface_note(arm: str, *, max_private_steps: int) -> str:
 
 def arm_capability_spec(arm: str, *, skill_sha256: str, max_private_steps: int) -> dict[str, Any]:
     """Return sanitized capability & prompt-assembly metadata for manifest freezing."""
-    if arm not in FOUR_ARMS:
-        raise ValueError(f"Unknown four-arm condition {arm!r}")
-    mode = {"notes": "chat_notes", "exec": "chat_exec"}.get(arm, "none")
+    if arm not in SUPPORTED_ARMS:
+        raise ValueError(f"Unknown workspace condition {arm!r}")
+    mode = "chat_exec" if arm in EXEC_ARMS else "chat_notes" if arm == "notes" else "none"
     note = private_interface_note(arm, max_private_steps=max_private_steps)
+    if arm in ACTION_ARMS:
+        note += "\n" + ACTION_NOTE
     return {
         "arm": arm,
-        "skill_enabled": arm in {"skill", "notes", "exec"},
-        "skill_sha256": skill_sha256 if arm in {"skill", "notes", "exec"} else None,
+        "skill_enabled": arm != "base",
+        "skill_sha256": skill_sha256 if arm != "base" else None,
         "workspace_mode": mode,
-        "tools": [t["name"] for t in tools_for(mode)],
+        "tools": [t["name"] for t in (*tools_for(mode), *action_tools(arm))],
         "private_interface_note_sha256": hashlib.sha256(note.encode("utf-8")).hexdigest() if note else None,
         "private_interface_note": note or None,
     }
 
 
 class WorkspaceSeatAgent:
-    """Apply one of the four SocialExec arms (base/skill/notes/exec) to an evaluated seat."""
+    """Apply a SocialExec condition to an evaluated seat."""
 
     def __init__(
         self,
@@ -82,8 +86,8 @@ class WorkspaceSeatAgent:
         event_sink: Callable[[dict[str, Any]], None] | None = None,
         call_kwargs: dict[str, Any] | None = None,
     ) -> None:
-        if arm not in FOUR_ARMS:
-            raise ValueError(f"Unknown four-arm condition {arm!r}")
+        if arm not in SUPPORTED_ARMS:
+            raise ValueError(f"Unknown workspace condition {arm!r}")
         self.arm = arm
         self.seat_name = seat_name
         self.call_model = call_model
@@ -94,13 +98,14 @@ class WorkspaceSeatAgent:
         if reasoning_effort is not None:
             self.call_kwargs["reasoning_effort"] = reasoning_effort
 
-        self.skill = skill if arm in {"skill", "notes", "exec"} else ""
-        mode = {"notes": "chat_notes", "exec": "chat_exec"}.get(arm)
+        self.skill = skill if arm != "base" else ""
+        mode = "chat_exec" if arm in EXEC_ARMS else "chat_notes" if arm == "notes" else None
         self.workspace = (
             DualWorkspace(mode, image=image or DEFAULT_DUAL_LIMITS.docker_image, semaphore=semaphore)
             if mode
             else None
         )
+        self.actions = WorkspaceActions(self.workspace, arm) if arm in ACTION_ARMS else None
         self.turn_records: list[dict[str, Any]] = []
         self.probe_records: list[dict[str, Any]] = []
 
@@ -187,7 +192,8 @@ class WorkspaceSeatAgent:
                 self.event_sink({**event, "seat": self.seat_name, "phase": phase})
 
         t0 = time.perf_counter()
-        outcome = run_private_chat_turn(
+        runner = self.actions if workspace is not None and self.actions else run_private_chat_turn
+        outcome = runner(
             call_model=wrapped_call,
             model=self.model,
             system=composed_system,
@@ -230,12 +236,11 @@ class WorkspaceSeatAgent:
         system: str,
         messages: Sequence[dict[str, Any]],
         tag: str | None = None,
-        max_tokens: int | None = 512,
     ) -> tuple[str, dict[str, Any]]:
         """Run one isolated read-only probe call without workspace tools or history writeback."""
         opts = dict(self.call_kwargs)
-        if max_tokens is not None:
-            opts["max_tokens"] = max_tokens
+        if self.budget_policy.max_tokens_per_call is not None:
+            opts["max_tokens"] = self.budget_policy.max_tokens_per_call
         if tag:
             opts["tag"] = tag
         t0 = time.perf_counter()

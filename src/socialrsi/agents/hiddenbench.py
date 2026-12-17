@@ -10,6 +10,7 @@ from socialrsi.adapters.benchmarks.ci.dual_workspace import (
     tools_for,
 )
 from socialrsi.agents.tool_loop import run_private_chat_turn
+from socialrsi.agents.workspace_actions import ACTION_ARMS, EXEC_ARMS, WorkspaceActions
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import activity, pulse
 from socialrsi.workspace.errors import SandboxInfrastructureError
@@ -33,10 +34,11 @@ class HiddenBenchAgent:
         event_sink: Callable[[dict[str, Any]], None] | None = None,
         call_kwargs: dict[str, Any] | None = None,
     ) -> None:
-        if arm not in {"base", "skill", "notes", "exec", "structured_single", "structured_all"}:
+        if arm not in {"base", "skill", "notes", *EXEC_ARMS, "structured_single", "structured_all"}:
             raise ValueError(f"Unknown HiddenBench arm {arm!r}")
 
         self.focus_seat = focus_seat
+        self.discussion_reminder = ""
         self.call_model = call_model
         self.model = model
         self.budget_policy = budget_policy
@@ -45,12 +47,13 @@ class HiddenBenchAgent:
         if reasoning_effort is not None:
             self.call_kwargs["reasoning_effort"] = reasoning_effort
 
-        self.skill = skill if arm in {"skill", "notes", "exec"} else ""
-        mode = {"notes": "chat_notes", "exec": "chat_exec"}.get(arm)
+        self.skill = skill if arm in {"skill", "notes", *EXEC_ARMS} else ""
+        mode = "chat_exec" if arm in EXEC_ARMS else "chat_notes" if arm == "notes" else None
         self.workspace = (
             DualWorkspace(mode, image=image or DEFAULT_DUAL_LIMITS.docker_image, semaphore=semaphore)
             if mode else None
         )
+        self.actions = WorkspaceActions(self.workspace, arm) if arm in ACTION_ARMS else None
         self.turn_records: list[dict[str, Any]] = []
 
     def respond(
@@ -62,6 +65,7 @@ class HiddenBenchAgent:
         max_rounds: int,
         system: str,
         messages: Sequence[dict[str, Any]],
+        retry: bool = False,
     ) -> str:
         """Return the seat's final text while keeping workspace traffic in its turn."""
         evaluated = seat == self.focus_seat
@@ -90,6 +94,8 @@ class HiddenBenchAgent:
                 "Send it without any tool calls. Text accompanying tool calls stays private."
             )
 
+        if evaluated and phase == "discussion" and self.discussion_reminder:
+            system = system.rstrip() + "\n\n" + self.discussion_reminder
         python_exec_calls = 0
 
         def dispatch_tool(name: str, args: dict[str, Any]) -> str:
@@ -127,7 +133,10 @@ class HiddenBenchAgent:
             if self.event_sink is not None:
                 self.event_sink({**event, "seat": seat, "phase": phase})
 
-        outcome = run_private_chat_turn(
+        actions = self.actions if workspace is not None else None
+        runner = actions or run_private_chat_turn
+        outcome = runner(
+            **({"activate": not retry} if actions else {}),
             call_model=call_model,
             model=self.model,
             system=system,

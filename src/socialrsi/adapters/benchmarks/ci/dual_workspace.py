@@ -275,6 +275,7 @@ class DualWorkspace:
     semaphore: Any = None
     limits: WorkspaceLimits | None = None
     _private_store: EpisodeWorkspaceStore = field(init=False, repr=False)
+    turn_input: bytes | None = field(default=None, init=False, repr=False)
     imported: dict[str, bytes] = field(default_factory=dict)
     selected: set[str] = field(default_factory=set)
     staged: dict[str, StagedFile] = field(default_factory=dict)
@@ -453,6 +454,8 @@ class DualWorkspace:
     def _list(self, prefix="", offset=0):
         if not isinstance(prefix, str) or not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
             raise ValueError("Invalid prefix or offset")
+        if self.mode in ("chat_notes", "chat_exec") and prefix and not prefix.startswith("private/"):
+            prefix = "private/" + prefix
         files = {
             **{"task/" + k: v for k, v in self.imported.items()},
             **{"private/" + k: v for k, v in self.private.items()},
@@ -483,6 +486,8 @@ class DualWorkspace:
 
     def _read(self, path, offset=0):
         path = safe_path(path)
+        if self.mode in ("chat_notes", "chat_exec") and not path.startswith("private/"):
+            path = "private/" + path
         if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
             raise ValueError("Expected nonnegative offset")
         if path == OBSERVATION_FILE and self.observations is not None:
@@ -519,6 +524,8 @@ class DualWorkspace:
         self._private_store.validate_files_map(files)
 
     def _write(self, path, content):
+        if self.mode in ("chat_notes", "chat_exec"):
+            path = safe_path(path).removeprefix("private/")
         self._private_store.begin_round(self.round_no)
         rel, data, version = self._private_store.write_strict(path, content)
         self._event("write", path=rel, sha256=version)
@@ -706,6 +713,8 @@ class DualWorkspace:
             raise ValueError("Invalid inline code")
         if script_path is not None:
             script_path = safe_path(script_path)
+            if self.mode == "chat_exec":
+                script_path = script_path.removeprefix("private/")
             if script_path not in self.private or not script_path.endswith(".py"):
                 raise ValueError("Script must be a saved private Python file")
         if self.mode != "chat_exec":
@@ -719,6 +728,8 @@ class DualWorkspace:
                 {"revision": self.revision, "files": {k: digest(v) for k, v in self.imported.items()}}
             ).encode("utf-8"),
         }
+        if self.turn_input is not None:
+            payload["turn.json"] = self.turn_input
         if self.observations is not None:
             payload[OBSERVATION_FILE] = self._observation_payload()
         self._event(

@@ -134,11 +134,13 @@ class Opening:
 class OpeningReplay:
     """One fresh instance per attempt. No reference to the original transcript or later turns."""
 
-    def __init__(self, opening: Opening, addendum: str):
+    def __init__(self, opening: Opening, addendum: str, *, announcement: str = ""):
         self.opening = opening
         self.addendum = addendum
         self.sha256 = opening.sha256
         self.live = False
+        self.event = (dict(round=1, seat="Shared record", kind="event", text=announcement)
+                      if announcement else None)
 
     def before_turn(self, seat: dict[str, Any], round_no: int, history: list[dict[str, Any]], system: str) -> str | None:
         expected = self.opening
@@ -172,7 +174,24 @@ class OpeningReplay:
         self.live = True
         return None
 
+    def publish(self, history, messages):
+        """Add a public update after the frozen prefix, including in the already rendered first prompt."""
+        from collab_intel.harness.episode import channel_text
+
+        first, = messages
+        prefix = f"Team channel so far:\n\n{channel_text(history)}\n\n"
+        if not self.live or not first["content"].startswith(prefix) or len(history) != len(self.opening.prefix):
+            raise ValueError("Unexpected channel at the intervention boundary")
+        history.append(dict(self.event))
+        first["content"] = f"Team channel so far:\n\n{channel_text(history)}\n\n" + first["content"][len(prefix):]
+
     def verify(self, transcript: dict[str, Any]) -> None:
+        if self.event:
+            messages = transcript["messages"]
+            pos = len(self.opening.prefix)
+            if messages[pos] != self.event or messages.count(self.event) != 1:
+                raise ValueError("Expected exactly one public update at the first decision")
+            transcript = {**transcript, "messages": messages[:pos] + messages[pos + 1:]}
         actual = Opening.extract(transcript)
         expected_addendum = str(self.addendum or "").strip()
         actual_addendum = str(transcript.get("evaluated_addendum") or "").strip()

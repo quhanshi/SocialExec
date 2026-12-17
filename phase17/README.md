@@ -183,7 +183,7 @@ The private Docker readiness check now accepts the immutable image ID using dock
 
 The common controller defaults to streamed OpenAI-compatible requests for both async SocialExec and sync CI calls inside a run. Request fields remain unchanged except stream and stream_options.include_usage. Completed responses preserve reasoning, tool calls and provider usage.cost. Missing usage/cost remains unknown; incomplete accepted streams are journaled as failed, not replayed automatically. The transport mode is frozen in the manifest. To disable streaming for a new run, set SOCIALEXEC_STREAM=0 before launching. The separate paid probe makes two small calls with no retry:
 
-    uv run --no-sync python -m socialrsi.runtime.stream_probe --model deepseek-v4.1-flash-1017
+    uv run --no-sync python -m socialrsi.runtime.stream_probe --model deepseek-v4.1-flash-1214
 
 The TUI uses Rich if available (already transitive in the current environment), otherwise plain terminal progress. It displays actual active scenario, role, WAIT_CHUNK / STREAM / WAIT_REPLY / BACKOFF / Python and Docker activity, completed output throughput (not estimated live generation speed), and the current account balance/drawdown cap. SOCIALEXEC_WARN_SECONDS and SOCIALEXEC_STALL_SECONDS default to 30 and 120; silence is only a suspicion, not proof of a stalled model. Ctrl+C requests graceful drain, including repeated presses; no forced os._exit. progress.json also contains active_status. All older run IDs retain their original frozen manifests; use a new run ID for v2.
 

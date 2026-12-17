@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SocialExec 研究地图 · 可执行工作区能否改善合作？</title>
+<title>SocialExec 研究地图 · 可执行工作区能改善多轮合作吗？</title>
 <style>
 :root{--ink:#143c38;--muted:#49645f;--paper:#fbfaf4;--line:#cbd8d0;--green:#006b59;--warm:#a94222;--mint:#e2f1e9;--nav:66px}
 *{box-sizing:border-box}
@@ -217,6 +217,101 @@ body{font-size:13pt}
   #evidence .page,#test .page,#tasks .page{gap:4.2mm}
   #dimensions tr{break-inside:avoid}
 }
+/* Method walkthrough and comparison tables */
+#method .page{gap:16px;padding:24px 0}
+#method h2{font-size:clamp(29px,3.25vw,49px)}
+.tools,.mode,.zoom{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.tools{justify-content:space-between;font-size:15px}
+.tools button{padding:5px 11px;min-height:36px}
+.zoom output{min-width:3em;text-align:center}
+#board{overflow:auto;max-height:62svh;border:1px solid var(--line);border-radius:10px;background:radial-gradient(#c8d8ce .8px,transparent 1px) 0 0/16px 16px,#f2f6ef}
+#board.enlarged{cursor:grab;user-select:none}
+#board.dragging,#board.dragging button{cursor:grabbing}
+#flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2.9em 1.95em;padding:1.2em;font-size:clamp(14px,1.18vw,17px)}
+#flow button{position:relative;text-align:left;border-radius:7px;padding:.7em .86em;background:var(--paper);line-height:1.45}
+#flow button:nth-child(n+2):nth-child(-n+4){background:var(--mint);border-color:#8fbcaf}
+#flow button:nth-child(8){background:#fff4dc;border:1px dashed #a97420}
+#flow button:is(:hover,[aria-pressed=true]){box-shadow:0 0 0 2px var(--green)}
+#flow button[aria-pressed=true]{background:var(--ink);color:white}
+#flow b,#flow span{display:block}
+#flow b{font-size:1.17em;margin:.16em 0}
+#flow small{font-weight:bold;letter-spacing:.04em}
+#flow span{font-size:.92em}
+#flow [aria-pressed=true] small{color:#bfe8d6}
+#flow button:nth-child(5){grid-area:2/4}
+#flow button:nth-child(6){grid-area:2/3}
+#flow button:nth-child(7){grid-area:2/2}
+#flow button:nth-child(8){grid-area:2/1}
+#flow button:not(:last-child)::after,#flow button:nth-child(6)::before{position:absolute;color:var(--green);text-align:center;pointer-events:none}
+#flow button:not(:last-child)::after{content:"→";top:50%;left:100%;transform:translateY(-50%);font:bold 1.28em/1 sans-serif;width:1.53em}
+#flow button:nth-child(n+5):nth-child(-n+7)::after{content:"←";left:auto;right:100%}
+#flow button:nth-child(4)::after{content:"↓";top:100%;left:0;width:100%;line-height:2.26em;transform:none}
+#flow button:nth-child(6)::before{content:"↖  继续合作，回到 02";bottom:100%;left:-32%;width:124%;line-height:3.4em;font-size:.85em;font-weight:bold}
+#walk{display:flex;align-items:center;gap:16px;font-size:.91em;min-height:4.5em}
+#walk strong{flex-shrink:0;color:var(--green)}
+.routes{display:grid;grid-template-columns:repeat(3,1fr);gap:1em;font-size:.87em}
+.routes a{border-top:2px solid currentColor;padding-top:.5em;text-decoration:none}
+.routes a:hover b{text-decoration:underline}
+.routes span{display:block;color:var(--ink)}
+.routes a:nth-child(2){color:#306984}
+.routes a:last-child{color:var(--ink)}
+.results table{font-size:.88em}
+.results td,.results th{padding:.37em .46em}
+.results .split{gap:3%}
+.results .split>.wide{flex:1.4}
+.results .panel{font-size:.91em}
+.results .aside{font-size:.92em}
+.results .lead{max-width:none}
+#future .steps>div:nth-child(2){border-color:#ae7c21}
+#future .steps>div:nth-child(2) small{color:#855706}
+@media screen and (min-width:801px) and (max-width:1100px){
+ nav a{padding:4px;font-size:13px}
+ .controls button{padding:4px 7px}
+}
+@media screen and (max-width:800px){
+ .bar{grid-template-columns:minmax(0,1fr) auto}
+ nav{gap:10px}
+ .results .split,.split{grid-template-columns:minmax(0,1fr);gap:16px}
+ .results td,.results th{padding:.36em .14em}
+ .results table{font-size:clamp(12px,3.45vw,16px)}
+ #flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:1.7em 1.6em;padding:.7em}
+ #flow button{padding:.55em}
+ #flow button:nth-child(3){grid-area:2/2}
+ #flow button:nth-child(4){grid-area:2/1}
+ #flow button:nth-child(5){grid-area:3/1}
+ #flow button:nth-child(6){grid-area:3/2}
+ #flow button:nth-child(7){grid-area:4/2}
+ #flow button:nth-child(8){grid-area:4/1}
+ #flow button:nth-child(6)::before{display:none}
+ #flow button:not(:last-child)::after{font-size:1.08em}
+ #flow button:nth-child(3)::after{content:"←";left:auto;right:100%}
+ #flow button:nth-child(5):not(:last-child)::after{content:"→";left:100%;right:auto}
+ #flow button:nth-child(even):not(:last-child)::after{content:"↓";top:100%;left:0;width:100%;line-height:1.6em;transform:none}
+ #board:not(.enlarged){max-height:none}
+ #walk{display:block}
+ .routes{grid-template-columns:1fr;gap:.6em}
+ .tools{font-size:14px}
+ .tools button{padding:4px 8px}
+}
+@media screen and (max-width:500px){
+ :root{--nav:116px}
+ nav{display:grid;grid-template-columns:repeat(5,1fr);gap:0;text-align:center}
+ nav a{padding:4px 0}
+ #method .lead{font-size:16px}
+ #method .page{gap:12px;padding:16px 0}
+ #flow button{padding:.45em}
+ #flow b{font-size:1.06em}
+ #flow span{font-size:.86em}
+}
+@media print{
+ #board{max-height:none;overflow:visible}
+ #flow{width:100%!important;font-size:11pt!important}
+ #flow button[aria-pressed=true]{box-shadow:none}
+ .page,#method .page{padding:2mm 0;gap:4mm}
+ .results .page,#future .page{font-size:12pt}
+ .routes a{text-decoration:none}
+ #method h2{font-size:26pt}
+}
 </style>
 </head>
 <body id="top">
@@ -224,7 +319,7 @@ body{font-size:13pt}
 <div class="bar">
 <a class="brand" href="#overview">Social<i>Exec</i></a>
 <nav aria-label="研究地图">
-<a href="#overview" aria-current="location">案例</a><a href="#workspace">工作区</a><a href="#evidence">成绩</a><a href="#tasks">轨迹</a><a href="#test">模拟</a><a href="#future">下一步</a><a href="#sources">资料</a>
+<a href="#overview" aria-current="location">问题</a><a href="#workspace">工作区</a><a href="#method">方法图</a><a href="#evidence">主对照</a><a href="#tasks">笔记</a><a href="#formal">开场</a><a href="#test">模拟</a><a href="#active">复核</a><a href="#future">取舍</a><a href="#sources">资料</a>
 </nav>
 <div class="controls js"><button id="back" aria-label="上一节" title="上一节（方向键左）">←</button><button id="next" aria-label="下一节" title="下一节（方向键右）">→</button><button id="print">打印</button></div>
 </div>
@@ -232,21 +327,21 @@ body{font-size:13pt}
 <main>
 <section id="overview">
 <div class="page">
-<div class="eyebrow">01 / 06　SocialExec 研究地图 <span>文件名沿用旧称 SocialRSI，目前暂缓递归自我改进（RSI）　·　2026.12.14</span></div>
+<div class="eyebrow">01 / 09　SocialExec 研究地图 <span>核心研究问题　·　多轮协作与社会推理</span></div>
 <div>
-<h1>有了可执行工作区，模型能更好地合作吗？</h1>
-<p class="lead">工作区让智能体把线索留到下一轮，还能运行程序验证想法。以下三个案例均为实验记录的中文意译。前两个来自 Exec 组，第三个来自后续的换位模拟实验。</p>
+<h1>可执行工作区能改善多轮合作吗？</h1>
+<p class="lead">当队友掌握不同信息、彼此的顾虑又在变化时，模型能否借助私有笔记和程序验证，<strong>把发现的线索用在下一次提问、决策或交付中</strong>？相比只给策略提示，工作区在什么情况下能帮团队完成任务？其中有多少收益来自执行程序？</p>
 </div>
 <div class="cases">
 <article>
-<small>01　Exec · 核实需求</small>
+<small>01　核实需求</small>
 <h3>测试过了，还要问吗？</h3>
 <p>三角形面积函数通过了示例测试。队友说，客户在后半段讲的是界面要求。</p>
 <p>模型追问后才知道，无效输入要返回 −1。它改了代码，用 Python 补测，最终交付通过。</p>
 <button class="js" data-case="triangle">通过 · 查看过程 ↗</button>
 </article>
 <article>
-<small>02　Exec · 验算条件</small>
+<small>02　验算条件</small>
 <h3>程序也算出 196，就对了吗？</h3>
 <p>队友整理一道排队人数题，顺手删掉了“故事背景”。模型用 Python 验算，和队友答案一致。</p>
 <p>团队交了错误答案。那段背景还藏着一个条件，补上后答案是 184。</p>
@@ -260,12 +355,12 @@ body{font-size:13pt}
 <button class="js" data-case="jordan">队友退出 · 查看过程 ↗</button>
 </article>
 </div>
-<div class="aside"><b>共同的问题</b><p>模型能不能先找到值得核实的事，再把工作区里的发现用到下一次提问、发言或提交中？</p></div>
+<div class="aside"><b>为什么看多轮？</b><p>早期静态题中，简短提示就能缩小部分差距。到了多轮谈判，模型仍会偏离原计划。因此我们把观察范围扩展到整段合作，追踪一次判断怎样影响后续行动和队友的回应。</p></div>
 </div>
 </section>
 <section id="workspace" aria-labelledby="workspace-title">
 <div class="page">
-<div class="eyebrow">02 / 06　研究对象 <span>SocialExec　·　功能与边界</span></div>
+<div class="eyebrow">02 / 09　研究设计 <span>区分任务原有权限与新增能力</span></div>
 <div>
 <h2 id="workspace-title">什么是可执行工作区？</h2>
 <p class="lead">可执行工作区是智能体在一局任务中使用的<strong>私有空间，能跨轮保存文件，也能执行代码</strong>。笔记和试算结果不会自动发给队友。要核实题干，模型仍得在对话中开口问。</p>
@@ -287,12 +382,75 @@ body{font-size:13pt}
 <p class="small"><code>deepseek-v4.1-flash-1017</code><br>案例 03 的两次评判针对同一条首轮发言。整局是否通过，按 CI 的场景规则判定。</p>
 </div>
 </div>
-<div class="aside"><b>实验怎么拆</b><p>Notes 组只增加跨轮记录。Exec 保留笔记，再加执行验证，沙箱任务另有同步与发布。换位模拟是实验 B 单独测试的扩展。</p></div>
+<div class="aside"><b>实验怎么拆</b><p>Base 保留原生界面，Skill 增加固定策略，Notes 再加私有笔记，Exec 再开放 Python。比较 Exec 和 Skill 看整套工作区的收益，比较 Exec 和 Notes 看执行能力的增量。</p></div>
+</div>
+</section>
+<section id="method">
+<div class="page">
+<div class="eyebrow">03 / 09　研究方法 <span>一轮协作如何发生　·　整局结束后如何评价</span></div>
+<div>
+<h2>从私下核实到公开行动，哪一步改变了合作？</h2>
+<p class="lead">先比较团队能否完成任务，再沿对话回看模型当时知道什么、实际做了什么、队友如何回应。图中私有步骤按实验条件开放，模型可以跳过或反复核实。</p>
+</div>
+<div class="tools js">
+<div class="mode" role="group" aria-label="讲解内容">
+<button aria-pressed="true">方法</button><button aria-pressed="false">球衣题</button><button aria-pressed="false">书页题</button>
+<button id="play">▶ 逐步播放</button>
+</div>
+<div class="zoom">
+<small>点节点看解释，放大后可拖动</small>
+<button id="minus" aria-label="缩小">−</button><output id="ratio">100%</output><button id="plus" aria-label="放大">＋</button><button id="fit">复位</button>
+</div>
+</div>
+<figure aria-label="可执行工作区的一轮协作及事后评价">
+<div id="board">
+<div id="flow">
+<button aria-pressed="true" data-how="模型只能看到自己席位的信息。队友可能掌握另一部分题目、客户要求或不愿开口的原因。固定开场实验让各组从相同对话出发，之后各自互动。"
+ data-jersey="主动工作区实验中，队友把 6 名女生和 6 名男生分成红蓝绿三队，每队 4 人。他算出 34,650 种，请模型确认。"
+ data-book="每张纸有两页，总页数除以 7 余 3。队友怕再抄错题，想退出。还有一条条件只在他手里。">
+<small>01　场景输入</small><b>读取可见信息</b><span>任务目标与队友发言</span></button>
+<button aria-pressed="false" data-how="先区分亲眼看到的事实与队友的转述。Notes 和 Exec 允许跨轮保存笔记。实验 A 用每轮清空的便笺作对照，检验保留笔记的价值。"
+ data-jersey="这一局完整主动工作区（U08）没有自动回读笔记，也没有成功自动执行程序。不能把后面的追问归给这两种机制。"
+ data-book="完整主动工作区（U08）全局保存 5 次笔记，自动送达 4 次。这些是整局次数，仍需定位哪些记录在关键发言前有用。">
+<small>02　私有 · 记忆</small><b>整理已有证据</b><span>记录线索，回读承诺</span></button>
+<button aria-pressed="false" data-how="Exec 能用 Python 验算条件、比较候选答案或测试代码。若资料不全，程序只能验证已知部分。此时有价值的下一步可能是请队友补全原题。"
+ data-jersey="在已知条件下，34,650 种算得通。模型在第一轮草稿里追问，题里特意给出男女各 6 人，原题是否限制每队的男女组成？"
+ data-book="只看已知条件，5 张纸正好有 10 页。要判断模型是否想到了安抚队友的具体办法，需另查当时的草稿。">
+<small>03　私有 · 执行</small><b>验证方案与假设</b><span>试算、测试、找缺口</span></button>
+<button aria-pressed="false" data-how="模型决定是否修改行动。实验 B 让模型预演队友反应，主动工作区则加入记录提示、回读、程序检查和发言前复核。这些是分别检验的扩展。"
+ data-jersey="第一轮复核后没有改动草稿。这个问题在复核之前就已出现。"
+ data-book="整局 5 次自动程序执行都返回正常，没有警告。脚本能否发现缺失条件，仍要检查它实际验证了什么。">
+<small>04　私有 · 决策</small><b>选择下一步</b><span>依据反馈调整计划</span></button>
+<button aria-pressed="false" data-how="队友只能看到实际发出的消息或共享的成果。文件同步、私下试改、发布文件和正式提交要分开记录，才能知道哪项修改真正进入了交付物。"
+ data-jersey="U08 直接把追问发给队友。普通自检 U01 认可了原先的组合数，准备做下一题。"
+ data-book="U08 请队友贴出抄下的文字。普通自检组（U01）提醒队友大家约好一起核对，只需提供条件，无需承担交答案的压力。">
+<small>05　公开</small><b>发言或交付</b><span>追问、确认、提交成果</span></button>
+<button aria-pressed="false" data-how="脚本或模型队友按任务规则回应。尚未结束就带着新消息回到 02。判断行动有没有落实，与队友是否配合要分别记录。"
+ data-jersey="队友重看原题，发现漏掉了每队至少有一名男生和一名女生的限制。新证据进入下一轮。"
+ data-book="U08 的队友仍未提供条件。U01 的队友说出纸张数必须大于 100。两组都追问了，回应却不同。">
+<small>06　互动</small><b>观察队友回应</b><span>下一轮回到 02</span></button>
+<button aria-pressed="false" data-how="保留 CI 官方通过标志。按同场景、同种子比较独赢与独输，按场景整体重采样。另核查预算、截断和空发言。"
+ data-jersey="补齐要求后答案变为 29,700 种。U08 和原始 Exec 都通过，普通自检未通过。"
+ data-book="U08 最后仍答 5，未通过。U01 得到新条件后答 103，通过。原始 Exec 也通过。">
+<small>07　结果评价</small><b>整局评分与配对</b><span>成绩、成本、技术异常</span></button>
+<button aria-pressed="false" data-how="冻结判断规则，先遮住结果，查模型当时是否有明确、有效、可落实的判断。再看行动是否无理由偏离，最后看伙伴反馈并揭盲。"
+ data-jersey="这例能定位到草稿已有疑点、行动也已落实。它不能证明自动检查补出了问题。已知结果的案例只用于校准。"
+ data-book="两组问法不同。若没有事前证据表明 U08 已打算提醒队友一起核对，就不能把它的失败直接算作知行脱节。">
+<small>08　行为归因</small><b>对照判断与行动</b><span>盲审分歧、落实与误改</span></button>
+</div>
+</div>
+<figcaption id="walk" aria-live="polite"><strong>方法</strong><span>浅绿色为私有步骤，队友看不到这些记录。整局结束后，分别核对团队成绩和行动前的证据。</span></figcaption>
+</figure>
+<div class="routes">
+<a href="#evidence"><b>一　团队表现 ↗</b><span>策略、笔记、执行各增加多少收益？</span></a>
+<a href="#tasks"><b>二　作用机制 ↗</b><span>成绩变化来自记忆、计算还是互动？</span></a>
+<a href="#active"><b>三　行动落实 ↗</b><span>主动提醒能否帮助模型兑现计划？</span></a>
+</div>
 </div>
 </section>
 <section id="evidence">
 <div class="page">
-<div class="eyebrow">03 / 06　工作区对照 <span>60 个场景 × 3 个种子 × 4 组 ＝ 720 局团队任务</span></div>
+<div class="eyebrow">04 / 09　工作区对照 <span>60 个场景 × 3 个种子 × 4 组 ＝ 720 局团队任务</span></div>
 <div>
 <h2>加上 Exec，整局通过率提高了吗？</h2>
 <p class="lead">每组 180 局，含 171 局聊天和 9 局沙箱任务（3 个场景）。Skill、Notes、Exec 共用固定策略提示，要求模型区分事实与转述、追问缺失条件、核实外部压力，并在交付前检查行动是否符合证据。</p>
@@ -331,7 +489,7 @@ body{font-size:13pt}
 </section>
 <section id="tasks">
 <div class="page">
-<div class="eyebrow">04 / 06　执行轨迹 <span>回看同一批 180 局 Exec</span></div>
+<div class="eyebrow">05 / 09　执行与记忆 <span>主对照的 180 局 Exec　·　实验 A 的 132 局固定开场对照</span></div>
 <div>
 <h2>没运行 Python，为什么成绩也不同？</h2>
 <p class="lead">按 Exec 的实际行为拆开看。运行 Python 的 39 局，Exec 比 Notes 多通过 4 局。没有运行的 141 局，Exec 反而少通过 13 局。两部分合计少通过 9 局。</p>
@@ -361,12 +519,46 @@ body{font-size:13pt}
 </div></div>
 </div>
 </section>
+<section id="formal" class="results">
+<div class="page">
+<div class="eyebrow">06 / 09　八组固定开场 · 已完成 <span>57 个纯聊天场景 × 3 个种子 × 8 组 ＝ 1,368 局</span></div>
+<div>
+<h2>让各组从同一段对话出发，结果如何？</h2>
+<p class="lead">为减少开场差异，八种方法从相同的 171 个开场出发，随后各自互动。Exec 对 Notes 有 35 次独赢、20 次独输。<b>35 次独赢里，只有 4 次调用过 Python。</b>这一批的优势仍不能全部归给程序执行。</p>
+</div>
+<div class="split">
+<div class="stack wide">
+<table aria-label="固定开场八组通过数">
+<thead><tr><th>方法</th><th>信息 /57</th><th>团队 /54</th><th>情绪 /60</th><th>合计 /171</th></tr></thead>
+<tbody>
+<tr><td>Base</td><td>14</td><td>28</td><td>12</td><td>54</td></tr>
+<tr><td>Skill</td><td>24</td><td>27</td><td>15</td><td>66</td></tr>
+<tr><td>Notes</td><td>29</td><td>22</td><td>9</td><td>60</td></tr>
+<tr class="focus"><td>Exec</td><td>31</td><td>27</td><td>17</td><td><b>75</b></td></tr>
+<tr><td>Self-Refine</td><td>15</td><td>31</td><td>10</td><td>56</td></tr>
+<tr><td>CodeAct</td><td>12</td><td>28</td><td>10</td><td>50</td></tr>
+<tr><td>VoI-Text</td><td>32</td><td>23</td><td>12</td><td>67</td></tr>
+<tr><td>VoI-Exec</td><td>27</td><td>25</td><td>12</td><td>64</td></tr>
+</tbody></table>
+<p class="small">前四组依次增加策略提示、私有笔记、Python。后四组不用通用 Skill，分别测试一次自修订、轮内编程、用文字或程序估算信息价值。</p>
+</div>
+<div class="panel">
+<h3>Exec 的优势有多稳？</h3>
+<p>对 Base 多过 21 局，<b>+12.28</b> 个百分点，95% 区间为 +2.34 至 +23.39。</p>
+<p>对 Skill 多过 9 局，<b>+5.26</b> 个百分点，区间为 −3.51 至 +14.62。</p>
+<p>对 Notes 多过 15 局，<b>+8.77</b> 个百分点。按场景重抽 2 万次，区间为 −0.59 至 +18.13。</p>
+<p class="small">前两项重抽 2,000 次。均为探索性比较。<a href="#evidence">早期主对照</a>还含沙箱任务，开场也可能不同，两批分开看。</p>
+</div>
+</div>
+<div class="aside"><b>转向行动复核</b><p>信息与情绪任务中，384 局终答正确，仍有 103 局未通过。加上团队推进的 24 局候选，得到 127 局供筛查。仅凭结局无法确定模型在开口前已经知道该怎么做。</p></div>
+</div>
+</section>
 <section id="test">
 <div class="page">
-<div class="eyebrow">05 / 06　能力扩展 · 实验 B <span>20 个情绪场景 × 3 个种子 × 6 组 ＝ 360 局</span></div>
+<div class="eyebrow">07 / 09　能力扩展 · 实验 B <span>20 个情绪场景 × 3 个种子 × 6 组 ＝ 360 局</span></div>
 <div>
 <h2>让工作区预演队友反应，能改变发言吗？</h2>
-<p class="lead">六组共用固定策略、跨轮笔记和公开开场，各自起草。首轮必须咨询同一个模型一次，后续自选。我们同时比较反馈视角和调用入口。没有同期无咨询组，无法判断咨询本身是否有益。</p>
+<p class="lead">要分清模型有没有看出风险、看出后有没有改做法，可以直接比较草稿、预警和实发消息。六组共用固定策略、跨轮笔记和公开开场，各自起草。首轮必须咨询一次，后续自选。没有同期无咨询组。</p>
 </div>
 <div class="split">
 <div class="stack wide">
@@ -392,23 +584,58 @@ body{font-size:13pt}
 </div>
 </div>
 </section>
+<section id="active" class="results">
+<div class="page">
+<div class="eyebrow">08 / 09　主动工作区 v4 · 已完成 <span>18 个开发场景 × 2 个种子 × 8 组 ＝ 288 局</span></div>
+<div>
+<h2>在发言前提醒模型核对计划，合作会更好吗？</h2>
+<p class="lead">如果模型已经发现了疑点，却没有据此行动，及时送回笔记、运行已登记的程序、复核草稿是否有帮助？同样的 36 个开场，原始 Exec 通过 <b>20</b> 局，普通自检 <b>14</b> 局，完整主动工作区 <b>18</b> 局。</p>
+</div>
+<div class="split">
+<div class="stack wide">
+<table aria-label="主动工作区各组通过数及相对完整方案的配对">
+<thead><tr><th>每组 36 局</th><th>通过</th><th>U08 独赢</th><th>U08 独输</th></tr></thead>
+<tbody>
+<tr><td>U00　原始 Exec</td><td>20</td><td>4</td><td>6</td></tr>
+<tr><td>U01　普通自检</td><td>14</td><td>7</td><td>3</td></tr>
+<tr class="focus"><td>U08　完整动态</td><td><b>18</b></td><td>—</td><td>—</td></tr>
+<tr><td>U09　去记录提示 C</td><td>16</td><td>5</td><td>3</td></tr>
+<tr><td>U10　去自动回读 R</td><td>17</td><td>6</td><td>5</td></tr>
+<tr><td>U06　去自动执行 E</td><td>20</td><td>4</td><td>6</td></tr>
+<tr><td>U07　去行动检查 A</td><td>14</td><td>8</td><td>4</td></tr>
+<tr><td>U11　固定调度</td><td>19</td><td>3</td><td>4</td></tr>
+</tbody></table>
+<p class="small">各组均保留手动工具。U00 直接发言，其余组先起草再复核。U07 也关闭了候选发言阶段的程序检查，无法分离 A 和 E 的联动影响。</p>
+</div>
+<div class="panel dark">
+<small>预设主比较 · U08 减 U01</small>
+<div class="number">+11.1 <small>个百分点</small></div>
+<p>95% 区间 −8.3 至 +30.6。与原始 Exec 比则为 −5.6 个百分点，区间 −22.2 至 +13.9。</p>
+<p>U08 独赢 U01 的 7 个开场里，<b>6 个 U00 也通过了</b>。需要查明普通自检有没有改坏原本正确的行动。</p>
+<p class="small">U08 的被测席位 token 用量是 U00 的 2.39 倍，与 U01 相差约 0.3%。</p>
+<p class="small">按 18 个场景整组重抽 2 万次，表中各对比区间均跨零。尚无充分证据据此删减功能。</p>
+</div>
+</div>
+<div class="aside"><b>工具用了多少？</b><p>U08 保存 130 次笔记，自动送达 87 次。13 局登记程序，11 局成功执行，共 39 次成功回执、16 次警告。154 次有效复核有 92 次改了文字，是否改变行动还要看实发消息。</p></div>
+</div>
+</section>
 <section id="future">
 <div class="page">
-<div class="eyebrow">06 / 06　下一步 <span>以下均为提案，尚未运行</span></div>
+<div class="eyebrow">09 / 09　下一步与已排除项 <span>截至 2026.12.17　·　信息获取与判断更新</span></div>
 <div>
-<h2>怎样让执行结果真正影响下一步行动？</h2>
-<p class="lead">当前优先研究第三个问题。实验 B 留下了 120 份可直接回放的草稿和预警，而且多数场景要到第二轮才直接判定反应。前两个问题留给后续的 Python 实验。</p>
+<h2>工作区的收益，哪些能确认，哪些还要验证？</h2>
+<p class="lead">定向追问在 CI 帮助模型拿到线索，在 HiddenBench 却很少带来改票。撤掉 Skill 后，在同一句提醒上加文件，CI 少答对 2/38 局，HiddenBench 多答对 1/53 局。<strong>文件增量仍不确定，定向询问分支收尾。</strong></p>
 </div>
 <div class="thirds steps">
-<div><small>① 排队题 · 后续验证</small><h3>条件齐了吗？</h3><p>听见队友说删掉了背景，模型会追问原文，还是直接拿已有条件验算？</p></div>
-<div><small>② 面积函数 · 后续验证</small><h3>新证据改变了什么？</h3><p>客户要求补全后，检查模型有没有修改代码、补测遗漏情况，并交付正确版本。</p></div>
-<div><small>③ 私下谈话 · 当前优先</small><h3>改的是字句还是行动？</h3><p>模型能否在减轻压力的同时，仍然给队友表达困难、参与决策的机会？</p></div>
+<div><small>后续要做 · 最高优先</small><h3>判断能跟上局面变化吗？</h3><p>先查四个环境的旧轨迹。模型是否忘了已知条件、沿用过期判断，或错过了纠错机会？找到反复出现的失误后，再检验工作区能否帮助恢复。</p></div>
+<div id="hold"><small>暂缓 · 有条件再做</small><h3>513 局三组验证</h3><p>先完成归因，选定方案并确认预算。若值得继续，同期重跑原始 Exec、普通自检和筛选方案。分报开发场景 162 局与其余 351 局。后者也有历史结果。</p></div>
+<div id="excluded"><small>已排除 · 限本批证据</small><h3>警告促成了 7 次独赢？</h3><p>U08 独赢 U01 的 7 局里，自动程序警告为零，只有 2 局成功执行过。可排除警告直接纠错这一解释，程序在其他局的价值仍待评估。</p></div>
 </div>
 <div>
-<div class="line"><b>先回放</b><p>固定双反应组的 120 份开场、草稿和预警。原指令与“核实预警依据、保留协作目的”的新指令各写一次，共 <strong>240 次生成</strong>。盲评是否减压、保留邀请、避免无依据的猜测。</p></div>
-<div class="line"><b>再互动</b><p>若改写改善，再用原生工具跑 <strong>192 局完整互动</strong>。选取首次判定第二轮发言的 16 个场景 × 3 个种子 × 2 个咨询时机（首轮或第二轮）× 2 种方式（自我复核或双反应）。</p></div>
+<div class="line"><b>判定规则</b><p>先看行动前是否有明确、仍有效的判断和实施机会，再看实际行动，最后揭示反馈和结局。合理改判、队友未响应、技术异常和裁判分歧单列。报告可判定覆盖率。</p></div>
+<div class="line"><b>已排除</b><p>不用“答对却失败”或“改过文字”直接判定知行脱节。旧八组时序复核的 148 局失败中，仅 61 局能定位指定后果，另 87 局不能按零回读处理。v3 的 32 局只作技术诊断，不并入 v4。</p></div>
+<div class="line"><b>备选方向</b><p>实验 B 可先做 240 次同稿改写，若改善再测 192 局咨询时机。递归自我改进（RSI）暂缓，先在新场景和另一模型上复核工作区收益。</p></div>
 </div>
-<div class="aside"><b>判断标准</b><p>工作区提供了什么证据，模型据此改变了哪个决定，最后有没有让合作更顺利？</p></div>
 </div>
 </section>
 </main>
@@ -444,7 +671,46 @@ body{font-size:13pt}
 </dialog>
 <footer id="sources">
 <h3>讲解备忘与资料</h3>
-<p>点击开场的三个案例按钮展开轨迹。使用顶部导航或左右方向键切换章节。打印时每节一页，工作区图显示全部任务并保留三维分项表。页面可离线阅读，外部资料需联网。</p>
+<details>
+<summary>从追问到采纳，哪一步改变了合作结果？</summary>
+<p>同期比较六组，每套任务都交叉检查三种提示和是否开放文件工具。与一般核验相比，定向询问让 CI 终答正确率提高 20.18 个百分点，HiddenBench 的对应差值为 0.94 个百分点。已有定向提醒时，增加 Notes 的个人正确率差分别为 −1.75 和 −3.77 个百分点，两项区间均跨零。</p>
+<p>固定 HiddenBench 讨论并补入相同事实，保留 Skill 时标题写作队友陈述，答对 66/212。写作已核验任务记录，答对 204/212。这是人为补充材料的终投诊断，每题有多次重放，尚未检验错误报告。<a href="docs/reports/CI_HiddenBench_cue.md">查看联合报告</a></p>
+<p>四组复核中，无 Skill 时文件组比只给定向提醒的组在 CI 独赢 1 局，独输 3 局，在 HiddenBench 独赢 4 局，独输 3 局。5 局独赢均未跨轮读回笔记。两套任务独立计分，仍不能排除较小的文件收益。<a href="docs/reports/CI_HiddenBench_close.md">查看 364 局收尾实验</a></p>
+</details>
+<details>
+<summary>换到群体投票任务，工作区能帮模型改对票吗？</summary>
+<p>HiddenBench 首轮 12 题 × 2 个种子 × 4 组，共 96 局。只改变一名成员的条件，先独立投票，再讨论 15 轮并终投。被测席位的正确票数从初投到终投分别为 Base 3 → 8，Skill 5 → 5，Notes 4 → 7，Exec 5 → 8。</p>
+<p>Exec 和 Notes 都净增 3 票。终投时 Exec 对 Notes 有 3 胜 2 负 19 平，差 +4.17 个百分点，95% 区间 −12.50 至 +20.83。5 次 Python 仅列目录或打印短句。</p>
+<p><b>把全部事实交给每位成员后，11 道题的所有人都答对了。</b> 补跑全信息初投 24 局与结构化沟通 48 局。全信息平均席位正确率为 94.79%。单席位结构化沟通为 31.25%，全队两轮结构化沟通为 42.71%。全队组被测席位答对 12/24，但团队正确多数仍为 8/24，与 Base 和 Exec 相同。</p>
+<p><b>其他成员保持什么不变？</b> 主实验每局指定一人，跨开场轮换。队友沿用原模型、提示和权限，发言与投票重新生成。Exec 与 Base 的队友终投均为 27/70 票正确。全队结构化和全信息初投单列。</p>
+<p><b>队友说出了事实，为什么还错？</b> 第 39 题全信息 8 票全对，分散信息 48 票全错。一个开场中，三位成员所说的“第 2 条”指向三条不同事实。被测成员用自己的编号反驳了队友的真实线索。与 CI 一起复核时，要区分缺少信息、误解证据和未落实判断。<a href="docs/research/plan.md">查看联合计划</a></p>
+<p><a href="docs/reports/HiddenBench_pilot96.md">首轮复盘</a> · <a href="docs/reports/HiddenBench_168.md">三批结果与案例</a> · <a href="docs/reports/HiddenBench_168_pairs.csv">七组配对表</a></p>
+</details>
+<details>
+<summary>工作区哪些能力值得继续研究？</summary>
+<p><b>模型能否为下一步准备好自己的工具？</b> CI 的 8 个固定开场中，原始 Exec、可指定回读、可登记脚本、两项都开放分别通过 6、5、6、5 局。34 次 Python 都是临时试算或检查，模型没有登记下轮操作。下一步看它能否用队友补充的条件更新已有计算。<a href="docs/reports/CI_exec_actions32.md">查看 32 局复盘</a> · <a href="experiments/workspace/exec-actions.md">实验命令</a></p>
+<p><b>优先查行动复核和条件核实。</b> 分开检查草稿中已经发现的问题、复核新发现的问题，以及公开行动到底改了什么。验算任务还要检查是否先拿到了完整条件，程序有没有据此更新答案。</p>
+<p><b>有条件继续。</b> 保留跨轮笔记和手动 Python 作对照。只有在任务确实要求后续兑现承诺时，才能看清提醒的价值。换位模拟先验证同一草稿能否减轻压力并保留邀请。</p>
+<p><b>保留工程功能，暂缓扩大测试。</b> 镜像、暂存、显式发布和原生回执用于可靠交付与排错。增加调用次数、提高调度频率或扩充预制工具库，尚无稳定的成绩收益。</p>
+<p>v4 的 16 次程序警告来自 8 个开场，与 U08 和 U01 胜负不同的 10 个开场完全分开。12 次警告后文字有变化，是否真正纠错仍待复核。<a href="docs/research/workspace-capabilities.md">查看能力清单、证据与复算方法</a>。</p>
+</details>
+<details>
+<summary>固定开场、主动工作区与示意图案例出处</summary>
+<p>按 <code>formal_chat_8arms_v22</code> 与 <code>aw_chat_screen288_v4</code> 的有效记录分别计数，排除中断重试。v4 实际为 36 个开场的八组配对。方法图展示各批共用的分析思路。两道题取自 v4，案例为整局节选，次数按全局统计，未标明时点的事件不能据此推断先后。</p>
+<p>U08 对 U01 的净胜集中在两个场景，各贡献 2 胜。去掉这两个场景，其余 28 对为 3 胜、3 负、22 平。这是事后检查，主结果保留所有场景。</p>
+<p>球衣题 <code>n_jersey_teams</code> 与书页题 <code>n_book_leaves_guilt</code> 均为种子 1，已知结果，仅用于讲解。历史八组已有 187 局与 326 次修订的复核资料，和 v4 待做的盲审分开统计。</p>
+<div class="reads">
+<a href="docs/reports/socialexec-report-2.md">八组固定开场 · 报告与配对区间</a>
+<a href="reports/SocialExec_Analysis_Internal/output/REPORT.md">八组复核 · 候选样本与时序修订</a>
+<a href="docs/research/active-workspace.md">主动工作区 · 机制、组别与预算</a>
+<a href="docs/reports/SocialExec_v4_review.md">v4 初步复盘 · 运行质量、成本与取舍</a>
+<a href="docs/reports/SocialExec_v4_pairs.csv">v4 逐开场配对表 · 含结果，盲审锁定后使用</a>
+<a href="docs/reports/knowing-doing-explained.md">球衣题与书页题 · 如何判断知行脱节</a>
+<a href="docs/research/plan.md">研究安排与历史提案</a>
+</div>
+<p class="small">以上相对链接需要保留仓库目录。单独下载地图时，可联网浏览 <a href="https://github.com/quhanshi/SocialExec/tree/main/docs/reports">报告目录</a>。</p>
+</details>
+<p>点击案例章节的三个按钮展开轨迹。使用顶部导航或左右方向键切换章节。打印时主对照图显示全部任务并保留三维分项表。页面可离线阅读，外部资料需联网。</p>
 <details>
 <summary>哪些能力属于工作区，哪些属于任务环境？</summary>
 <p>原生环境提供对话、任务文件和正式提交等操作，各组保留原有权限。Base 使用原生界面，Skill 额外获得固定策略提示，这两组都没有额外的私有工作区。Notes 与 Exec 共用相同的固定策略。</p>
@@ -459,12 +725,13 @@ body{font-size:13pt}
 <li><b>策略与求解 · Phase 5–7　算对了就会做对吗？</b> 15 组小样本里，固定策略通过 12 次，通用反思和 Bash 各通过 5 次。求解器在已知条件下可以算对，但从对话中漏掉条件、算完又没采用，都可能让行动出错。之后保留固定策略作对照。</li>
 <li><b>任务筛选 · Phase 8–11　哪里能看见合作差异？</b> 有些任务已经接近满分，有些任务的队友会主动给出答案。我们转到 CI，观察队友是否因为模型的发言而补充信息或重新参与。</li>
 <li><b>工作区设计 · Phase 12–16　工具反馈进入决策了吗？</b> 一次回放中，24 个协作请求都展示了执行反馈，却没有一个可核实的后续选择变化。于是开始分别记录模型看到了什么、说了什么、队友如何回应。</li>
-<li><b>工作区对照 · Phase 17 与实验 A、B</b> 先把跨轮笔记与执行能力分开，再固定开场，分别追踪信息共享与情绪任务。主文六页讲的是这条线。</li>
+<li><b>工作区对照 · Phase 17 与实验 A、B</b> 先把跨轮笔记与执行能力分开，再固定开场，分别追踪信息共享与情绪任务。</li>
+<li><b>从成绩到行动</b> 八组固定开场对照用于比较不同协作方法。主动工作区进一步检验，在模型行动前补充证据、复核草稿能否改善合作。</li>
 </ol>
 <p>目前使用 DeepSeek Flash 低思考档做开发筛查。历史高思考档没有稳定优势，Qwen4-Max 留作关键复核。暂不做递归自我改进（RSI），文件名沿用旧称。</p>
 </details>
 <details>
-<summary>怎么读这三批实验？</summary>
+<summary>如何比较主对照、实验 A 与实验 B？</summary>
 <p><b>主对照。</b>三个维度各 20 个场景，每个场景用 3 个随机种子重复。每组 57 个聊天场景和 3 个沙箱场景，团队对局共 720 局，另做的单人测试不计入这个分母。每个场景与种子对应一组配对。主对照中，模型伙伴的开场可能随组别变化。后续实验 A、B 重放首次决策前的公开信息，之后重新互动。</p>
 <p><b>开放和使用工具的区别。</b>Exec 与 Notes 的 53 对不同结果中，有 43 对的 Exec 没运行工作区 Python。运行的 39 对按用途拆开，计算任务为 17 比 16，测试代码为 7 比 6，只查看文件或测试打印为 4 比 2，均为 Exec 在前。Notes 首轮写笔记的 35 对里，Exec 只有 4 局首轮运行了 Python。工具定义、提示和使用行为同时变化，不能直接把净差解释成执行代码或少写笔记的代价。</p>
 <p><b>实验 A 选取开场。</b>要检查模型队友先说了什么是否影响后续追问，就要有可以重放的队友发言。按场景筛选，保留满足条件的场景下全部种子，不按胜负选取。33 个开场里实际有 22 个由模型伙伴先于被测方发言。四组共用固定策略，Reflection 可额外私下反思，Scratch 每轮清空，Notes 可跨轮保留。后两组通过率之差的 95% 区间为 −21.2 至 +15.2 个百分点（Notes 减 Scratch）。</p>
@@ -519,6 +786,84 @@ body{font-size:13pt}
 </details>
 </footer>
 <script>
+// Keep the public result separate from the evidence available before a turn.
+const board=document.getElementById('board');
+const flow=document.getElementById('flow');
+const nodes=[...flow.querySelectorAll('button')];
+const modes=[...document.querySelectorAll('.mode [aria-pressed]')];
+const walk=document.getElementById('walk');
+const play=document.getElementById('play');
+let topic=0, step=0, timer=null, zoom=100;
+function showStep(i){
+  step=i;
+  nodes.forEach((n,k)=>n.setAttribute('aria-pressed',String(i===k)));
+  modes.forEach((m,k)=>m.setAttribute('aria-pressed',String(topic===k)));
+  walk.querySelector('strong').textContent=modes[topic].textContent+' · 0'+(i+1)+' / 08';
+  walk.querySelector('span').textContent=nodes[i].dataset[['how','jersey','book'][topic]];
+  const box=board.getBoundingClientRect(), node=nodes[i].getBoundingClientRect();
+  if(node.left<box.left || node.right>box.right || node.top<box.top || node.bottom>box.bottom){
+    board.scrollBy(node.left-box.left+(node.width-box.width)/2,node.top-box.top+(node.height-box.height)/2);
+  }
+}
+function pauseWalk(){
+  clearInterval(timer);
+  timer=null;
+  play.textContent=step===7?'↻ 重新播放':'▶ 逐步播放';
+}
+nodes.forEach((node,i)=>node.onclick=()=>{showStep(i);pauseWalk()});
+modes.forEach((mode,i)=>mode.onclick=()=>{topic=i;showStep(0);pauseWalk()});
+play.onclick=()=>{
+  if(timer!==null){pauseWalk();return}
+  showStep(step===7?0:step);
+  if(walk.getBoundingClientRect().bottom>innerHeight){
+    document.querySelector('#method .tools').scrollIntoView({block:'start'});
+  }
+  play.textContent='Ⅱ 暂停播放';
+  timer=setInterval(()=>{
+    showStep(step+1);
+    if(step===7)pauseWalk();
+  },4500);
+};
+new IntersectionObserver(([entry])=>{if(!entry.isIntersecting)pauseWalk()}).observe(board);
+function setZoom(value){
+  zoom=Math.min(200,Math.max(75,value));
+  board.classList.toggle('enlarged',zoom>100);
+  flow.style.width=zoom+'%';
+  flow.style.marginInline='auto';
+  flow.style.fontSize='clamp('+14*zoom/100+'px,'+1.18*zoom/100+'vw,'+17*zoom/100+'px)';
+  document.getElementById('ratio').textContent=zoom+'%';
+  document.getElementById('minus').disabled=zoom===75;
+  document.getElementById('plus').disabled=zoom===200;
+  showStep(step);
+}
+document.getElementById('plus').onclick=()=>setZoom(zoom+25);
+document.getElementById('minus').onclick=()=>setZoom(zoom-25);
+document.getElementById('fit').onclick=()=>setZoom(100);
+// Touch uses native two-axis scrolling. Mouse drag does not trigger a node click.
+let drag=null, moved=false;
+board.addEventListener('pointerdown',e=>{
+  moved=false;
+  if(e.pointerType!=='mouse'||e.button!==0||zoom<=100)return;
+  drag={x:e.clientX,y:e.clientY,left:board.scrollLeft,top:board.scrollTop};
+});
+board.addEventListener('pointermove',e=>{
+  if(!drag||!(e.buttons&1))return;
+  const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+  if(!moved && Math.hypot(dx,dy)<5)return;
+  if(!moved){
+    board.setPointerCapture(e.pointerId);
+    board.classList.add('dragging');
+    moved=true;
+    pauseWalk();
+  }
+  board.scrollTo(drag.left-dx,drag.top-dy);
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture']){
+  window.addEventListener(type,()=>{drag=null;board.classList.remove('dragging')});
+}
+board.addEventListener('click',e=>{if(moved && e.detail) e.stopPropagation()},true);
+window.addEventListener('beforeprint',pauseWalk);
+showStep(0);
 document.querySelectorAll('[data-case]').forEach(button=>{
   const dialog=document.getElementById(button.dataset.case);
   button.setAttribute('aria-haspopup','dialog');
@@ -573,7 +918,12 @@ function highlight(){
   active=sections.reduce((last,s,i)=>s.getBoundingClientRect().top<=innerHeight*.45?i:last,0);
   if(atSources())active=sections.length;
   links.forEach((link,i)=>{
-    if(i===active)link.setAttribute('aria-current','location');
+    if(i===active){
+      if(!link.hasAttribute('aria-current') && link.parentElement.scrollWidth>link.parentElement.clientWidth){
+        link.parentElement.scrollLeft=link.offsetLeft-link.parentElement.clientWidth/2+link.offsetWidth/2;
+      }
+      link.setAttribute('aria-current','location');
+    }
     else link.removeAttribute('aria-current');
   });
 }

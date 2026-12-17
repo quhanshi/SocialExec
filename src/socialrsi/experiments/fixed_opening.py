@@ -13,6 +13,7 @@ from socialrsi.agents.registry import RegisteredTool, ToolRegistry
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.experiments import opening_study as shared_opening
 from socialrsi.experiments import social_interaction as si
+from socialrsi.experiments.workspace_budget import MAX_TOKENS_PER_CALL
 
 STUDY = "workspace/fixed_opening_v1"
 DIMENSION = "sharing_and_seeking_information"
@@ -20,7 +21,7 @@ ARMS = ("skill", "reflection", "scratch", "notes")
 SOURCES = ("p17_next408_v1", "p17_social60_s12_v1")
 POLICY = BudgetPolicy(protocol_version="strict_tool_v2", max_private_steps_per_turn=4,
                       max_model_calls_per_turn=5, max_tool_calls_per_turn=8, max_subcalls_per_turn=0,
-                      max_tokens_per_call=4096, max_total_tokens_per_turn=65536)
+                      max_tokens_per_call=MAX_TOKENS_PER_CALL, max_total_tokens_per_turn=65536)
 OPENINGS_SHA256 = "c7d724c2193179f05e89cc7522adf49fcfa63e7924a406f1805850f2c7c52350"
 
 
@@ -94,7 +95,7 @@ def add_parser(commands):
     parser.add_argument("action", choices=("preview", "check", "history", "run", "summary"))
     parser.add_argument("--source-root", type=Path, help="Parent of the two historical run directories")
     parser.add_argument("--runs-root", type=Path, help="Destination parent for this study")
-    parser.add_argument("--run-id", default="opening_a132_v1")
+    parser.add_argument("--run-id", default="opening_a132_v1_1214")
     parser.add_argument("--max-balance-drop")
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--max-concurrency", type=int, default=24)
@@ -119,7 +120,7 @@ def dispatch(args, root):
     if args.action == "preview":
         return si.preview_chat_study(tasks, study, root)
     if args.action == "history":
-        return {"historical_only": historical_diagnostic(tasks, source, SOURCES)}
+        return {"historical_only": historical_diagnostic([shared_opening.source_task(t, SOURCES) for t in tasks], source, SOURCES)}
     if args.action == "check":
         return check_openings(tasks, study, root)
     if not args.max_balance_drop:

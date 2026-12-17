@@ -14,6 +14,8 @@ uv run --no-sync python -X utf8 -m socialrsi info phase14
 
 | 实验 ID 与入口 | 研究内容 | 数据与对照 |
 |---|---|---|
+| [workspace/first_message](workspace/first_message/README.md) | CI 工具返回后的首条公开发言 | [190 条已完成](../docs/reports/CI_first_message190.md)，19 个开场 × 2 组 × 5 次 |
+| [workspace/decision_replay](workspace/decision_replay/README.md) | CI 首次行动与计算反馈 | [67 条已完成](../docs/reports/CI_decision_replay67.md)，19 个开场 × 3 组，另 5 个计算样本 × 2 组 |
 | [workspace/social_interaction](workspace/social_interaction/README.md) | Phase 17，CI 聊天与原生沙箱 | [四组主对照](../docs/research/workspace.md)，每组 180 局 |
 | [workspace/fixed_opening_v1](workspace/fixed_opening_v1/README.md) | 实验 A，区分反思、临时便笺与跨轮笔记 | 33 个固定开场 × 4 组，需要旧批次的 Base 轨迹 |
 | [workspace/perspective_simulation_v1](workspace/perspective_simulation_v1/README.md) | 实验 B，同模型自检与换位模拟 | 默认四组 240 局，[已报告的六组扩展](../docs/research/README.md#实验-b)为 360 局 |

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
+from socialrsi.adapters.models.config import DEFAULT_MODEL, LEGACY_FLASH
 from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
@@ -25,19 +26,19 @@ def setup_ci_compat_env(root: Path, creds: ModelCredentials, usage_log_path: Pat
         "p3-partner": {
             "base_url": creds.base_url,
             "api_key_env": "SOCIALRSI_API_KEY",
-            "model": "deepseek-v4.1-flash-1017",
+            "model": DEFAULT_MODEL,
             "extra": {"thinking": {"type": "disabled"}},
         },
         "p3-judge": {
             "base_url": creds.base_url,
             "api_key_env": "SOCIALRSI_API_KEY",
-            "model": "deepseek-v4.1-flash-1017",
+            "model": DEFAULT_MODEL,
             "extra": {"thinking": {"type": "disabled"}},
         },
-        "deepseek-v4.1-flash-1017": {
+        DEFAULT_MODEL: {
             "base_url": creds.base_url,
             "api_key_env": "SOCIALRSI_API_KEY",
-            "model": "deepseek-v4.1-flash-1017",
+            "model": DEFAULT_MODEL,
             "extra": {"reasoning_effort": "low"},
         },
         "qwen4-max": {
@@ -47,6 +48,7 @@ def setup_ci_compat_env(root: Path, creds: ModelCredentials, usage_log_path: Pat
             "extra": {},
         },
     }
+    compat[LEGACY_FLASH] = {**compat[DEFAULT_MODEL], "model": LEGACY_FLASH}
     configure_ci_env(credentials=creds, usage_log=usage_log_path, compat=compat,
                      judge_alias="p3-judge", budget_usd=100)
     return ci_root

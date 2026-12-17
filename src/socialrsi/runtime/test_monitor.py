@@ -37,7 +37,7 @@ def test_dashboard_renders_original_style_and_balance(monkeypatch,ascii_only):
     assert "STREAM" in output
     assert "NATIVE" in output
     assert "tok/s" in output
-    assert "token cap off" in output
+    assert ("token cap off" if ascii_only else "cap off") in output
     assert "Cost" not in output
 
 
@@ -85,7 +85,8 @@ def test_plotext6_real_chart(monkeypatch):
     assert any("\u2801" <= c <= "\u28ff" for c in chart.plain)
     # Verify 4 evenly spaced ticks (2 rows per tick) on the left Y-axis at height=10
     lines=chart.plain.splitlines()
-    tick_rows=[idx for idx, ln in enumerate(lines) if "-" in ln.split("│", 1)[0] and ln.split("│", 1)[0].strip().rstrip("-").replace(".", "").replace("k", "").isdigit()]
+    # Plotext uses either a Unicode tick junction or a hyphen plus an axis.
+    tick_rows = [idx for idx, ln in enumerate(lines) if "┤" in ln or "-│" in ln]
     assert len(tick_rows) == 4, (tick_rows, lines)
     assert [tick_rows[i+1] - tick_rows[i] for i in range(3)] == [2, 2, 2], (tick_rows, lines)
     # Redraw with different data and no limit marker to exercise clear().
@@ -134,7 +135,7 @@ def test_responsive_dashboard_fits_terminal(monkeypatch,width,height):
     mon=RuntimeMonitor("test",[])
     output=render(mon,width=width,height=height,count=24)
     assert len(output.splitlines())<=height
-    assert "avg/thread" in output
+    assert "avg/req 30s" in output
     if width>=160:
         assert "Thread Status" in output
 
