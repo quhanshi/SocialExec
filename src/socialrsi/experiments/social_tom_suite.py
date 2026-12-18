@@ -1,0 +1,578 @@
+"""Shared planning, preview, execution, resume, and pause suite for the 5 Social-ToM benchmarks."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import threading
+import time
+from typing import Any, Callable
+
+from socialrsi.adapters.models.config import DEFAULT_MODEL, resolve_role_credentials
+from socialrsi.adapters.models.tool_chat import ToolChat
+from socialrsi.agents.social_tom import (
+    METHOD_ADAPTATION_NOTES,
+    METHOD_SOCIALEXEC_BASH,
+    SOCIAL_TOM_BUDGET_POLICY,
+    build_social_tom_agent,
+    method_alias,
+    resolve_method_id,
+)
+from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
+from socialrsi.experiments.resources import ROOT, sha256_file
+from socialrsi.runtime.accounting import load_prices
+from socialrsi.runtime.billing import BalanceReading, load_billing
+from socialrsi.runtime.controller import execute_batch, request_pause
+from socialrsi.runtime.storage import save_snapshot
+from socialrsi.workspace.shell import ShellWorkspace
+
+
+def _docker_image_id(image: str) -> str | None:
+    try:
+        res = subprocess.run(
+            ["docker", "image", "inspect", image, "--format", "{{.Id}}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
+class OfflineSmokeBilling:
+    """Zero-cost local BalanceProvider used exclusively by offline scripted smoke/E2E runs."""
+
+    def __init__(self, remaining: str = "1000.00") -> None:
+        self.remaining = Decimal(remaining)
+        self.url = "https://offline.smoke.local/v1/usage"
+        self.poll_seconds = 5
+        self.source_id = "offline_smoke"
+
+    def read(self) -> BalanceReading:
+        return BalanceReading(remaining=self.remaining, unit="USD", quota=self.remaining, mode="offline_smoke")
+
+
+@dataclass(frozen=True)
+class SocialTomEpisode:
+    """Unified immutable episode unit with strict pairing key and result key."""
+
+    benchmark: str
+    protocol_version: str
+    split: str
+    item_id: str
+    cluster_key: str
+    evaluated_seat: str
+    other_roles: str
+    env_seed: int
+    repeat: int
+    arm: str
+    arm_alias: str
+    model: str
+    effort: str
+    run_mode: str
+    opening_sha256: str
+    item_payload: dict[str, Any]
+    smoke_probe_bash: bool = False
+
+    @property
+    def pair_key(self) -> str:
+        return (
+            f"{self.benchmark}::{self.protocol_version}::{self.item_id}::"
+            f"{self.evaluated_seat}::{self.other_roles}::s{self.env_seed}::r{self.repeat}"
+        )
+
+    @property
+    def record_key(self) -> str:
+        return f"{self.pair_key}::{self.arm}"
+
+    @property
+    def scenario(self) -> str:
+        return self.item_id
+
+    @property
+    def reasoning_effort(self) -> str:
+        return self.effort
+
+    def manifest_entry(self) -> dict[str, Any]:
+        return {
+            "record_key": self.record_key,
+            "pair_key": self.pair_key,
+            "cluster_key": self.cluster_key,
+            "benchmark": self.benchmark,
+            "protocol_version": self.protocol_version,
+            "split": self.split,
+            "item_id": self.item_id,
+            "evaluated_seat": self.evaluated_seat,
+            "other_roles": self.other_roles,
+            "env_seed": self.env_seed,
+            "repeat": self.repeat,
+            "arm": self.arm,
+            "arm_alias": self.arm_alias,
+            "model": self.model,
+            "reasoning_effort": self.effort,
+            "run_mode": self.run_mode,
+            "opening_sha256": self.opening_sha256,
+            "smoke_probe_bash": self.smoke_probe_bash,
+        }
+
+
+def build_counterbalanced_episodes(
+    *,
+    benchmark: str,
+    protocol_version: str,
+    split: str,
+    unit_specs: list[dict[str, Any]],
+    arms: tuple[str, ...],
+    model: str,
+    effort: str,
+    run_mode: str,
+    smoke_probe_bash: bool = False,
+) -> list[SocialTomEpisode]:
+    """Generate paired episodes with cyclic counterbalanced arm ordering."""
+    resolved_arms = tuple(resolve_method_id(a, benchmark=benchmark) for a in arms)
+    if len(set(resolved_arms)) != len(resolved_arms):
+        raise ValueError(f"Duplicate methods in {arms!r}")
+    episodes: list[SocialTomEpisode] = []
+    for idx, spec in enumerate(unit_specs):
+        offset = idx % len(resolved_arms)
+        ordered = resolved_arms[offset:] + resolved_arms[:offset]
+        for arm in ordered:
+            episodes.append(
+                SocialTomEpisode(
+                    benchmark=benchmark,
+                    protocol_version=protocol_version,
+                    split=split,
+                    item_id=str(spec["item_id"]),
+                    cluster_key=str(spec["cluster_key"]),
+                    evaluated_seat=str(spec["evaluated_seat"]),
+                    other_roles=str(spec["other_roles"]),
+                    env_seed=int(spec.get("env_seed", 0)),
+                    repeat=int(spec.get("repeat", 0)),
+                    arm=arm,
+                    arm_alias=method_alias(arm),
+                    model=model,
+                    effort=effort,
+                    run_mode=run_mode,
+                    opening_sha256=str(spec["opening_sha256"]),
+                    item_payload=dict(spec.get("payload") or {}),
+                    smoke_probe_bash=bool(smoke_probe_bash and arm == METHOD_SOCIALEXEC_BASH),
+                )
+            )
+    return episodes
+
+
+def build_frozen_manifest(
+    *,
+    experiment_id: str,
+    benchmark: str,
+    protocol_version: str,
+    upstream_meta: dict[str, Any],
+    episodes: list[SocialTomEpisode],
+    source_files: list[Path],
+    h_prediction_schema: dict[str, Any],
+    extra_meta: dict[str, Any] | None = None,
+    docker_image: str = "socialexec-ci:py312",
+) -> dict[str, Any]:
+    """Freeze exact code, dataset, protocol, budget, method, and pairing manifest."""
+    arms = sorted({ep.arm for ep in episodes}, key=lambda a: [ep.arm for ep in episodes].index(a))
+    needs_docker = METHOD_SOCIALEXEC_BASH in arms
+    img_id = _docker_image_id(docker_image) if needs_docker else None
+    hashes = {
+        str(p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else p.as_posix()): sha256_file(p)
+        for p in sorted(set(source_files))
+        if p.is_file()
+    }
+    shell_ws = ShellWorkspace(episode="manifest_probe", seat="seat", backend=None, with_library=True)
+    pair_keys = list(dict.fromkeys(ep.pair_key for ep in episodes))
+    return {
+        "experiment_id": experiment_id,
+        "benchmark": benchmark,
+        "protocol_version": protocol_version,
+        "upstream": upstream_meta,
+        "run_mode": episodes[0].run_mode if episodes else "unknown",
+        "model": episodes[0].model if episodes else DEFAULT_MODEL,
+        "effort": episodes[0].effort if episodes else "low",
+        "split": episodes[0].split if episodes else "unknown",
+        "arms": arms,
+        "method_notes": {arm: METHOD_ADAPTATION_NOTES.get(arm, {}) for arm in arms},
+        "budget": {
+            "protocol_version": SOCIAL_TOM_BUDGET_POLICY.protocol_version,
+            "max_private_steps_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_private_steps_per_turn,
+            "max_model_calls_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_model_calls_per_turn,
+            "max_tool_calls_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_tool_calls_per_turn,
+            "max_subcalls_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_subcalls_per_turn,
+            "max_tokens_per_call": SOCIAL_TOM_BUDGET_POLICY.max_tokens_per_call,
+            "max_total_tokens_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_total_tokens_per_turn,
+        },
+        "shell_workspace": shell_ws.manifest(),
+        "docker_image": docker_image if needs_docker else None,
+        "docker_image_id": img_id,
+        "h_prediction_schema": h_prediction_schema,
+        "episodes": len(episodes),
+        "paired_units": len(pair_keys),
+        "keys": [ep.record_key for ep in episodes],
+        "tasks": [ep.manifest_entry() for ep in episodes],
+        "hashes": hashes,
+        "extra": extra_meta or {},
+    }
+
+
+def play_social_tom_episode(
+    *,
+    episode: SocialTomEpisode,
+    adapter_factory: Callable[[SocialTomEpisode], Any],
+    call_model: Any,
+    partner_controller_factory: Callable[[SocialTomEpisode, Any], Any],
+    semaphore: Any = None,
+    docker_image: str = "socialexec-ci:py312",
+    run_dir: Path | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run one complete episode in true causal order across evaluated and partner seats."""
+    started = time.monotonic()
+    adapter = adapter_factory(episode)
+    scenario_payload = {
+        **episode.item_payload,
+        "item_id": episode.item_id,
+        "evaluated_seat": episode.evaluated_seat,
+        "other_roles": episode.other_roles,
+        "protocol_version": episode.protocol_version,
+    }
+    state = adapter.initialize(scenario_payload, seed=episode.env_seed)
+    partner_ctrl = partner_controller_factory(episode, call_model)
+    agent = build_social_tom_agent(
+        method_id=episode.arm,
+        benchmark=episode.benchmark,
+        episode_key=episode.record_key,
+        seat_name=episode.evaluated_seat,
+        call_model=call_model,
+        model=episode.model,
+        reasoning_effort=episode.effort,
+        docker_image=docker_image,
+        semaphore=semaphore,
+        smoke_probe_bash=episode.smoke_probe_bash,
+    )
+
+    turn_traces: list[dict[str, Any]] = []
+    decision_idx = 0
+    total_input = total_output = total_reasoning = total_calls = total_tool_calls = total_bash_calls = 0
+    total_cost = 0.0
+    c_smoke_probe_turns = 0
+    c_print_only = 0
+    c_task_compute = 0
+    c_cross_reuse = False
+    c_last_tool_status = "no_call"
+    c_post_exec_changes = 0
+    last_exec_action: dict[str, Any] | None = None
+    had_exec_prior = False
+
+    try:
+        while not adapter.is_terminal(state):
+            actor = adapter.current_actor(state)
+            if actor is None:
+                break
+            if actor != episode.evaluated_seat:
+                adapter.advance_non_evaluated(state, partner_ctrl)
+                continue
+
+            decision_idx += 1
+            view = adapter.seat_view(state, actor)
+            res = agent.decide_turn(
+                adapter=adapter,
+                state=state,
+                seat_name=actor,
+                turn_idx=decision_idx,
+                tag_prefix=episode.record_key,
+            )
+            b = res.budget
+            total_input += int(b.get("input_tokens") or 0)
+            total_output += int(b.get("output_tokens") or 0)
+            total_reasoning += int(b.get("reasoning_tokens") or 0)
+            total_calls += int(b.get("model_calls") or 0)
+            total_tool_calls += int(b.get("tool_calls") or 0)
+            total_cost += float(b.get("cost_usd") or 0.0)
+
+            bash_sum = (res.audit or {}).get("bash_summary") or {}
+            if bash_sum:
+                total_bash_calls += int(bash_sum.get("bash_calls") or 0)
+                c_print_only += int(bash_sum.get("print_history_only_calls") or 0)
+                c_task_compute += int(bash_sum.get("task_computation_calls") or 0)
+                c_cross_reuse = c_cross_reuse or bool(bash_sum.get("cross_turn_script_reuse"))
+                c_last_tool_status = str(bash_sum.get("tool_status") or c_last_tool_status)
+                if (res.audit or {}).get("smoke_probe"):
+                    c_smoke_probe_turns += 1
+                curr_sub = (res.audit or {}).get("submitted_action")
+                if int(bash_sum.get("bash_calls") or 0) > 0:
+                    if had_exec_prior and last_exec_action is not None and curr_sub != last_exec_action:
+                        c_post_exec_changes += 1
+                    had_exec_prior = True
+                    last_exec_action = curr_sub
+
+            turn_traces.append({
+                "turn_idx": decision_idx,
+                "seat_name": actor,
+                "round_no": view.round_no,
+                "visible_evidence_summary": json.dumps(view.extra_visible, ensure_ascii=False)[:600],
+                "error_category": res.error_category,
+                "error_msg": res.error_msg,
+                "repair_attempted": res.repair_attempted,
+                "used_fallback": res.used_fallback,
+                "budget": res.budget,
+                "call_records": res.call_records,
+                "audit": res.audit,
+            })
+
+            if res.action is None:
+                if hasattr(adapter, "record_parse_failure"):
+                    adapter.record_parse_failure(state, actor, res.error_msg or res.error_category)
+                break
+            adapter.execute_action(state, res.action)
+    finally:
+        if hasattr(adapter, "close_state"):
+            adapter.close_state(state)
+
+    raw_score = adapter.score(state)
+    partner_usage = getattr(partner_ctrl, "usage_totals", lambda: {})()
+    all_input = total_input + int(partner_usage.get("input_tokens", 0))
+    all_output = total_output + int(partner_usage.get("output_tokens", 0))
+    all_reasoning = total_reasoning + int(partner_usage.get("reasoning_tokens", 0))
+    all_calls = total_calls + int(partner_usage.get("model_calls", 0))
+    all_cost = total_cost + float(partner_usage.get("cost_usd", 0.0))
+
+    trace_obj = {
+        "record_key": episode.record_key,
+        "pair_key": episode.pair_key,
+        "benchmark": episode.benchmark,
+        "arm": episode.arm,
+        "arm_alias": episode.arm_alias,
+        "run_mode": episode.run_mode,
+        "metadata": raw_score.get("trace_metadata", {}),
+        "events": raw_score.get("events", []),
+        "turns": turn_traces,
+        "partner_calls": getattr(partner_ctrl, "call_records", []),
+        "score_raw": {k: v for k, v in raw_score.items() if k not in {"events", "trace_metadata"}},
+    }
+    trace_rel = ""
+    if run_dir is not None:
+        safe_name = hashlib.sha256(episode.record_key.encode("utf-8")).hexdigest()[:20]
+        tpath = Path(run_dir) / "transcripts" / f"{safe_name}.json"
+        save_snapshot(tpath, trace_obj)
+        trace_rel = f"transcripts/{safe_name}.json"
+
+    record = {
+        **episode.manifest_entry(),
+        "elapsed_s": round(time.monotonic() - started, 3),
+        "primary_score": raw_score.get("primary_score"),
+        "passed": raw_score.get("passed"),
+        "termination_reason": raw_score.get("termination_reason", ""),
+        "effective_decisions": int(raw_score.get("effective_decisions", decision_idx)),
+        "parse_failed": bool(raw_score.get("parse_failed", False)),
+        "no_action_opportunity": bool(raw_score.get("no_action_opportunity", decision_idx == 0)),
+        "failure_reason": raw_score.get("failure_reason", ""),
+        "input_tokens": all_input,
+        "output_tokens": all_output,
+        "reasoning_tokens": all_reasoning,
+        "model_calls": all_calls,
+        "tool_calls": total_tool_calls,
+        "bash_calls": total_bash_calls,
+        "cost_usd": round(all_cost, 6),
+        "focal_input_tokens": total_input,
+        "focal_output_tokens": total_output,
+        "focal_reasoning_tokens": total_reasoning,
+        "focal_model_calls": total_calls,
+        "c_smoke_probe_turns": c_smoke_probe_turns,
+        "c_print_history_only_calls": c_print_only,
+        "c_task_computation_calls": c_task_compute,
+        "c_cross_turn_script_reuse": c_cross_reuse,
+        "c_last_tool_status": c_last_tool_status,
+        "c_post_exec_action_changes": c_post_exec_changes,
+        "auxiliary_metrics": raw_score.get("auxiliary_metrics", {}),
+        "trace": trace_rel,
+    }
+    return record, trace_obj
+
+
+def preview_plan(
+    *,
+    manifest: dict[str, Any],
+    episodes: list[SocialTomEpisode],
+    est_calls_per_turn: dict[str, float],
+    est_turns_per_episode: float,
+    availability: dict[str, Any] | None = None,
+    export_manifest: Path | None = None,
+) -> dict[str, Any]:
+    """Zero-cost preview of paired units, sample IDs, schemas, and upper-bound usage estimates."""
+    prices = load_prices(ROOT)
+    model = manifest.get("model", DEFAULT_MODEL)
+    rate = prices.get(model)
+    by_arm: dict[str, int] = {}
+    est_requests_upper = 0
+    for ep in episodes:
+        by_arm[ep.arm] = by_arm.get(ep.arm, 0) + 1
+        est_requests_upper += int(round(est_turns_per_episode * est_calls_per_turn.get(ep.arm, 2.0)))
+
+    per_call_max = int(SOCIAL_TOM_BUDGET_POLICY.max_tokens_per_call or 8192)
+    est_max_output_tokens = est_requests_upper * per_call_max
+    if rate is not None:
+        est_cost = round((est_max_output_tokens / 1_000_000.0) * rate.get("output_usd_per_million", 0.0), 4)
+    else:
+        est_cost = "unknown"
+
+    if export_manifest is not None:
+        save_snapshot(Path(export_manifest), manifest)
+
+    return {
+        "experiment_id": manifest["experiment_id"],
+        "benchmark": manifest["benchmark"],
+        "protocol_version": manifest["protocol_version"],
+        "split": manifest["split"],
+        "model": model,
+        "effort": manifest["effort"],
+        "api_calls": 0,
+        "episodes": len(episodes),
+        "paired_units": manifest["paired_units"],
+        "arms": by_arm,
+        "sample_item_ids": list(dict.fromkeys(ep.item_id for ep in episodes)),
+        "docker_image": manifest.get("docker_image"),
+        "docker_image_id": manifest.get("docker_image_id"),
+        "h_prediction_schema": manifest.get("h_prediction_schema"),
+        "estimated_upper_bound": {
+            "requests": est_requests_upper,
+            "max_output_tokens_ceiling": est_max_output_tokens,
+            "configured_price_known": rate is not None,
+            "estimated_output_cost_usd_ceiling": est_cost,
+        },
+        "availability": availability or {"ready": True, "missing": []},
+        "hashes": manifest["hashes"],
+    }
+
+
+def _start_stop_timer(run_dir: Path, stop_at: str | None) -> threading.Timer | None:
+    if not stop_at:
+        return None
+    deadline = datetime.fromisoformat(stop_at)
+    now = datetime.now(deadline.tzinfo)
+    delay = max(1.0, (deadline - now).total_seconds())
+    timer = threading.Timer(delay, lambda: request_pause(run_dir))
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def run_live_or_offline_batch(
+    *,
+    episodes: list[SocialTomEpisode],
+    manifest: dict[str, Any],
+    run_dir: Path,
+    adapter_factory: Callable[[SocialTomEpisode], Any],
+    partner_controller_factory: Callable[[SocialTomEpisode, Any], Any],
+    max_balance_drop: str | float,
+    max_tokens: int | None = None,
+    concurrency: int = 8,
+    max_concurrency: int = 16,
+    docker_concurrency: int = 4,
+    show_progress: bool = True,
+    offline_call_model: Any = None,
+    stop_at: str | None = None,
+    docker_image: str = "socialexec-ci:py312",
+) -> dict[str, Any]:
+    """Execute a Social-ToM batch via the shared runtime controller (with full resume & budget safety)."""
+    run_dir = Path(run_dir)
+    if offline_call_model is not None:
+        billing_provider = OfflineSmokeBilling()
+        if max_balance_drop is None:
+            max_balance_drop = "100.00"
+        prices: dict[str, Any] = {}
+        call_factory = lambda: offline_call_model
+    else:
+        default_creds, profile_creds = load_gateway_credentials_checked(episodes)
+        billing_provider = load_billing(
+            ROOT,
+            default_creds,
+            evaluated_credentials=tuple(profile_creds),
+        )
+        prices = load_prices(ROOT)
+        call_factory = lambda: None  # initialized per-worker with ToolChat
+
+    timer = _start_stop_timer(run_dir, stop_at)
+    try:
+        def prepare(_rd: Path) -> None:
+            if METHOD_SOCIALEXEC_BASH in (manifest.get("arms") or []):
+                if _docker_image_id(docker_image) is None:
+                    raise RuntimeError(f"Docker image {docker_image!r} is missing; cannot run SocialExec Workspace (C)")
+
+        def worker(task: SocialTomEpisode, scheduler: Any) -> dict[str, Any]:
+            if offline_call_model is not None:
+                rec, _ = play_social_tom_episode(
+                    episode=task,
+                    adapter_factory=adapter_factory,
+                    call_model=offline_call_model,
+                    partner_controller_factory=partner_controller_factory,
+                    semaphore=scheduler.docker_semaphore,
+                    docker_image=docker_image,
+                    run_dir=run_dir,
+                )
+                return rec
+            _, eval_creds = resolve_role_credentials(task.model, ROOT)
+            with ToolChat(eval_creds) as chat:
+                rec, _ = play_social_tom_episode(
+                    episode=task,
+                    adapter_factory=adapter_factory,
+                    call_model=chat,
+                    partner_controller_factory=partner_controller_factory,
+                    semaphore=scheduler.docker_semaphore,
+                    docker_image=docker_image,
+                    run_dir=run_dir,
+                )
+                return rec
+
+        batch_res = execute_batch(
+            tasks=episodes,
+            run_dir=run_dir,
+            frozen=manifest,
+            prepare=prepare,
+            worker=worker,
+            prices=prices,
+            billing_provider=billing_provider,
+            max_balance_drop=max_balance_drop,
+            max_tokens=max_tokens,
+            initial_concurrency=concurrency,
+            max_concurrency=max_concurrency,
+            docker_concurrency=docker_concurrency,
+            show_progress=show_progress,
+        )
+    finally:
+        if timer is not None:
+            timer.cancel()
+
+    strict = (batch_res.get("state") == "completed") and int(batch_res.get("error_count") or 0) == 0
+    summary = summarize_social_tom_run(
+        run_dir,
+        expected_experiment_id=manifest["experiment_id"],
+        strict=strict,
+        out_dir=run_dir / "summary",
+    )
+    return {"batch": batch_res, "summary": summary, "error_count": len(batch_res.get("errors") or [])}
+
+
+def load_gateway_credentials_checked(episodes: list[SocialTomEpisode]) -> tuple[Any, list[Any]]:
+    """Resolve model credentials strictly without silent model substitution."""
+    from socialrsi.env import load_gateway_credentials
+
+    default_creds, _profiles = load_gateway_credentials(ROOT)
+    eval_creds_list = []
+    for model_id in sorted({ep.model for ep in episodes}):
+        _, ec = resolve_role_credentials(model_id, ROOT)
+        if ec.model != model_id:
+            raise ValueError(
+                f"Model mismatch: requested {model_id!r}, resolved llm.toml model {ec.model!r}. "
+                "Refusing silent model substitution."
+            )
+        eval_creds_list.append(ec)
+    return default_creds, eval_creds_list

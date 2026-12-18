@@ -1,0 +1,94 @@
+"""Arm A (text_base): native single-call text baseline."""
+from __future__ import annotations
+
+from typing import Any
+
+from socialrsi.agents.social_tom.methods import (
+    METHOD_TEXT_BASE,
+    SOCIAL_TOM_BUDGET_POLICY,
+    TurnBudgetMeter,
+    method_alias,
+)
+from socialrsi.agents.social_tom.turn_utils import TurnDecisionResult, parse_with_uniform_repair
+from socialrsi.core.models import BudgetPolicy
+
+
+class TextBaseAgent:
+    """Native text seat agent using only seat-scoped prompt and uniform 1-shot repair."""
+
+    method_id = METHOD_TEXT_BASE
+
+    def __init__(
+        self,
+        *,
+        call_model: Any,
+        model: str,
+        reasoning_effort: str = "low",
+        budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY,
+    ) -> None:
+        self.call_model = call_model
+        self.model = model
+        self.reasoning_effort = reasoning_effort
+        self.budget_policy = budget_policy
+
+    def decide_turn(
+        self,
+        *,
+        adapter: Any,
+        state: Any,
+        seat_name: str,
+        turn_idx: int,
+        tag_prefix: str,
+    ) -> TurnDecisionResult:
+        meter = TurnBudgetMeter(policy=self.budget_policy)
+        system, messages = adapter.render_turn_prompt(state, seat_name)
+        tag = f"{tag_prefix}/t{turn_idx}_text"
+        max_tok = meter.next_max_tokens(system, messages)
+        if max_tok is None:
+            raise RuntimeError(f"Budget exhausted before text call: {meter.budget_exhausted_reason}")
+
+        resp = self.call_model(
+            self.model,
+            system,
+            messages,
+            tools=None,
+            reasoning_effort=self.reasoning_effort,
+            max_tokens=max_tok,
+            _role="evaluated",
+            tag=tag,
+        )
+        meter.record_response(stage="text_action", raw_resp=resp, is_auxiliary=False, tag=tag)
+        initial_text = str(resp.get("text") or "")
+        action, final_text, err, cat, repaired, used_fb = parse_with_uniform_repair(
+            adapter=adapter,
+            state=state,
+            seat_name=seat_name,
+            system=system,
+            messages=messages,
+            initial_text=initial_text,
+            call_model=self.call_model,
+            model=self.model,
+            reasoning_effort=self.reasoning_effort,
+            meter=meter,
+            tag_prefix=f"{tag_prefix}/t{turn_idx}",
+        )
+        return TurnDecisionResult(
+            method_id=self.method_id,
+            method_alias=method_alias(self.method_id),
+            seat_name=seat_name,
+            turn_idx=turn_idx,
+            raw_text=final_text,
+            action=action,
+            error_msg=err,
+            error_category=cat,
+            repair_attempted=repaired,
+            used_fallback=used_fb,
+            budget=meter.as_budget_dict(),
+            call_records=meter.call_records,
+            audit={
+                "explicit_judgment": "unknown",
+                "proposed_action": action.payload if action else None,
+                "submitted_action": {"name": action.name, "payload": action.payload} if action else None,
+                "error_category": cat,
+            },
+        )

@@ -14,15 +14,20 @@ from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
 from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
 from socialrsi.experiments import (
     active_workspace,
-    decision_replay,
-    first_message,
     avalon,
+    craft,
+    ct,
+    decision_replay,
+    enact,
     external_baselines,
+    first_message,
     fixed_opening,
+    hanabi,
     hiddenbench,
     ncp_exploretom,
     perspective_study,
     preliminary,
+    rhs,
     social_interaction as si,
 )
 from socialrsi.experiments.registry import ROOT, list_experiments, lookup_experiment, resolve_experiment_run
@@ -42,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     hiddenbench.add_parser(commands)
     ncp_exploretom.add_parser(commands)
     avalon.add_parser(commands)
+    ct.add_parser(commands)
+    hanabi.add_parser(commands)
+    craft.add_parser(commands)
+    rhs.add_parser(commands)
+    enact.add_parser(commands)
     fixed_opening.add_parser(commands)
     perspective_study.add_parser(commands)
     external_baselines.add_parser(commands)
@@ -203,6 +213,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = ncp_exploretom.dispatch(args)
         elif args.command == "avalon":
             result = avalon.dispatch(args)
+        elif args.command == "ct":
+            result = ct.dispatch(args)
+        elif args.command == "hanabi":
+            result = hanabi.dispatch(args)
+        elif args.command == "craft":
+            result = craft.dispatch(args)
+        elif args.command == "rhs":
+            result = rhs.dispatch(args)
+        elif args.command == "enact":
+            result = enact.dispatch(args)
         elif args.command == "first-message":
             result = first_message.dispatch(args)
         elif args.command == "decision-replay":
@@ -251,6 +271,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     parser.error("Use ncp-exploretom summary --run-id ID")
                 if exp_id == avalon.EXPERIMENT_ID:
                     parser.error("Use avalon summary --run-id ID")
+                if exp_id == ct.EXPERIMENT_ID:
+                    parser.error("Use ct summary --run-id ID")
+                if exp_id == hanabi.EXPERIMENT_ID:
+                    parser.error("Use hanabi summary --run-id ID")
+                if exp_id == craft.EXPERIMENT_ID:
+                    parser.error("Use craft summary --run-id ID")
+                if exp_id == rhs.EXPERIMENT_ID:
+                    parser.error("Use rhs summary --run-id ID")
+                if exp_id == enact.EXPERIMENT_ID:
+                    parser.error("Use enact summary --run-id ID")
                 if exp_id == active_workspace.EXPERIMENT_ID:
                     parser.error("Use active-workspace summary for the frozen 288-episode run")
                 target = Path(args.run_dir)
@@ -282,6 +312,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error("Use ncp-exploretom preview")
             elif exp_id == avalon.EXPERIMENT_ID:
                 parser.error("Use avalon preview")
+            elif exp_id == ct.EXPERIMENT_ID:
+                parser.error("Use ct preview")
+            elif exp_id == hanabi.EXPERIMENT_ID:
+                parser.error("Use hanabi preview")
+            elif exp_id == craft.EXPERIMENT_ID:
+                parser.error("Use craft preview")
+            elif exp_id == rhs.EXPERIMENT_ID:
+                parser.error("Use rhs preview")
+            elif exp_id == enact.EXPERIMENT_ID:
+                parser.error("Use enact preview")
             elif exp_id == active_workspace.EXPERIMENT_ID:
                 result = active_workspace.Study().preview()
             elif exp_id == "preliminary/static":
@@ -331,6 +371,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error("Use ncp-exploretom run --run-id ID --max-balance-drop CAP")
             if args.experiment == avalon.EXPERIMENT_ID:
                 parser.error("Use avalon run --run-id ID --max-balance-drop CAP")
+            if args.experiment == ct.EXPERIMENT_ID:
+                parser.error("Use ct run --run-id ID --max-balance-drop CAP")
+            if args.experiment == hanabi.EXPERIMENT_ID:
+                parser.error("Use hanabi run --run-id ID --max-balance-drop CAP")
+            if args.experiment == craft.EXPERIMENT_ID:
+                parser.error("Use craft run --run-id ID --max-balance-drop CAP")
+            if args.experiment == rhs.EXPERIMENT_ID:
+                parser.error("Use rhs run --run-id ID --max-balance-drop CAP")
+            if args.experiment == enact.EXPERIMENT_ID:
+                parser.error("Use enact run --run-id ID --max-balance-drop CAP")
             if args.experiment == active_workspace.EXPERIMENT_ID:
                 parser.error("Use active-workspace run --max-balance-drop CAP for the frozen plan")
             if args.experiment not in ("workspace/social_interaction", "phase17", "17"):
