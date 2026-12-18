@@ -120,11 +120,12 @@ def play(
     skill: str,
     image: str | None = None,
     semaphore: Any = None,
+    agent_factory: Any = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     adapter = NCPExploreToMAdapter()
     state = adapter.initialize(episode.task, seed=episode.repeat)
     events: list[dict[str, Any]] = []
-    agent = WorkspaceSeatAgent(
+    agent = (agent_factory or WorkspaceSeatAgent)(
         arm=episode.arm,
         seat_name="controller",
         call_model=call_model,
@@ -135,6 +136,7 @@ def play(
         image=image,
         semaphore=semaphore,
         event_sink=events.append,
+        **({"view": lambda: adapter.seat_view(state)} if agent_factory else {}),
     )
 
     while not adapter.is_terminal(state):

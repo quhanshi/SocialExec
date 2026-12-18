@@ -127,12 +127,13 @@ def play(
     skill: str,
     image: str | None = None,
     semaphore: Any = None,
+    agent_factory: Any = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     adapter = AvalonBenchmarkAdapter()
     env_seed = episode.opening.env_seed + episode.repeat * 1000
     state = adapter.initialize(episode.opening, seed=env_seed)
     events: list[dict[str, Any]] = []
-    agent = WorkspaceSeatAgent(
+    agent = (agent_factory or WorkspaceSeatAgent)(
         arm=episode.arm,
         seat_name=state.evaluated_seat_name,
         call_model=call_model,
@@ -143,6 +144,7 @@ def play(
         image=image,
         semaphore=semaphore,
         event_sink=events.append,
+        **({"view": lambda: adapter.seat_view(state, state.evaluated_seat_name)} if agent_factory else {}),
     )
 
     repair_attempts_log: list[dict[str, Any]] = []

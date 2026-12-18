@@ -1,5 +1,15 @@
 # SocialExec 实验报告
 
+**[可执行工作区的上限验证](upper_bound_1218/README.md)**　HiddenBench 主动追问后由 57/212 升到 197/212。Avalon 给出枚举结果后，60 对整局估算费用降 61.25%，胜率收益未得到验证。[方法和复算](../../experiments/workspace/bash/upper_protocol.md) · [分开计量输入和输出](upper_bound_1218/costs.csv)
+
+**[三个社会推理基准的 Bash 工作区实测](bash_social_1218/README.md)**　4,393 局。HiddenBench 两轮持平，15 轮与 Avalon 的差异换种子后反向。NCP 按 34 种目标结构各取一个背景，单列解读。[配对与费用](bash_social_1218/overview.csv) · [首个请求与后续请求](bash_social_1218/round_cost.csv)
+
+**[Bash 工作区 v4 和排班专项](workspace_bash_1214/v4/README.md)**　112 局中，命令非零退出由 21 次降到 2 次，字段越界由 13 次降到 0 次。整局通过由 108 局变为 107 局。[分开计量输入和输出](workspace_bash_1214/v4/paired.csv)
+
+**[Bash 工作区修复与 DeepSeek 复测](workspace_bash_1214/retest.md)**　v3 相同的 32 局里，纯文本、Bash、Bash 加预装库分别通过 29、31、32 局。按输出单价为输入的 4 倍估算，两个工具组分别节省约 20% 和 14%。[分开计量输入和输出](workspace_bash_1214/v3/paired.csv)
+
+**[DeepSeek 会主动复用 Bash 工作区吗？](workspace_bash_1214/README.md)**　72 局主试验中，开放预装库的 24 局有 4 局导入，未观察到跨轮重跑。追加 40 局中，复用提示组保存脚本 6/16 局，实际跨轮重跑 1/16 局。[汇总](workspace_bash_1214/summary.csv) · [报价复算](workspace_bash_1214/quote_checks.csv)
+
 **[首轮 Python 到底检查了什么？](CI_code_audit.md)**　团队协调 54 局中，11 局做任务计算，15 局检查自拟假设，28 局写死判断或展示草稿。信息获取相对原始 Exec 独赢的 19 局中，11 局属于后两类。[111 局标注](CI_code_audit.csv) · [离线复核](../../scripts/analyze_ci_code_audit.py)
 
 **[首轮自由编程能迁移到团队协调吗？](CI_first_check_transfer.md)**　54 个开场中，原始 Exec 通过 34 局，自由编程与文字检查各 30 局，隐藏首轮成功输出 36 局。9 个团队决定场景都需要后续发言才能触发队友配合。[270 局明细](CI_first_check_transfer.csv) · [离线复算](../../scripts/analyze_ci_first_check_transfer.py)

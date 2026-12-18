@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
@@ -14,33 +13,7 @@ from typing import Any
 import requests
 
 from socialrsi.env import ModelCredentials, load_credentials
-
-_DSML_MARKER_RE = re.compile(r"<\s*[｜|]?\s*DSML[^>]*>.*$", re.S)
-
-
-def sanitize_dsml_text(value: str) -> str:
-    """Strip any leaked DeepSeek <｜DSML｜> XML fragments from tool argument strings."""
-    if not isinstance(value, str):
-        return value
-    cleaned = _DSML_MARKER_RE.sub("", value)
-    if "</parameter" in cleaned:
-        cleaned = cleaned.split("</parameter", 1)[0]
-    if "<" in cleaned and "invoke" in cleaned:
-        cleaned = cleaned.split("<", 1)[0]
-    return html.unescape(cleaned).strip()
-
-
-def sanitize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
-    """Sanitize string/list values inside parsed tool call arguments."""
-    out: dict[str, Any] = {}
-    for k, v in args.items():
-        if isinstance(v, str):
-            out[k] = sanitize_dsml_text(v)
-        elif isinstance(v, list):
-            out[k] = [sanitize_dsml_text(x) if isinstance(x, str) else x for x in v]
-        else:
-            out[k] = v
-    return out
+from socialrsi.runtime.model_text import sanitize_dsml_text, sanitize_tool_args, validate_tool_arguments
 
 
 def _build_proxy_map() -> dict[str, str]:
@@ -222,24 +195,9 @@ def parse_first_tool_call(body: dict[str, Any]) -> tuple[str, dict[str, Any], di
         tc = tcs[0]
         fn = tc.get("function") or {}
         name = str(fn.get("name") or "").strip()
-        raw_args = fn.get("arguments") or "{}"
-        if isinstance(raw_args, dict):
-            parsed = dict(raw_args)
-        else:
-            try:
-                parsed = json.loads(raw_args)
-            except Exception:
-                cleaned = sanitize_dsml_text(str(raw_args))
-                # Try recovering JSON object substring
-                m = re.search(r"\{.*\}", cleaned, re.S)
-                if not m:
-                    raise ValueError(f"Unparseable tool arguments for {name}: {str(raw_args)[:160]}")
-                parsed = json.loads(m.group(0))
-        if not isinstance(parsed, dict):
-            raise ValueError(f"Tool arguments for {name} did not decode to dict")
-        return name, sanitize_tool_args(parsed), msg
+        return name, validate_tool_arguments(fn.get("arguments")), msg
 
-    content = str(msg.get("content") or "").strip()
+    content = sanitize_dsml_text(str(msg.get("content") or "")).strip()
     m = re.search(r"\{.*\}", content, re.S)
     if m:
         obj = json.loads(m.group(0))

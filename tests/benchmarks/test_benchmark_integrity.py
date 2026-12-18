@@ -56,6 +56,7 @@ def test_local_tags_never_reach_sdk(monkeypatch, stream):
             out = chat(creds.model, "rules", [{"role": "user", "content": "act"}],
                        tag=tag, reasoning_effort="low", max_tokens=512)
             assert out["text"] == "ok"
+            assert out["text_diagnostics"] == {"raw_chars": 2, "clean_chars": 2, "contains_dsml": False}
     assert len(seen) == 3
     for body in seen:
         assert "tag" not in body and "_role" not in body

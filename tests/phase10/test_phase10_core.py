@@ -79,7 +79,7 @@ def test_contextvar_addendum_isolation_across_threads() -> None:
     assert _ADDENDUM_VAR.get() is None
 
 
-def test_dsml_sanitization_strips_xml_fragments() -> None:
+def test_dsml_sanitization_only_changes_public_text() -> None:
     dirty = {
         "text": 'Agreed on terms.<｜DSML｜invoke name="send_message"><｜DSML｜parameter name="x">1</parameter>',
         "tool_calls": [
@@ -95,7 +95,7 @@ def test_dsml_sanitization_strips_xml_fragments() -> None:
     }
     clean = sanitize_ci_response(dirty)
     assert clean["text"] == "Agreed on terms."
-    assert "</parameter>" not in clean["tool_calls"][0]["input"]["content"]
+    assert clean["tool_calls"][0]["input"]["content"] == "def f():\n    return 1\n</parameter>"
 
 
 def test_windows_sandbox_runs_real_takeover_workspace(tmp_path: Path) -> None:

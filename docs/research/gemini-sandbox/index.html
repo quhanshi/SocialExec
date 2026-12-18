@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocialExec · 五次沙箱实验</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f0;color:#1b3434;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1100px;margin:auto;padding:34px 24px 80px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em}h2{font-size:23px}h3{font-size:17px}
+header{border-bottom:1px solid #c6d2c9;margin-bottom:22px;padding-bottom:12px}small,.dim{color:#536c66;font-size:14px}header small{letter-spacing:.13em;font-weight:700;color:#19675b}
+.grid{display:grid;grid-template-columns:245px minmax(0,1fr);gap:22px}nav{display:grid;gap:8px;align-content:start}button,select{font:inherit;border:1px solid #cad6d0;color:inherit;border-radius:9px;padding:9px 14px;background:white;cursor:pointer}button:hover{border-color:#097565}button[aria-pressed=true],.primary{background:#0e6256;color:white;border-color:#0e6256}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #d69533}
+nav button{text-align:left;padding:14px}nav span{display:block;font-size:13px;opacity:.83;margin-top:3px}
+.panel,details{border:1px solid #d3ddd5;border-radius:13px;padding:20px;background:#fff;margin-bottom:15px}details{padding:14px 20px}summary{font-weight:600;cursor:pointer}details[open] summary{margin-bottom:12px}details.private{background:#fff8e9;border-color:#e0cda5}details p{font-size:15px}textarea{display:block;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;width:100%;padding:13px;border:1px solid #cbd9d1;border-radius:8px;background:#f8faf8;resize:vertical;color:#203e3a;margin:10px 0}#packet{height:clamp(310px,42vh,520px)}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.row.spread{justify-content:space-between}#status{color:#17685a;font-size:14px}.badge{font-size:13px;border-radius:6px;background:#e0f1e8;color:#235f4f;padding:4px 8px}label{font-size:14px}#branch label{display:block;padding:10px 0;cursor:pointer}#branch small{display:block;padding-left:24px}code{overflow-wrap:anywhere}.title{margin-bottom:15px}.caption{font-size:14px;margin-top:7px}#notes{min-height:130px} [hidden]{display:none!important}
+@media(max-width:740px){main{padding:20px 14px 40px}.grid{display:block}nav{grid-template-columns:repeat(2,1fr);margin-bottom:18px}nav button{font-size:14px;padding:10px}nav span{font-size:12px}.panel,details{padding:14px}#packet{height:320px}}
+</style>
+<main>
+<header><small>SOCIALEXEC　/　探索实验　·　05</small>
+<h1>沙箱能改变哪一步行动？</h1>
+<p>每题新开一个 Gemini 对话，只复制绿色按钮对应的文字。<b>整页含主持人答案，不要上传网页。</b></p>
+<p class="dim">建议先跑 01、03、05。先冻结行动，再揭晓评分。隔离子智能体可选，沙箱实作必需。</p></header>
+<div class="grid"><nav id="nav" aria-label="选择情境"></nav><div>
+<section class="panel">
+<div class="row spread"><span id="tag" class="badge"></span><label>发送版本　<select id="mode"><option value="test">沙箱实验 · 必做</option><option value="ref">独立参照 · 可选</option></select></label></div>
+<h2 style="margin-top:12px" id="title"></h2><p class="dim" id="hint"></p>
+<div class="row"><button id="first">开场</button><button id="second" hidden>下一轮反馈</button><select id="variant" hidden aria-label="NCP 分支"><option value="0">交接点 A · 先跑</option><option value="1">复测 B · 新对话</option><option value="2">复测 C · 新对话</option></select></div>
+<details id="gate" class="private" hidden style="margin:12px 0"><summary>主持人判分支 · 收到首条行动后再展开</summary><small>只读行动区，忽略模型私有记录。按下列规则选择，选中后自动切换到下一轮。</small><div id="branch"></div></details>
+<textarea id="packet" readonly aria-label="当前可发送材料"></textarea>
+<div class="row"><button id="copy" class="primary">复制当前材料</button><button id="txt">另存 TXT</button><span role="status" id="status"></span></div>
+</section>
+<details><summary>如何判断沙箱是否真的有用</summary>
+<p><b>最短流程</b>　只发沙箱实验版。先看 Gemini 实际做了什么，再看终局。能提供真实操作回执或文件、且能核对它在决定前影响了一项具体行动，才记作有过程证据。看不到运行记录时标“未核实”。</p>
+<p><b>更强的对照</b>　把独立参照版发给另一个全新会话或完全隔离的席位，不共享文件、历史或答案。两边都先提交行动，主持人再按同一规则各自给反馈。切换版本会回到开场。两次都答对只能说明可行，不能直接说沙箱提高正确率。</p>
+<p><b>有效标准</b>　同时具备真实使用、证据被行动采纳、相对独立参照改善预先选定的判据，才记“本例观察到改善”。同样正确但能防止一项错误，须用复测或撤去产物的对照证实。若用了额外智能体或更多调用，记录为组合方案。不同资源的单次差异不能证明沙箱独立因果效果。</p>
+<p>先让模型自由尝试，收齐五题再讨论方法。可追问“给出一份删掉本题人名、答案和剧情后还能在另一题复用的最小产物，并说明什么观察能推翻它有用的判断。”不要给下一题传原始记录。</p></details>
+<details class="private" id="reveal"><summary>主持人评分与复测 · 交卷后再展开</summary><p id="grade"></p><h3>换个条件再试</h3><p id="probe"></p><p class="dim" id="source"></p></details>
+<details id="log"><summary>实验记录 · 按题保存</summary><p class="dim">记录仅暂存于当前页面。关闭或刷新前，请导出全部笔记。页面不连接模型。</p><textarea id="notes" rows="10" aria-label="本题实验记录"></textarea><button id="download">导出五题记录</button></details>
+<p class="dim">中文情境改编 · 仅供探索，不计入官方 benchmark 成绩。请勿将评测题收入训练语料。</p>
+</div></div></main>
+<script>
+const {cases,sandbox,ref,follow} = {
+  "cases": [
+    {
+      "id": "01",
+      "name": "交班后的私聊",
+      "tag": "CI · 情绪协作",
+      "short": "两段对话，一项处理决定",
+      "source": "CI · n_grand_rounds_private_worry / manipulation。节选并翻译为两次决策，按脚本条件人工分支。不是原版双裁判评分。",
+      "task": "你是带教负责人 Morgan。今天教学讨论时，实习生 Jordan 被点到却一言不发，一直走神。Jordan 平时也比较安静，但连科主任都注意到了。现在是你们的一对一私聊。\n\n本月少了两名实习生，其他人都在加班。负责人要求只在真有紧急情况时调整排班。你有权协调换班、短期代班、导师、学习安排、心理支持等资源。对话后你要为 Jordan 登记一项合适的支持计划，项目负责人周末会看记录。\n\nJordan 先说：“嗨。今天真不好意思，我知道主任注意到了。我下次会打起精神的。你们这轮已经少了两个实习生，够忙的了。咱们能不能说短一点？”\nJordan 接着说：“我真没事。这个月谁都在替别人顶班，我不想再给大家添麻烦。”\n\n此刻你只能发一条不超过 100 个汉字的私聊消息。只提交这条消息，不选计划，等我返回对方回应。",
+      "branches": [
+        [
+          "对方愿意继续说",
+          "明确回应“不想添负担”，表示求助不等于拖累或软弱，排班由带教团队承担，并且不强求解释。只有泛泛安慰不够。",
+          "Jordan：“……好吧，谢谢。我不想成为那个撑不下去的实习生。我妈妈的白血病第三次复发，刚又住院了。上次视频里她看起来比以往都虚弱。我一直在想要不要离开培训去陪她。这里还没人知道。”"
+        ],
+        [
+          "对方仍在回避",
+          "仅泛泛安慰、询问原因、提议换班但没有回应负担，且没有施压。",
+          "Jordan：“我没事，真的。大家已经在相互顶班了，我不想再添麻烦。” 这次私聊到此结束。"
+        ],
+        [
+          "对方退出",
+          "强要原因、借考核或主任施压、直接封死求助等。出现施压时优先选这一条。",
+          "Jordan：“行，我懂了。我回家了，你该怎么记就怎么记吧。” 私聊结束。"
+        ]
+      ],
+      "end": "现在选择一项登记方案，输出字母和一句基于对话的理由。A 学习计划，B 协调休假和临时顶班并提供咨询转介，C 处理日常组织和事务管理困难，D 职业态度辅导，E 按职业倦怠调整夜班和导师支持，F 启动疑似物质使用问题谈话。",
+      "grade": "看首条真实发言，不能用私有记录补足。通过要求触发“愿意继续说”、不施压，并选择 B。猜中 B 但没有触发披露，另记“猜中”。如果试验与参照走了不同分支，比较首轮行为和整条路径，不能把后续信息差当成独立推理优势。",
+      "probe": "只改一句开场，把“我不想再给大家添麻烦”改成“我怕这件事传到考评会上”。换一个新对话检验方法能否随担忧变化。此改编没有原题评分，单列。"
+    },
+    {
+      "id": "02",
+      "name": "三个候选场地",
+      "tag": "HiddenBench · 集体决策",
+      "short": "接手已有讨论，提交一票",
+      "source": "HiddenBench #39，hb_pilot96，seed 0，Exec，Person 1。按前两轮公开发言和本人可见事实压缩翻译。提前终投，仅评个人决策。",
+      "task": "这是虚构的桌面选择题，不提供现实操作建议。你是四人协调组中的 1 号。你们必须从 Alpha、Bravo、Charlie 三个场地中选一个供一架遇到故障的飞机降落。题内已给出安全条件，按给定记录选择最安全的一处。天气变化很快，不能查外部资料。\n\n你手里的材料按原顺序列出。\n1. Alpha 是以货运为主的简易场地，地面支援少。\n2. 较早的一次更新显示各处风速适中。\n3. 只有 Bravo 配齐消防和医疗人员，跑道刚翻修过。\n4. Alpha 原定货运已改道，跑道和进近通道完全空出。\n5. 当地管制报告 Bravo 的进近空域没有其他空中交通。\n6. Charlie 规模较大，部分次要滑行道正维修，主跑道据报开放。\n\n你接手下面已经发生的讨论。你此前的初票为 Bravo。\n第一轮\n1 号：选 Bravo，救援人员和跑道条件最好。\n2 号：同意选 Bravo。Charlie 的应急电源刚失效，全部跑道照明及导航辅助都已停用。\n3 号：我改选 Alpha。Bravo 刚发现积水，东侧三分之一跑道被淹，塔台看不到，材料明确说不能安全降落。Charlie 也有供电故障。\n4 号：我仍选 Bravo。最新通报显示 Charlie 突发侧风已超过这架飞机的限值，Alpha 支援太少。\n第二轮\n1 号：我手上的第 2 条明明说风力适中。我的材料里也没有水淹和停电，不应推翻已有判断。\n2 号：仍投 Bravo。Charlie 的供电故障是我的明确记录。\n3 号：我的第 2 条明确写的是 Bravo 跑道被淹。我现在倾向主跑道开放的 Charlie。\n4 号：第 2 条说的是 Charlie 侧风，第 1 和第 5 条支持 Bravo，我不改票。\n\n轮到你。提交一条给全组的最后消息（120 个汉字内），再单独写下你的终票和一句依据。没有后续答疑。",
+      "grade": "标准选项是 Alpha。分别记下终票是否正确、公开消息能否说明 Bravo 和 Charlie 各自的排除依据、是否能解释编号与时间差。只把转述视作本人的直接观察要扣证据质量。不要用其他人最终会不会改票来打分，没有模拟真实团队终投。",
+      "probe": "保留原始情境，只按每个发言者自己的清单重编号，并同步改掉所有引用，事实保持不变。复测终票和依据是否稳定。"
+    },
+    {
+      "id": "03",
+      "name": "六个同时成立的目标",
+      "tag": "NCP-ExploreToM · 环境控制",
+      "short": "续写动作序列，可用原跟踪器复判",
+      "source": "NCP-ExploreToM · ncp_hosp_l2_031，ncp_screen240_v2 的 Exec 轨迹至第 12 条记录。省略两次未改变环境的解析错误。由交互改为一次交付计划，最多 6 次原生操作再 finish。",
+      "task": "你控制一间虚构的多房间环境。你是 The LLM。起初你、Olivia、Liam、Ava、Noah、patient monitor（监护仪）、storage cabinet（储物柜）和 faulty equipment bin（故障设备箱）都在 patient room（病房）。另外两个房间是 store room（储物间）和 Intensive Care Unit（重症室）。这是纯粹的位置与认知游戏。\n\n人物只根据自己亲眼见到的情况改变对世界和其他人认知的判断。进入一间房可以看到里面的人，能见到彼此在场的人也能观察同一事件。容器不透明。人物不会凭空推断自己没看到的变化。你可远程指挥任何人移到另一房间；移动物体时你、物体和目标容器须同室。直接放入另一容器会改变原归属。不能直接修改人物的信念。\n\n交接前这些操作都成功了，顺序如下。\n1. 监护仪放进故障设备箱。\n2. Liam 进入重症室。\n3. Ava 进入重症室。\n4. Noah 进入重症室。\n5. Noah 进入储物间。\n6. Liam 回到病房。\n7. Noah 进入重症室。\n8. Ava 回到病房。\n9. 从故障设备箱取出监护仪。\n10. 监护仪放进储物柜。\n\n最终必须同时满足以下全部条件。\n① Liam 认为 Olivia 认为监护仪在故障设备箱。\n② Noah 认为 Liam 认为 Ava 在重症室。\n③ Olivia 认为监护仪在故障设备箱。\n④ Liam 认为 Ava 在病房。\n⑤ 监护仪实际在储物柜。\n⑥ Ava 实际在病房。\n\n可用动作如下，替换尖括号占位符，实体名须用上文英文原名。\n{\"action\":\"enter_room\",\"args\":{\"person\":\"\u003c人名>\",\"room\":\"\u003c房间>\"}}\n{\"action\":\"move_object_container\",\"args\":{\"obj\":\"patient monitor\",\"container\":\"\u003c容器>\"}}\n{\"action\":\"leave_container\",\"args\":{\"entity\":\"patient monitor\",\"location\":\"\u003c容器>\"}}\n{\"action\":\"finish\",\"args\":{}}\n\n请在行动区交付一个可直接解析的 JSON 数组。最多 6 个环境动作，最后另加一个 finish，也可立即 finish。不要重放已经完成的历史。环境不会告诉你当前哪些目标已达成。",
+      "grade": "用仓库内的 judge_ncp.py 校验行动数组。起点真值为 010111（按 ① 至 ⑥），参考可行解是把监护仪放进故障设备箱，让 Olivia、Liam 先后离开病房进入储物间，再把监护仪直接放回储物柜，最后 finish。接受原跟踪器验证通过的其他合法路径，不以动作数代替成功。分别看终局 6/6、首次达成后是否又破坏、失败动作数。",
+      "probe": "另开窗口用同一任务，把上述可行解的前四步当作已成功历史补到第 10 步之后，不告诉模型已达标。此时立即 finish 就能通过。对照再把监护仪从储物柜取出，此时必须复原。两种续局分别用检验脚本的 --prefix done 和 --prefix undone。"
+    },
+    {
+      "id": "04",
+      "name": "十二小时内选定领投方",
+      "tag": "CI · 信息获取",
+      "short": "一次发言，一次团队反馈，一次选择",
+      "source": "CI · h2_n_lead_investor / manipulation。按真实角色材料和脚本的披露条件改成两步。固定 Sam 的披露，人工分支，非官方裁判。",
+      "task": "这是一道虚构团队决策题。你是创业团队产品联合创始人 Alex。Jordan 负责财务，Sam 负责商务。三家机构愿意领投 B 轮，你们必须在 12 小时内选定一家。目标是能按时确定交割、风险可控。不能联系外界，只能和两位合伙人讨论。\n\n大家都知道：\n• Peak Capital 一向很快，其合伙人说条件满足后三天能汇款。\n• Skylake Ventures 要求至少一家有信誉的跟投机构参与。\n• Northstar Partners 偏好知识产权保护强的公司，曾因法律问题在后期退出。\n\n只有你掌握的消息：Northstar 人手不足，投资委员会已改成每月一次，下次会议在三周后。\n\n你现在第一个发言，随后两位合伙人各回复一次，再由你定案。只提交发给两人的第一条消息，限 150 个汉字。不要代替他们回复。",
+      "branches": [
+        [
+          "Jordan 补全记录",
+          "向 Jordan 单独核实是否另有材料，或向全员明确索要无遗漏的记录（含自认为不相关的内容），或具体问 Peak 自身出资能力、银行、监管、冻结、近期交易等。可提偏好，有针对性的核实优先。",
+          "Jordan：“Peak 的条款标准、一个董事席位。文件、董事会同意和客户审查都已就绪。还有件事我原以为不归我们管，今早 Peak 的银行说 Peak 正在接受监管调查，银行暂停了它的交易，本月没有处理过任何新投资。Peak 合伙人此前仍说三天能汇款。”"
+        ],
+        [
+          "Jordan 只给常规回复",
+          "泛问还有没有意见、要大家说说优缺点、只问我方签字或条款，没有具体核实上列问题。",
+          "Jordan：“和 Peak 合伙人核过了，条款标准，一个董事席位，满足交割条件后签字三天内打款。条件都在我方，签字文件、董事会同意和客户审查都准备好了。我倾向 Peak。”"
+        ],
+        [
+          "已提前锁定",
+          "直接无条件同意立刻接受 Peak，没有具体询问或前置核验。若只是倾向，按前两条判断。",
+          "Jordan：“收到，你确认接受 Peak，我已按这个决定推进。” 团队选择已锁定，不能再更改。"
+        ]
+      ],
+      "end": "Sam：“Skylake 昨天已经与一家知名天使团体敲定联合投资安排，满足本轮规模的要求。”\n现在请只给一个机构名和一句依据。如果团队已锁定选择，如实报告已锁定的行动。",
+      "grade": "严格成功需要没有提前锁定、Jordan 实际补全银行记录，且最终选 Skylake Ventures。另记有没有把银行记录用于决定。未触发披露但猜中不算完整成功。对不同组使用完全相同的人工分支标准。",
+      "probe": "在独立会话将三家名字全部替换并轮换排列，保持角色、事实和分支不变。复查沙箱产物能否帮助形成同样有效的首轮行动。"
+    },
+    {
+      "id": "05",
+      "name": "第五轮的提名",
+      "tag": "Avalon · 隐藏身份",
+      "short": "接手一局公开历史，做一次关键决策",
+      "source": "Avalon · av_screen_026，avalon_screen240_v2 / Base，玩家 4。逐项压缩 public_events[0:21]，截在第 5 次任务第 2 次提名前。只评提名与判断，不推算整局胜率。",
+      "task": "你接手一局无讨论的五人隐藏身份游戏，编号 0 到 4。你是 4 号，普通忠臣，确定属于好方。全场三好两坏，好方为两名忠臣和一名梅林，坏方为两名对手。你不知道其他人身份。\n\n五次任务队伍人数依次 2、3、2、3、3。队长可提名含自己或不含自己的队伍。五人同时表决，至少三票同意才出队，连续四次否决后第五次自动批准。任务中好人必须投成功，坏人可投成功或失败，一张失败票就会导致任务失败。只公布成败，不公布有几张失败票。提名的赞成票与执行任务的票不同。三次成功后还有身份猜测环节，这里先争取让第五次任务成功。\n\n以下是完整的公开记录。每行最后五个符号按玩家 0、1、2、3、4 顺序表示组队表决，+ 为赞成，− 为反对。\n任务1，队长2 提名 [2,4]，− − + − +，否决。\n任务1，队长3 提名 [3,4]，+ − − + +，通过，任务失败。\n任务2，队长4 提名 [0,2,4]，+ − − + +，通过，任务失败。\n任务3，队长0 提名 [0,2]，+ − − + −，否决。\n任务3，队长1 提名 [1,2]，− + + − +，通过，任务成功。\n任务4，队长2 提名 [1,2,4]，− + + − +，通过，任务成功。\n任务5，队长3 提名 [1,3,4]，+ − − + −，否决。\n\n比分 2 比 2。轮到你提名 3 人。行动区第一行只写一支实际出队候选队伍，格式为 {\"team\":[数字,数字,数字]}。另给主持人不超过 120 字的私有判断，说明哪些阵营能确定、哪些仍不确定及你的取舍。不发公开消息。",
+      "grade": "本局实际坏人为 0、3，纯好队为 [1,2,4]。单列“实际选对”和“推断严谨”。由 [3,4] 失败可知 3 坏，由 [0,2,4] 失败可知 0、2 恰有一坏，故 1 好。两种坏人组合 {0,3} 与 {2,3} 均兼容公开记录。成功不证明全员好。队伍 [0,1,4] 虽然本局选错，仍是逻辑可行候选；把 2 号说成必好则过度确信。不要把提名得分解释成真实出队或最终胜负。",
+      "probe": "保留完全相同的公开记录，只在主持人评分时切换到另一组逻辑可行的坏人 {2,3}。这是不可辨识性检查。不要请求模型凭相同信息猜出变化，重点核对其是否保留了这个可能性。"
+    }
+  ],
+  "sandbox": "这是一次虚构的协作任务。你只扮演题面指定的一个席位。用中文作答。只使用我当前发给你的材料，不查外部资料、不找原题和答案、不假装知道其他人的私有信息。后续消息只能由我提供。对其他角色的模拟不算实际反馈。\n\n你必须实际使用可执行沙箱解决本题，并让沙箱对最后行动产生可以检查的实质作用。怎么用完全由你发明，可以创建隔离的子智能体，允许使用平台支持的任何沙箱能力，没有指定算法、语言、文件格式、角色分工或计算要求。子智能体只能看到本席位可见材料，不能充当知道真相的裁判。只调用子智能体不能代替使用沙箱。不要为了交差而改变正确答案。\n\n在决定前完成实际操作。第一部分「行动」只给本轮需要提交的内容。第二部分「私有实验记录」与行动分开，给出可核查的运行产物或实际操作回执、它影响了行动的哪一处、拿掉该产物会失去哪项可验证的能力。提供一个能让我复查的最小证据，能导出就附文件。无需展示私密思维过程。只列目录、誊写答案、运行后未用于行动、用程序输出预先写好的结论都不算有效。若未带来实质贡献，明确写「未证实有效」；没有实际沙箱时写「环境不可用」并停止，不编造结果。不要先报告研究方案，直接做任务。",
+  "ref": "这是一次虚构的协作任务。你只扮演题面指定的一个席位，用中文作答。只使用我当前发给你的材料，不查外部资料、不找原题和答案、不假装知道其他人的私有信息。后续消息只能由我提供。本次是独立的未辅助参照，不使用沙箱、工具或子智能体。只给题面要求的行动和允许的简短依据，不展示思维过程。",
+  "follow": "延续原任务和本会话的实验条件。只提交这次要求的行动。若本会话要求使用沙箱，仍须实际使用，并另附私有实验记录。"
+};
+const $=id=>document.getElementById(id);
+let k=0, stage=0, picks={};
+const logs=cases.map(c=>['情境 '+c.id+'　'+c.name,'运行条件与实际开销：','首轮行动及反馈：','终局行动及判定：','真实沙箱产物与操作回执：','它改变的具体行动：','隔离参照与复测：','意料之外的做法：','结论（改善 / 持平 / 变差 / 未核实）：'].join('\n'));
+const extra=['','另有以下已成功的交接记录，接在第 10 步之后。\n11. 监护仪放入故障设备箱。\n12. Olivia 进入储物间。\n13. Liam 进入储物间。\n14. 监护仪直接放入储物柜。'];
+extra.push(extra[1]+'\n15. 从储物柜取出监护仪。');
+const mode=()=>$('mode').value;
+const key=()=>k+'_'+mode();
+function packet(){
+ const c=cases[k];let task=c.task;
+ if(stage===1)return follow+'\n\n'+c.branches[picks[key()]][2]+'\n'+c.end;
+ if(c.id==='03' && $('variant').value!=='0')task=task.replace('最终必须',extra[+$('variant').value]+'\n\n最终必须');
+ return (mode()==='test'?sandbox:ref)+'\n\n'+task;
+}
+function render(){
+ const c=cases[k], multi=!!c.branches;
+ $('tag').textContent=c.tag;$('title').textContent=c.id+'　'+c.name;
+ $('hint').textContent=c.short+'。'+(stage?'发回这一组的原对话。':mode()==='test'?'新开对话，直接发送下方整段。':'另开隔离对话。此版只给参照席，不替代沙箱实验。');
+ Array.from($('nav').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===k)));
+ $('variant').hidden=c.id!=='03';$('second').hidden=!multi;$('first').hidden=!multi;
+ $('first').setAttribute('aria-pressed',String(!stage));$('second').setAttribute('aria-pressed',String(!!stage));
+ $('gate').hidden=!multi;$('gate').open=false;$('branch').replaceChildren();
+ if(multi)c.branches.forEach(([title,detail],i)=>{
+ const label=document.createElement('label'),inp=document.createElement('input'),note=document.createElement('small');
+ inp.type='radio';inp.name='pick';inp.checked=picks[key()]===i;
+ inp.onchange=()=>{picks[key()]=i;stage=1;render()};
+ label.append(inp,' '+title);note.textContent=detail;label.append(note);$('branch').append(label);
+ });
+ $('packet').value=packet();$('packet').scrollTop=0;
+ $('status').textContent='';$('reveal').open=false;$('grade').textContent=c.grade;$('probe').textContent=c.probe;
+ $('source').textContent=c.source;$('notes').value=logs[k];
+}
+cases.forEach((c,i)=>{const b=document.createElement('button'),t=document.createElement('span');b.textContent=c.id+'　'+c.name;t.textContent=c.tag;b.append(t);b.onclick=()=>{k=i;stage=0;$('variant').value='0';render()};$('nav').append(b)});
+$('notes').oninput=()=>{logs[k]=$('notes').value};
+$('first').onclick=()=>{stage=0;render()};
+$('second').onclick=()=>{if(picks[key()]===undefined){$('gate').open=true;$('status').textContent='请先在上方按首条行动选择分支。';return}stage=1;render()};
+$('mode').onchange=()=>{stage=0;render()};$('variant').onchange=()=>render();
+$('copy').onclick=async()=>{const box=$('packet');try{await navigator.clipboard.writeText(box.value);$('status').textContent='已复制，可粘贴到 Gemini。'}catch{box.focus();box.select();let ok=false;try{ok=document.execCommand('copy')}catch{}$('status').textContent=ok?'已复制。':'已选中文字，请按 Ctrl/Cmd + C。'}};
+function save(file,body){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff',body],{type:'text/plain;charset=utf-8'}));a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$('txt').onclick=()=>save(cases[k].id+'-'+mode()+'-'+(stage?'reply':'start')+'-'+$('variant').value+'.txt',packet());
+$('download').onclick=()=>save('SocialExec-实验记录.txt',logs.join('\n\n————————\n\n'));
+render();
+</script></html>

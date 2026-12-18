@@ -400,8 +400,8 @@ def test_g0_policy_retries_once_on_malformed_tool_response() -> None:
     assert args["message"] == "Runway B cleared."
 
 
-def test_html_unescape_and_chunked_judge_merge() -> None:
-    assert sanitize_dsml_text("Finance &amp; Procurement Manager") == "Finance & Procurement Manager"
+def test_literal_html_and_chunked_judge_merge() -> None:
+    assert sanitize_dsml_text("Finance &amp; Procurement Manager") == "Finance &amp; Procurement Manager"
 
     class ChunkedJudge:
         def __init__(self) -> None:

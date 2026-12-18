@@ -1,6 +1,12 @@
 # SocialExec 实验目录
 
+[可执行工作区上限验证](workspace/bash/upper_protocol.md)分别检验主动追问、给出计算结果和程序直接决策的作用。[实测报告](../docs/reports/upper_bound_1218/README.md)
+
 [研究总览](../docs/research/README.md) · [报告目录](../docs/reports/README.md) · [历史批次](../docs/archive/README.md) · [环境准备](../README.md#快速开始)
+
+[Bash 工作区三基准实盘](workspace/bash/social_protocol.md)覆盖 HiddenBench、AvalonBench 和按目标结构抽样的 NCP-ExploreToM。[结果与决策诊断](../docs/reports/bash_social_1218/README.md) · [只用报告 CSV 复算](workspace/bash/summarize_social.py)
+
+[Bash 工作区与 Gemini R4 试用包](workspace/bash/README.md)已完成 [DeepSeek 自选试验和复用提示对照](../docs/reports/workspace_bash_1214/README.md)、[v2 和 v3 复测](../docs/reports/workspace_bash_1214/retest.md)及 [v4 和排班专项](../docs/reports/workspace_bash_1214/v4/README.md)。独立脚本运行，尚未注册为正式实验。
 
 每项实验由 `manifest.yaml` 登记。`runnable` 表示有运行入口，完成情况见对应报告。`archived_readable` 表示统一 CLI 提供历史信息，部分底层实现仍在复用。实验 ID 也可通过 `info` 查询，旧阶段号如 `phase14` 同样可用。
 

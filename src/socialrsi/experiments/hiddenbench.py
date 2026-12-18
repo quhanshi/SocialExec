@@ -99,7 +99,8 @@ def opening(task):
     return adapter, state, digest
 
 
-def play(task, call_model, *, skill, image=None, semaphore=None, prefix=None, capture=False, reminder=""):
+def play(task, call_model, *, skill, image=None, semaphore=None, prefix=None, capture=False, reminder="",
+         agent_factory=None):
     adapter, state, digest = opening(task)
     if prefix is not None:
         if capture or prefix["seed"] != state.seed:
@@ -114,9 +115,12 @@ def play(task, call_model, *, skill, image=None, semaphore=None, prefix=None, ca
         if state.phase != "discussion" or state.current_seat != task.focus:
             raise ValueError("Expected first focal turn")
     events = []
-    agent = HiddenBenchAgent(arm=task.arm, focus_seat=task.focus, call_model=call_model,
-                             model=task.model, reasoning_effort=task.effort, skill=skill,
-                             budget_policy=POLICY, image=image, semaphore=semaphore, event_sink=events.append)
+    agent = (agent_factory or HiddenBenchAgent)(
+        arm=task.arm, focus_seat=task.focus, call_model=call_model,
+        model=task.model, reasoning_effort=task.effort, skill=skill,
+        budget_policy=POLICY, image=image, semaphore=semaphore, event_sink=events.append,
+        **({"view": lambda: adapter.seat_view(state, task.focus)} if agent_factory else {}),
+    )
     agent.discussion_reminder = reminder
     while not adapter.is_terminal(state):
         seat = state.current_seat

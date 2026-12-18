@@ -265,6 +265,11 @@ class AvalonBenchmarkAdapter:
                 "current_leader": env.quest_leader,
                 "team_size": env.get_team_size(),
                 "current_team": sorted(env.get_current_quest_team()) if env.phase >= 1 else [],
+                "public_log": [
+                    {k: event[k] for k in ("type", "mission", "proposal_round", "leader", "team",
+                                           "votes", "approved", "auto_approved", "succeeded") if k in event}
+                    for event in state.public_events
+                ],
                 "quest_results": list(env.quest_results),
                 "done": env.done,
             },

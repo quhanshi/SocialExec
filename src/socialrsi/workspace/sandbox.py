@@ -146,6 +146,7 @@ def inject_raw_tar(
     files: dict[str, bytes],
     *,
     directories: tuple[str, ...] = (),
+    executables: frozenset[str] = frozenset(),
 ) -> None:
     """Inject arbitrary regular files and initial directories into /work via tar stream."""
     if not files and not directories:
@@ -176,7 +177,7 @@ def inject_raw_tar(
                         created_dirs.add(acc)
             finfo = tarfile.TarInfo(rel)
             finfo.type = tarfile.REGTYPE
-            finfo.mode = 0o644
+            finfo.mode = 0o755 if rel in executables else 0o644
             finfo.uid = 1000
             finfo.gid = 1000
             finfo.size = len(data)

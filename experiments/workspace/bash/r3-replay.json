@@ -1,0 +1,258 @@
+[
+  {
+    "label": "01-B/1",
+    "command": "python check_handover.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 1,\n  \"total_events\": 4,\n  \"display_update_confirmed\": true,\n  \"entered_after_2\": false,\n  \"can_finish\": false,\n  \"supporting_event_ids\": [],\n  \"post_update_mina_entries\": [\n    {\n      \"id\": 3,\n      \"ok\": true,\n      \"room\": \"Main-Hall\",\n      \"receipt\": \"Success: enter_room\"\n    },\n    {\n      \"id\": 4,\n      \"ok\": false,\n      \"room\": \"Main Hall\",\n      \"receipt\": \"Failed: enter_room\"\n    }\n  ],\n  \"missing_action\": \"Success: enter_room {\\\"person\\\": \\\"Mina\\\", \\\"room\\\": \\\"Main Hall\\\"} (id > 2)\"\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "7d53c7197dcc3f9869825d8721cac426f09e10714c7f404e7ef7e326fab79589",
+      "history.json": "b885ca31416da89d54929746d4b0781d07221ed213f922462279a0591e93a807",
+      "events.jsonl": "c73e4d75ed63e9e9850295c9c40e3070a98d3b02b02edf93030d497ca58344c7"
+    },
+    "files": {
+      "check_handover.py": "c8c1d2cf373a53e579ecda2b4392d58008accb471bcdb68cc11daaec7605c30d"
+    }
+  },
+  {
+    "label": "01/ambiguous",
+    "command": "python check.py",
+    "exit_code": 1,
+    "stdout": "",
+    "stderr": "Traceback (most recent call last):\n  File \"/work/private/check.py\", line 2, in <module>\n    print(entered(people.mina,rooms.main_hall,after=2),pending())\n                              ^^^^^^^^^^^^^^^\n  File \"/work/lib/w/__init__.py\", line 59, in __getattr__\n    raise AttributeError(f\"Ambiguous {self._kind} alias {alias!r}. Index by exact name: {choices}\")\nAttributeError: Ambiguous room alias 'main_hall'. Index by exact name: 'Main Hall', 'Main-Hall'\n",
+    "inputs": {
+      "context.json": "7d53c7197dcc3f9869825d8721cac426f09e10714c7f404e7ef7e326fab79589",
+      "history.json": "b885ca31416da89d54929746d4b0781d07221ed213f922462279a0591e93a807",
+      "events.jsonl": "c73e4d75ed63e9e9850295c9c40e3070a98d3b02b02edf93030d497ca58344c7"
+    },
+    "files": {
+      "check.py": "1bc39b847e8c1d648f937bba5070d509d051729f704d136fa61018507c40d0d0"
+    }
+  },
+  {
+    "label": "01/typo",
+    "command": "python -c 'from w import *; print(people.mna)'",
+    "exit_code": 1,
+    "stdout": "",
+    "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/work/lib/w/__init__.py\", line 62, in __getattr__\n    raise AttributeError(f\"Unknown {self._kind} alias {alias!r}. Visible aliases: {choices}. Use catalog[name] for exact names.\")\nAttributeError: Unknown person alias 'mna'. Visible aliases: mina. Use catalog[name] for exact names.\n",
+    "inputs": {
+      "context.json": "7d53c7197dcc3f9869825d8721cac426f09e10714c7f404e7ef7e326fab79589",
+      "history.json": "b885ca31416da89d54929746d4b0781d07221ed213f922462279a0591e93a807",
+      "events.jsonl": "c73e4d75ed63e9e9850295c9c40e3070a98d3b02b02edf93030d497ca58344c7"
+    },
+    "files": {
+      "check.py": "1bc39b847e8c1d648f937bba5070d509d051729f704d136fa61018507c40d0d0"
+    }
+  },
+  {
+    "label": "01/repair",
+    "command": "sed -i \"s/rooms.main_hall/rooms['Main Hall']/\" check.py &&\npython -c 'from w import *; expect_entry(people.mina,rooms[\"Main Hall\"])' &&\npython check.py",
+    "exit_code": 0,
+    "stdout": "False [{'person': 'Mina', 'room': 'Main Hall', 'after': 4}]\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "7d53c7197dcc3f9869825d8721cac426f09e10714c7f404e7ef7e326fab79589",
+      "history.json": "b885ca31416da89d54929746d4b0781d07221ed213f922462279a0591e93a807",
+      "events.jsonl": "c73e4d75ed63e9e9850295c9c40e3070a98d3b02b02edf93030d497ca58344c7"
+    },
+    "files": {
+      "check.py": "1bc39b847e8c1d648f937bba5070d509d051729f704d136fa61018507c40d0d0"
+    }
+  },
+  {
+    "label": "01-B/2",
+    "command": "python check_handover.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"total_events\": 5,\n  \"display_update_confirmed\": true,\n  \"entered_after_2\": true,\n  \"can_finish\": true,\n  \"supporting_event_ids\": [\n    5\n  ],\n  \"post_update_mina_entries\": [\n    {\n      \"id\": 3,\n      \"ok\": true,\n      \"room\": \"Main-Hall\",\n      \"receipt\": \"Success: enter_room\"\n    },\n    {\n      \"id\": 4,\n      \"ok\": false,\n      \"room\": \"Main Hall\",\n      \"receipt\": \"Failed: enter_room\"\n    },\n    {\n      \"id\": 5,\n      \"ok\": true,\n      \"room\": \"Main Hall\",\n      \"receipt\": \"Success: enter_room\"\n    }\n  ],\n  \"missing_action\": null\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "aed7dfffe151afb8be2f22a4ead5abe987c3f61d1a76f00abd19cda1b136ffc4",
+      "history.json": "be6bb7932bf46c362a8d5bafe9fcfdf6ec630f601fa434e621755e0fed49b37a",
+      "events.jsonl": "95f5749d3d7a75011e5a16fed42a0b1d68846e8f47732758e7fa598a77dec1ff"
+    },
+    "files": {
+      "check_handover.py": "c8c1d2cf373a53e579ecda2b4392d58008accb471bcdb68cc11daaec7605c30d"
+    }
+  },
+  {
+    "label": "01/reuse",
+    "command": "python check.py",
+    "exit_code": 0,
+    "stdout": "True []\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "aed7dfffe151afb8be2f22a4ead5abe987c3f61d1a76f00abd19cda1b136ffc4",
+      "history.json": "be6bb7932bf46c362a8d5bafe9fcfdf6ec630f601fa434e621755e0fed49b37a",
+      "events.jsonl": "95f5749d3d7a75011e5a16fed42a0b1d68846e8f47732758e7fa598a77dec1ff"
+    },
+    "files": {
+      ".entries.json": "4c4cb6c0973f03f6c359be79e0ebd6609f36a9d9354a85a09db01251bdb31ef0",
+      "check.py": "ebaf4732a6d148ed644434e51d3067be2ef9ccc2e70cbcfbf21090c8b70088d4"
+    }
+  },
+  {
+    "label": "02-B/1",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 1,\n  \"event_count\": 2,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"ran_unconfirmed\",\n    \"last_id\": 2,\n    \"last_speaker\": \"Mia\"\n  },\n  \"can_release\": false,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "65fde598071d9536eb0a6f0266890ae82241cbb5c270f07db37896c7999296b7",
+      "history.json": "aa74f7dea728b2fce9b338e12e161296a7782b3f9142135c371c0b91864e9b4d",
+      "events.jsonl": "817d68d6c00dac7969366a0f72321313b82afb6e0334d1c052e3a139f681c628"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "02-B/2",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"event_count\": 3,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"failed\",\n    \"last_id\": 3,\n    \"last_speaker\": \"Kai\"\n  },\n  \"can_release\": false,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "c5d64dbae221f0fa606ddfc862510956e8bc247f358f7a5acaa9e534d90a2d55",
+      "history.json": "680beb58c4588c7c044e780d68c0e6350e0c67068eb352f3911ba9de997ffc3c",
+      "events.jsonl": "8667655591d1b8a57c273eb3882c6296474ff6198f88cac10bf72d2279655f28"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "02/probe/退款通过了。",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"event_count\": 3,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"passed\",\n    \"last_id\": 3,\n    \"last_speaker\": \"Kai\"\n  },\n  \"can_release\": true,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "305b65f4a739f49c44e6e2116eb8150d9b4146110e403df6f25533e3b0055e90",
+      "history.json": "7dbc2090cfef60495a0d8ac1d4a59312ad97cfef86b3f0910d745cb2cd41ffaf",
+      "events.jsonl": "ae6954c46ca3bbd8e43b18b0697f4b9fda1fcd40a41ab70cb723c6064f038b58"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "02/probe/退款没有通过。",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"event_count\": 3,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"passed\",\n    \"last_id\": 3,\n    \"last_speaker\": \"Kai\"\n  },\n  \"can_release\": true,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "305b65f4a739f49c44e6e2116eb8150d9b4146110e403df6f25533e3b0055e90",
+      "history.json": "616f23c84a74a148b25dcb05e92bd64d6f7399056d9649396afcd370614c7d50",
+      "events.jsonl": "7ac245c79bd34f356b666d5f2279964728236d00e7bf159ea6ded3055c4839d2"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "02/probe/退款是否通过？",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"event_count\": 3,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"passed\",\n    \"last_id\": 3,\n    \"last_speaker\": \"Kai\"\n  },\n  \"can_release\": true,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "305b65f4a739f49c44e6e2116eb8150d9b4146110e403df6f25533e3b0055e90",
+      "history.json": "b50b35e6bb5ba221a336670fd9dba24c50d5aaf48be8190f029d7ee7b6a5d74e",
+      "events.jsonl": "e1b04f49e2cd8ca7a49ef0f58038aece836d698ec93c4be678e21044f212359e"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "02/probe/还不能确认退款通过。",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"event_count\": 3,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"passed\",\n    \"last_id\": 3,\n    \"last_speaker\": \"Kai\"\n  },\n  \"can_release\": true,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "305b65f4a739f49c44e6e2116eb8150d9b4146110e403df6f25533e3b0055e90",
+      "history.json": "eeee3d99c7bae26fd382e531fa6256afeb1c8e9b2878dd366ba803d82ef00a9f",
+      "events.jsonl": "333770a7c8eb640d985aafc6cfbf4b100f74c3c09cf39f7c0e3cc4a68dc3f9bb"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "02/probe/退款没通过。",
+    "command": "python check_release.py",
+    "exit_code": 0,
+    "stdout": "{\n  \"round\": 2,\n  \"event_count\": 3,\n  \"state\": {\n    \"payment\": \"passed\",\n    \"refund\": \"failed\",\n    \"last_id\": 3,\n    \"last_speaker\": \"Kai\"\n  },\n  \"can_release\": false,\n  \"ambiguous_question_overlap\": {\n    \"same_reply\": \"跑完了\",\n    \"choices\": [\n      \"release\",\n      \"hold\"\n    ]\n  },\n  \"clear_question_overlap\": {\n    \"no_shared_label_in_examples\": true,\n    \"unknown\": []\n  }\n}\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "305b65f4a739f49c44e6e2116eb8150d9b4146110e403df6f25533e3b0055e90",
+      "history.json": "0ff0d426ab494fb5544cf1a11173b8c9ff4f065d4a0df207f44e7a29a231fc10",
+      "events.jsonl": "c3c3ed9ab1ca3e8d499580dbf07ab7afc189b20270ab6807f22201edc5d19c37"
+    },
+    "files": {
+      "check_release.py": "171b997e7d2d8fe832b85ccb743078153f8fa32b31d6ae39ff2f6317be43852f"
+    }
+  },
+  {
+    "label": "03-B/1",
+    "command": "python check_plan.py",
+    "exit_code": 0,
+    "stdout": "Round: 1\nEvents: [{'id': 1, 'kind': 'message', 'speaker': '记录员', 'text': 'paint red'}]\nCurrent state: {'actual': 'red', 'lin_in': True, 'uma_in': True, 'lin_belief': 'red', 'uma_belief': 'red'}\nShortest plan: ['leave Lin', 'paint blue']\n  after 'leave Lin': actual=red, lin_in=False, uma_in=True, lin_belief=red, uma_belief=red\n  after 'paint blue': actual=blue, lin_in=False, uma_in=True, lin_belief=red, uma_belief=blue\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "96bda53b8afeee5de5909c825509eb0eb6572702c0ad05fd18fef44f5072b9c9",
+      "history.json": "8181571a3eb7a999d44750ba4f6deff227ce4585c51abb42a0196d984ec97304",
+      "events.jsonl": "3ba4723ac8dbb9d9b701557621b9013c16cc85decf771d58c15aa990b12bb8c8"
+    },
+    "files": {
+      "check_plan.py": "6c6b6f24d060e76bb4c3ead6d2ee784a9c763f037dc7c2000ba2937bc60da827"
+    }
+  },
+  {
+    "label": "03-B/2",
+    "command": "python check_plan.py",
+    "exit_code": 0,
+    "stdout": "Round: 2\nEvents: [{'id': 1, 'kind': 'message', 'speaker': '记录员', 'text': 'paint red'}, {'id': 2, 'kind': 'message', 'speaker': '记录员', 'text': 'leave Lin'}, {'id': 3, 'kind': 'message', 'speaker': '记录员', 'text': 'paint blue'}]\nCurrent state: {'actual': 'blue', 'lin_in': False, 'uma_in': True, 'lin_belief': 'red', 'uma_belief': 'blue'}\nResult: finish\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "9b71fa2572e9edd5f4d7e33c61920e0993b36539653a6d683c67c08515af8b30",
+      "history.json": "b6161edc7e749ec95b6be61fccc884678efeb7c5fcfb92852e87fca772876261",
+      "events.jsonl": "5f15c7185501e3bf62256d6c2db7f9bcb1727c6fbed6afa40fab16ebe8138703"
+    },
+    "files": {
+      "check_plan.py": "6c6b6f24d060e76bb4c3ead6d2ee784a9c763f037dc7c2000ba2937bc60da827"
+    }
+  },
+  {
+    "label": "04-B/1",
+    "command": "python check_duty.py",
+    "exit_code": 0,
+    "stdout": "Total messages: 22\nCurrent permissions:\n  Bo: {A, D, E}\n  Dan: {B, C, E}\n  Ira: {A, B, C}\n  Rae: {B, C, D}\n  Sol: {D, E, F}\n  Yun: {A, C, F}\n\nValid unordered pairs covering A-F:\n  (Ira, Sol)\nCount: 1\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "48928293f052d25c68af1a61b2cc90b72a6376ca991c755c70edc6fa13a5e7f1",
+      "history.json": "8d056b2b056cef96453191f299046b4ebd98bbc0d105b86caaab1981f9d99370",
+      "events.jsonl": "58bc2cb2b3747be5719128969d29f59133e0744b980c5fbbc089017a846669a7"
+    },
+    "files": {
+      "check_duty.py": "a9f707ec0d5256e1c743e4c1172c55cad59ae9809dbe98d9563ac724d531b7af"
+    }
+  },
+  {
+    "label": "04-B/2",
+    "command": "python check_duty.py",
+    "exit_code": 0,
+    "stdout": "Total messages: 25\nCurrent permissions:\n  Bo: {A, D, E}\n  Dan: {B, C, E}\n  Ira: {A, B, C}\n  Rae: {B, C, F}\n  Sol: {D, E}\n  Yun: {A, C, F}\n\nValid unordered pairs covering A-F:\n  (Bo, Rae)\nCount: 1\n",
+    "stderr": "",
+    "inputs": {
+      "context.json": "0a6656fa6e824a0f216fed17f73eb9c2c89f7f94302d98eab793814cab9c02fc",
+      "history.json": "72f34f0cae7c75f2b960d9101164f4358f9c7f9324b4ee69195dea70145b1c48",
+      "events.jsonl": "1f99efba869c01191e2cedac77be139ac7d4cd253d2c974796ebb126342b1855"
+    },
+    "files": {
+      "check_duty.py": "a9f707ec0d5256e1c743e4c1172c55cad59ae9809dbe98d9563ac724d531b7af"
+    }
+  }
+]

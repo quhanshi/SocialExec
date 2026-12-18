@@ -117,8 +117,12 @@ class ToolChat:
             }
             for call in message.get("tool_calls") or []
         ]
+        content = message.get("content") or ""
+        cleaned = sanitize_dsml_text(content)
         result = {
-            "text": sanitize_dsml_text(message.get("content") or ""),
+            "text": cleaned,
+            "text_diagnostics": {"raw_chars": len(content), "clean_chars": len(cleaned),
+                                 "contains_dsml": "DSML" in content},
             "tool_calls": tool_calls,
             "usage": normalize_usage(usage),
             "cost_usd": amount(usage.get("cost")),
