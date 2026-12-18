@@ -83,11 +83,6 @@ def test_enact_strict_standard_visibility_no_leakage_and_baseline_guard() -> Non
         raw=raw_mut,
     )
 
-    s1 = adapter.initialize({"item_id": mixed_rec.task_id, "level1_catalog_only": True}, seed=1)
-    s2 = adapter.initialize(
-        EnactToMAdapter.initialize.__self__ if False else rec_mut,  # placeholder replaced below
-        seed=1,
-    ) if False else None
     ctx1 = build_seat_visible_context(mixed_rec, seat, diagnostic_baseline=False)
     ctx2 = build_seat_visible_context(rec_mut, seat, diagnostic_baseline=False)
     assert ctx1 == ctx2
@@ -114,7 +109,7 @@ def test_enact_strict_standard_visibility_no_leakage_and_baseline_guard() -> Non
         })
 
 
-def test_enact_level2_fails_closed_when_wsl_assets_missing_and_skips_live_run() -> None:
+def test_enact_level2_fail_closed_or_native_scripted_turns(tmp_path) -> None:
     probe = probe_enact_environment()
     adapter = EnactToMAdapter()
     if not probe["level2_ready"]:
@@ -122,5 +117,69 @@ def test_enact_level2_fails_closed_when_wsl_assets_missing_and_skips_live_run() 
             adapter.initialize({"item_id": load_enact_splits(split="smoke")[0].task_id}, seed=1)
         assert "Missing" in str(exc_info.value) or "missing" in str(exc_info.value)
         pytest.skip("EnactToM Level 2/3 Habitat assets not installed in WSL Ubuntu-22.04")
-    else:
-        pytest.skip("Live Habitat installation present; run dedicated Level 2/3 suite.")
+    from socialrsi.experiments import enact
+    from types import SimpleNamespace
+
+    result = enact.run_batch(SimpleNamespace(subcommand="smoke", run_dir=tmp_path, split="smoke",
+                                            arms=["A"], limit=1, no_progress=True))
+    assert result["summary"]["scorable"] == 1
+    assert result["summary"]["run_mode"] == "offline_scripted"
+
+
+def test_enact_host_contract_handles_native_order_without_cross_seat_leak(monkeypatch):
+    from socialrsi.adapters.benchmarks.enact import adapter as enact_adapter
+    from socialrsi.experiments import enact
+    from socialrsi.experiments.social_tom_suite import play_social_tom_episode
+    from socialrsi.workspace.shell import input_files
+    from types import SimpleNamespace
+
+    class Session:
+        def start(self):
+            pass
+
+        def reset_task(self, **kwargs):
+            assert kwargs["max_steps"] == 20
+            return next(replies)
+
+        def step(self, **kwargs):
+            calls.append(kwargs)
+            return next(replies)
+
+        def close(self):
+            calls.append("closed")
+
+    monkeypatch.setattr(enact_adapter, "EnactWslSession", Session)
+    episodes = enact.plan(SimpleNamespace(split="screen", arms=["A"]), run_mode="offline_scripted")
+    for ep in episodes:
+        a = ep.evaluated_seat
+        b = "agent_1" if a == "agent_0" else "agent_0"
+        calls = []
+        replies = iter([
+            {"kind": "decision", "seat": b, "prompt": "private_partner"},
+            {"kind": "perception", "seat": b, "prompt": "tool task"},
+            {"kind": "decision", "seat": a, "prompt": "private_self", "messages": [{"from": b, "text": "hi"}]},
+            {"kind": "probe", "seat": a, "prompt": "terminal probe"},
+            {"kind": "terminal", "turns": 1, "functional_success": False, "literal_tom_probe_score": 0.5},
+        ])
+
+        def model(m, system, messages, **kw):
+            if kw.get("_role") == "partner":
+                assert "private_partner" in str(messages) and "private_self" not in str(messages)
+            if kw.get("_role") == "evaluated":
+                assert "private_self" in str(messages) and "private_partner" not in str(messages)
+            return enact.scripted_enact(m, system, messages, **kw)
+
+        class Adapter(EnactToMAdapter):
+            def execute_action(self, state, action):
+                if action.seat == a:
+                    files = input_files(**self.shell_projection(state, a, 1))
+                    assert "private_partner" not in str(files) and "private_self" in str(files)
+                return super().execute_action(state, action)
+
+        record, trace = play_social_tom_episode(episode=ep, adapter_factory=lambda _: Adapter(), call_model=model,
+                                                 partner_controller_factory=enact.EnactController)
+        assert [x["kind"] for x in calls[:-1]] == ["decision", "perception", "decision", "probe"]
+        assert calls[-1] == "closed"
+        assert record["primary_score"] == 0.0 and record["effective_decisions"] == 1
+        assert record["auxiliary_metrics"]["literal_tom_probe_score"] == 0.5
+        assert record["model_calls"] == 4 and trace["events"][-1]["kind"] == "enact_terminal"

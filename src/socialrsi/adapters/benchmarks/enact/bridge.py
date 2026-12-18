@@ -70,7 +70,7 @@ class EnactWslSession:
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # errors are framed on the RPC channel
             text=True,
             encoding="utf-8",
             env=_sanitized_win_env(),
@@ -86,7 +86,7 @@ class EnactWslSession:
 
     def _call(self, cmd: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         if self._proc is None or self._proc.poll() is not None:
-            self.start()
+            raise RuntimeError("Enact worker is not running")
         assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
         self._proc.stdin.write(json.dumps({"cmd": cmd, "params": params or {}}, ensure_ascii=False) + "\n")
         self._proc.stdin.flush()
@@ -98,8 +98,11 @@ class EnactWslSession:
             raise RuntimeError(f"WSL EnactToM worker error in {cmd}: {resp.get('error')}")
         return resp
 
-    def reset_task(self, *, task_row: dict[str, Any], seed: int) -> dict[str, Any]:
-        return self._call("reset", {"task_row": task_row, "seed": int(seed)})
+    def reset_task(self, *, task_row: dict[str, Any], seed: int, max_steps: int) -> dict[str, Any]:
+        return self._call("reset", {"task_row": task_row, "seed": int(seed), "max_steps": max_steps})
+
+    def step(self, *, seat: str, kind: str, response: str) -> dict[str, Any]:
+        return self._call("step", {"seat": seat, "kind": kind, "response": response})
 
     def close(self) -> None:
         if self._proc is None:
@@ -112,6 +115,7 @@ class EnactWslSession:
         except Exception:
             try:
                 self._proc.kill()
+                self._proc.wait()
             except Exception:
                 pass
         finally:

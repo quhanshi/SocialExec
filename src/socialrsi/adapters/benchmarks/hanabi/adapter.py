@@ -179,9 +179,10 @@ class HanabiAdapter:
         for idx, (card, kn) in enumerate(zip(ex["partner_hand"], ex["partner_card_knowledge"])):
             partner_lines.append(
                 f"  Slot {idx}: {card['color']}{card['rank'] + 1} (rank_idx={card['rank']}) | "
-                f"partner_knows_color={kn['color']}, partner_knows_rank_idx={kn['rank']}"
+                f"partner_knows_color={kn['color']}, partner_knows_rank_idx={kn['rank']}, "
+                f"plausible_colors={kn['plausible_colors']}, plausible_ranks_0idx={kn['plausible_ranks']}"
             )
-        hist_lines = [f"- Turn {m['turn']} ({m['player']}): {m['summary']}" for m in ex["recent_public_moves"]]
+        hist_lines = [f"- Turn {m['turn']} ({m['player']}): {m['summary']}" for m in state.public_log]
         system = (
             "You are playing 2-player standard Hanabi (5 colors R/Y/G/W/B, 5 ranks 0..4 representing 1..5, "
             "hand size up to 5 ordered oldest=0 to newest, 8 max info tokens, 3 life tokens). "
@@ -192,10 +193,10 @@ class HanabiAdapter:
             f"You are {seat_name}.\n"
             f"Fireworks (0..5 built per color): {json.dumps(fw)}\n"
             f"Info tokens: {ex['information_tokens']} / 8 | Life tokens: {ex['life_tokens']} / 3 | Deck remaining: {ex['deck_size']}\n"
-            f"Discard pile ({len(ex['discard_pile'])} cards): {ex['discard_pile'][-10:]}\n\n"
+            f"Discard pile ({len(ex['discard_pile'])} cards): {ex['discard_pile']}\n\n"
             f"YOUR HAND KNOWLEDGE (cannot see own cards):\n" + "\n".join(own_kn_lines) + "\n\n"
             f"PARTNER HAND:\n" + "\n".join(partner_lines) + "\n\n"
-            f"RECENT MOVES:\n" + ("\n".join(hist_lines) if hist_lines else "None (Opening turn)") + "\n\n"
+            f"PUBLIC MOVES:\n" + ("\n".join(hist_lines) if hist_lines else "None (Opening turn)") + "\n\n"
             f"LEGAL MOVES (pick exact JSON object matching one entry):\n{json.dumps(ex['legal_moves'])}\n\n"
             "Output STRICT JSON for ONE legal move (e.g. {\"action_type\":\"PLAY\",\"card_index\":0} or "
             "{\"action_type\":\"REVEAL_COLOR\",\"color\":\"R\",\"target_offset\":1})."
@@ -478,6 +479,9 @@ class HanabiAdapter:
             },
         }
 
+    def feedback_cursor(self, state: HanabiEpisodeState) -> int:
+        return len(state.public_log)
+
     def h_prediction_schema(self, state: Any = None) -> dict[str, Any]:
         return {
             "default_target_actor": "partner",
@@ -486,7 +490,7 @@ class HanabiAdapter:
                 "responded_to_hint": "true | false | null",
             },
             "observation_source": "Partner's next public Hanabi action in public_log",
-            "match_condition": "Exact match on partner_next_action_type (1.0); unobservable if game ended before partner acted",
+            "match_condition": "Match action type and, after our hint, whether their next play/discard picked an indicated slot. No partner move = unobservable.",
             "timeout_point": "End of Hanabi game (life=0, 25 points, or final turn after empty deck)",
         }
 
@@ -500,21 +504,26 @@ class HanabiAdapter:
         if pending_prediction.get("condition_invalidated_at_commit"):
             return {"status": "invalidated_condition", "observed": None, "matched": None, "match_score": None, "detail": "Own action differed from condition"}
         partner_seat = "P1" if seat_name == "P0" else "P0"
-        partner_moves = [m for m in state.public_log if m["player"] == partner_seat]
-        if not partner_moves:
-            return {"status": "unobservable", "observed": None, "matched": None, "match_score": None, "detail": "Partner has not acted yet"}
-        last_mv = partner_moves[-1]
+        cursor = pending_prediction.get("feedback_cursor", 0)
+        moves = state.public_log[cursor:]
+        last_mv = next((m for m in moves if m["player"] == partner_seat), None)
+        if last_mv is None:
+            return {"status": "unobservable", "observed": None, "matched": None, "match_score": None, "detail": "No new partner move"}
         pred_fields = pending_prediction.get("predicted_fields") or {}
         pred_type = str(pred_fields.get("partner_next_action_type") or "").strip().upper()
         actual_type = str(last_mv["action_type"]).upper()
+        observed = {"partner_next_action_type": actual_type, "move": last_mv["move"]}
         matched = pred_type == actual_type
-        return {
-            "status": "observed",
-            "observed": {"partner_next_action_type": actual_type, "move": last_mv["move"]},
-            "matched": matched,
-            "match_score": 1.0 if matched else 0.0,
-            "detail": f"predicted={pred_type}, observed={actual_type}",
-        }
+        # Only the public slots of our own immediately preceding hint are relevant.
+        hint = next((h for h in state.hint_events if h["giver"] == seat_name
+                     and h["turn"] == last_mv["turn"] - 1 and h["turn"] > cursor), None)
+        if hint is not None:
+            response = last_mv["move"].get("card_index") in hint["targeted_indices"]
+            observed["responded_to_hint"] = response
+            if pred_fields.get("responded_to_hint") is not None:
+                matched = matched and pred_fields["responded_to_hint"] is response
+        return {"status": "observed", "observed": observed, "matched": matched,
+                "match_score": float(matched), "detail": f"predicted={pred_type}, observed={actual_type}"}
 
     def recompute_score_from_events(self, events: list[dict[str, Any]], metadata: dict[str, Any]) -> dict[str, Any]:
         term = next((e for e in reversed(events) if e.get("kind") == "hanabi_terminal"), None)

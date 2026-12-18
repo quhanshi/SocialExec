@@ -75,7 +75,7 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
                     "item_id": item.structure_id,
                     "cluster_key": item.structure_id,
                     "evaluated_seat": seat,
-                    "other_roles": "fixed_model_team",
+                    "other_roles": "muted_directors" if getattr(args, "mute_directors", False) else "fixed_model_team",
                     "env_seed": item.structure_index * 100 + rep,
                     "repeat": rep,
                     "opening_sha256": item.opening_sha256(),
@@ -135,7 +135,7 @@ class CraftPartnerController:
         self._model_calls = 0
         self._cost_usd = 0.0
 
-    def __call__(self, state: Any, seat_name: str) -> Action:
+    def __call__(self, state: Any, seat_name: str) -> Action | None:
         adapter = CraftAdapter(state.protocol_version)
         sys_p, msgs = adapter.render_turn_prompt(state, seat_name)
         tag = f"{self.record_key}/partner_{seat_name}_r{state.round_no}"
@@ -154,15 +154,11 @@ class CraftPartnerController:
 
         raw = str(resp.get("text") or "")
         act, err, _cat = adapter.parse_action(state, seat_name, raw)
-        if act is not None:
-            return act
-        # Safe deterministic fallback if a non-evaluated partner fails formatting.
-        if seat_name == "Builder":
-            cands = adapter.seat_view(state, "Builder").extra_visible["oracle_moves"]
-            if cands:
-                return Action(kind="craft_build", seat="Builder", name=cands[0]["action"], payload=dict(cands[0]))
-            return Action(kind="craft_build", seat="Builder", name="clarify", payload={"action": "clarify", "clarification": f"Clarify ({err})"})
-        return Action(kind="message", seat=seat_name, name="director_message", payload={"message": f"{seat_name} check layer next."})
+        self.call_records[-1].update(error_category=_cat, parse_error=err)
+        if act is None:
+            # A protocol failure must never trigger an oracle move or invented speech.
+            adapter.record_parse_failure(state, seat_name, f"{seat_name}: {err}")
+        return act
 
     def usage_totals(self) -> dict[str, Any]:
         return {
@@ -299,6 +295,7 @@ def smoke(args: Any) -> dict[str, Any]:
         model="scripted-craft",
         effort="low",
         smoke_probe_bash=True,
+        mute_directors=getattr(args, "mute_directors", False),
     )
     episodes = plan(smoke_args, run_mode="offline_scripted")
     manifest = build_manifest(episodes)
@@ -327,6 +324,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c = sub.add_parser(name, help=f"{name.capitalize()} CRAFT benchmark")
         c.add_argument("--split", choices=("smoke", "offline_dev", "screen", "holdout"), default="screen" if name != "smoke" else "smoke")
         c.add_argument("--limit", type=int, default=None)
+        c.add_argument("--mute-directors", action="store_true", help="Diagnostic only: withhold all Director messages from Builder")
         c.add_argument("--seats", nargs="+", choices=SEATS, default=None)
         c.add_argument("--repeats", nargs="+", type=int, default=[0])
         c.add_argument("--arms", nargs="+", default=None)

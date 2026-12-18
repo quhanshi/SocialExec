@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import shlex
+from pathlib import PurePosixPath
 from contextlib import nullcontext
 from typing import Any
 
@@ -56,88 +58,80 @@ def _carry_reasoning(call_model: Any) -> Any:
     return wrapped
 
 
+def _classify(command: str) -> tuple[str, str | None]:
+    """Conservative syntactic evidence only. Do not infer computation from a filename."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return "unknown", None
+    if not argv:
+        return "unknown", None
+    exe = PurePosixPath(argv[0]).name
+    if exe in {"python", "python3", "bash", "sh"} and len(argv) > 1:
+        if argv[1] == "-c" and len(argv) == 3 and exe.startswith("python"):
+            try:
+                nodes = list(ast.walk(ast.parse(argv[2])))
+            except (SyntaxError, ValueError, RecursionError):
+                return "unknown", None
+            if any(isinstance(n, (ast.BinOp, ast.Compare, ast.For, ast.While, ast.comprehension))
+                   or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                       and n.func.id in {"sum", "min", "max", "sorted", "all", "any", "len", "round"})
+                   for n in nodes):
+                return "task_computation", None
+            if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"
+                   for n in nodes):
+                return "print_history_only", None
+            return "unknown", None
+        if not argv[1].startswith(("-", "<", ">")):
+            return "script_execution", str(PurePosixPath(argv[1])).removeprefix("/work/")
+    if ">" in command or exe in {"tee", "mkdir", "touch"}:
+        return "file_write_only", None
+    if exe in {"echo", "printf", "cat", "head", "tail", "ls", "pwd", "wc", "grep", "rg", "sed", "less"}:
+        return "print_history_only", None
+    return "unknown", None
+
+
 def classify_bash_command(command: str) -> str:
-    """Classify a Bash command into print_history_only, task_computation, file_write_only, or error_only."""
-    cmd = (command or "").strip()
-    if not cmd:
-        return "error_only"
-    lower = cmd.lower()
-    # Check pure print/inspection shell commands without computation.
-    pure_read_prefixes = ("cat ", "head ", "tail ", "ls", "pwd", "wc ", "grep ", "rg ", "sed ", "less ")
-    if any(lower.startswith(p) or lower == p.strip() for p in pure_read_prefixes) and "python" not in lower and ">" not in cmd:
-        return "print_history_only"
-    if ("python" in lower or "import w" in lower or "from w " in lower or "math" in lower or "numpy" in lower):
-        # Extract inline python -c or inspect arithmetic/control flow.
-        has_compute = any(tok in lower for tok in ("for ", "while ", "if ", "def ", "sum(", "len(", "import ", "=", "+", "-", "*", "/"))
-        if not has_compute and "print(" in lower:
-            return "print_history_only"
-        return "task_computation"
-    if ">" in cmd or "tee " in lower or "mkdir " in lower or "touch " in lower:
-        return "file_write_only"
-    return "task_computation"
+    return _classify(command)[0]
 
 
-def summarize_bash_audit(
-    audit_entries: list[dict[str, Any]],
-    *,
-    prior_written_files: set[str],
-) -> dict[str, Any]:
-    """Summarize C workspace telemetry for a turn."""
-    if not audit_entries:
-        return {
-            "tool_status": "no_call",
-            "bash_calls": 0,
-            "classifications": [],
-            "print_history_only_calls": 0,
-            "task_computation_calls": 0,
-            "file_write_only_calls": 0,
-            "error_calls": 0,
-            "files_written": [],
-            "files_read_or_rerun": [],
-            "cross_turn_script_reuse": False,
-        }
-    classifications: list[str] = []
-    files_written: list[str] = []
-    files_reused: list[str] = []
-    error_calls = 0
-    any_nonzero = False
-    any_success_with_output = False
+def summarize_bash_audit(audit_entries: list[dict[str, Any]], *, prior_written_files: set[str]) -> dict[str, Any]:
+    """Separate observed deliveries and direct executions from unknown model use."""
+    classes, writes, reruns = [], set(), set()
+    available = set(prior_written_files)
+    output = delivered = False
     for entry in audit_entries:
-        exit_code = entry.get("exit_code")
-        timed_out = bool(entry.get("timed_out"))
-        cmd = str(entry.get("command") or "")
-        if timed_out or exit_code != 0:
-            any_nonzero = True
-            error_calls += 1
-            cls = "error_only"
-        else:
-            cls = classify_bash_command(cmd)
-            if str(entry.get("stdout") or "").strip():
-                any_success_with_output = True
-        classifications.append(cls)
-        changed = list((entry.get("changed") or {}).keys())
-        files_written.extend(changed)
-        for p in sorted(prior_written_files):
-            if p in cmd:
-                files_reused.append(p)
-    if error_calls == len(audit_entries):
-        tool_status = "failed"
-    elif any_success_with_output:
-        tool_status = "read_then_acted"
+        changed = set(entry.get("changed") or {})
+        available.difference_update(changed, entry.get("deleted") or [])
+        writes.update(changed)
+        if entry.get("timed_out") or entry.get("exit_code") != 0:
+            classes.append("error_only")
+            continue
+        kind, script = _classify(entry.get("command") or "")
+        classes.append(kind)
+        if script in available:
+            reruns.add(script)
+        if (entry.get("stdout") or "").strip():
+            output = True
+            delivered |= bool(entry.get("result_delivered"))
+    errors = classes.count("error_only")
+    if not classes:
+        status = "no_call"
+    elif errors == len(classes):
+        status = "failed"
+    elif delivered:
+        status = "output_delivered"
     else:
-        tool_status = "succeeded_unread"
+        status = "output_not_confirmed" if output else "no_stdout"
     return {
-        "tool_status": tool_status,
-        "bash_calls": len(audit_entries),
-        "classifications": classifications,
-        "print_history_only_calls": sum(1 for c in classifications if c == "print_history_only"),
-        "task_computation_calls": sum(1 for c in classifications if c == "task_computation"),
-        "file_write_only_calls": sum(1 for c in classifications if c == "file_write_only"),
-        "error_calls": error_calls,
-        "any_nonzero": any_nonzero,
-        "files_written": sorted(set(files_written)),
-        "files_read_or_rerun": sorted(set(files_reused)),
-        "cross_turn_script_reuse": bool(files_reused),
+        "tool_status": status, "bash_calls": len(classes), "classifications": classes,
+        "print_history_only_calls": classes.count("print_history_only"),
+        "task_computation_calls": classes.count("task_computation"),
+        "script_execution_calls": classes.count("script_execution"),
+        "file_write_only_calls": classes.count("file_write_only"),
+        "error_calls": errors, "any_nonzero": bool(errors),
+        "files_written": sorted(writes), "scripts_rerun": sorted(reruns),
+        "cross_turn_script_reuse": bool(reruns),
     }
 
 
@@ -199,17 +193,40 @@ class SocialExecWorkspaceAgent:
         if self.smoke_probe_bash and self._step == 1:
             ws_system += _SMOKE_PROBE_INSTRUCTION
 
+        previews = {}
         def _dispatch(name: str, args: dict[str, Any]) -> str:
+            before = len(self.workspace.audit)
             with activity(f"{self.episode_key}:bash"), (self.semaphore if self.semaphore is not None else nullcontext()):
                 out = self.workspace.dispatch(name, args)
             rem = self.workspace.max_calls - self.workspace.calls
             if rem <= 2:
                 out += f"\n{rem} Bash calls left this turn."
+            if len(self.workspace.audit) > before:
+                previews[before] = out
             return out
 
         prior_files = set(self._written_files)
+        proposed = None
+        delivered = set()
+        chat = _carry_reasoning(self.call_model)
+
+        def observed_chat(model, system, messages, **kwargs):
+            nonlocal proposed
+            response = chat(model, system, messages, **kwargs)
+            for message in messages:
+                if message.get("role") == "tool_results":
+                    delivered.update(r["content"] for r in message["results"] if isinstance(r["content"], str))
+            # Only an explicit, parseable action preceding the first tool call is comparable.
+            if response.get("tool_calls") and len(self.workspace.audit) == audit_start:
+                text = response.get("text") or ""
+                if text.strip():
+                    candidate, _, _ = adapter.parse_action(state, seat_name, text)
+                    if candidate is not None:
+                        proposed = {"name": candidate.name, "payload": candidate.payload}
+            return response
+
         outcome = run_private_chat_turn(
-            call_model=_carry_reasoning(self.call_model),
+            call_model=observed_chat,
             model=self.model,
             system=ws_system,
             messages=list(base_messages),
@@ -228,8 +245,10 @@ class SocialExecWorkspaceAgent:
             call_kwargs={"tag": f"{tag_prefix}/t{turn_idx}_bash"},
         )
         turn_audit = list(self.workspace.audit[audit_start:])
+        for idx, entry in enumerate(turn_audit, audit_start):
+            entry["result_delivered"] = previews.get(idx) in delivered
         summary = summarize_bash_audit(turn_audit, prior_written_files=prior_files)
-        self._written_files.update(summary["files_written"])
+        self._written_files = set(self.workspace.files)
 
         # Track remaining budget for optional uniform format repair.
         meter = TurnBudgetMeter(policy=self.budget_policy)
@@ -256,6 +275,9 @@ class SocialExecWorkspaceAgent:
             meter=meter,
             tag_prefix=f"{tag_prefix}/t{turn_idx}",
         )
+        submitted = {"name": action.name, "payload": action.payload} if action else None
+        comparable = (proposed is not None and submitted is not None and not repaired and not used_fb
+                      and summary["tool_status"] == "output_delivered")
         return TurnDecisionResult(
             method_id=self.method_id,
             method_alias=method_alias(self.method_id),
@@ -275,8 +297,9 @@ class SocialExecWorkspaceAgent:
                 "bash_summary": summary,
                 "smoke_probe": bool(self.smoke_probe_bash and self._step == 1),
                 "explicit_judgment": "unknown",
-                "proposed_action": action.payload if action else None,
-                "submitted_action": {"name": action.name, "payload": action.payload} if action else None,
+                "proposed_action": proposed,
+                "submitted_action": submitted,
+                "post_exec_action_changed": (proposed != submitted) if comparable else None,
                 "error_category": cat,
             },
         )

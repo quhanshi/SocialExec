@@ -486,15 +486,18 @@ class ColoredTrailsAdapter:
             },
         }
 
+    def feedback_cursor(self, state: CTEpisodeState) -> int:
+        return len(state.public_history)
+
     def h_prediction_schema(self, state: Any = None) -> dict[str, Any]:
         return {
             "default_target_actor": "opponent",
             "predicted_fields": {
                 "next_response_type": "accept | withdraw | propose",
-                "expected_chips_kept_by_self": "[w,b,m,g,y] or null",
+                "expected_chips_kept_by_self": "For propose: chips the OPPONENT will keep [w,b,m,g,y]. Otherwise null.",
             },
             "observation_source": "Opponent's next public negotiation move after evaluated seat's action",
-            "match_condition": "Exact match on next_response_type (1.0); if own action is accept/withdraw, marked unobservable",
+            "match_condition": "Accept/withdraw: exact response. Propose: half for type, half for fraction of correctly predicted color counts. Missing counts receive no allocation credit.",
             "timeout_point": "End of negotiation (agreement, withdraw, or 100 actions)",
         }
 
@@ -510,21 +513,29 @@ class ColoredTrailsAdapter:
         if actual_own_action is not None and actual_own_action.name in ("accept", "withdraw"):
             return {"status": "unobservable", "observed": None, "matched": None, "match_score": None, "detail": "Episode ended on own terminal action"}
         opp_seat = "P1" if seat_name == "P0" else "P0"
-        opp_moves = [h for h in state.public_history if h["player"] == opp_seat]
+        opp_moves = [h for h in state.public_history[pending_prediction.get("feedback_cursor", 0):] if h["player"] == opp_seat]
         if not opp_moves:
             return {"status": "unobservable", "observed": None, "matched": None, "match_score": None, "detail": "No opponent move observed yet"}
-        last_opp = opp_moves[-1]
+        last_opp = opp_moves[0]
         pred_fields = pending_prediction.get("predicted_fields") or {}
         pred_type = str(pred_fields.get("next_response_type") or "").strip().lower()
         actual_type = str(last_opp["outcome"]).lower()
         if pred_type in ("counteroffer", "counter", "counter-offer"):
             pred_type = "propose"
         matched = pred_type == actual_type
+        score = float(matched)
+        if matched and actual_type == "propose":
+            chips = pred_fields.get("expected_chips_kept_by_self")
+            actual = last_opp["offer_for_actor"]
+            valid = (isinstance(chips, list) and len(chips) == 5
+                     and all(type(n) is int and n >= 0 for n in chips))
+            score = 0.5 + (0.1 * sum(a == b for a, b in zip(chips, actual)) if valid else 0.0)
+            matched = valid and chips == actual
         return {
             "status": "observed",
             "observed": {"next_response_type": actual_type, "offer": last_opp["offer_for_actor"]},
             "matched": matched,
-            "match_score": 1.0 if matched else 0.0,
+            "match_score": score,
             "detail": f"predicted={pred_type}, observed={actual_type}",
         }
 

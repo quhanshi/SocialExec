@@ -139,6 +139,8 @@ def build_counterbalanced_episodes(
     resolved_arms = tuple(resolve_method_id(a, benchmark=benchmark) for a in arms)
     if len(set(resolved_arms)) != len(resolved_arms):
         raise ValueError(f"Duplicate methods in {arms!r}")
+    if smoke_probe_bash and split != "smoke" and not run_mode.startswith("offline_"):
+        raise ValueError("--smoke-probe-bash is only available in a development smoke")
     episodes: list[SocialTomEpisode] = []
     for idx, spec in enumerate(unit_specs):
         offset = idx % len(resolved_arms)
@@ -184,6 +186,11 @@ def build_frozen_manifest(
     arms = sorted({ep.arm for ep in episodes}, key=lambda a: [ep.arm for ep in episodes].index(a))
     needs_docker = METHOD_SOCIALEXEC_BASH in arms
     img_id = _docker_image_id(docker_image) if needs_docker else None
+    # Changes to the shared methods, prompts or feedback logic must also prevent mixed resumes.
+    src = ROOT / "src" / "socialrsi"
+    source_files = [*source_files, Path(__file__), src / "agents" / "tool_loop.py",
+                    *sorted((src / "agents" / "social_tom").glob("*.py")),
+                    *sorted((src / "adapters" / "benchmarks" / benchmark).glob("*.py"))]
     hashes = {
         str(p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else p.as_posix()): sha256_file(p)
         for p in sorted(set(source_files))
@@ -201,6 +208,7 @@ def build_frozen_manifest(
         "effort": episodes[0].effort if episodes else "low",
         "split": episodes[0].split if episodes else "unknown",
         "arms": arms,
+        "suite_revision": 2,
         "method_notes": {arm: METHOD_ADAPTATION_NOTES.get(arm, {}) for arm in arms},
         "budget": {
             "protocol_version": SOCIAL_TOM_BUDGET_POLICY.protocol_version,
@@ -269,8 +277,8 @@ def play_social_tom_episode(
     c_cross_reuse = False
     c_last_tool_status = "no_call"
     c_post_exec_changes = 0
-    last_exec_action: dict[str, Any] | None = None
-    had_exec_prior = False
+    c_comparable = 0
+    terminal_feedback = []
 
     try:
         while not adapter.is_terminal(state):
@@ -307,12 +315,10 @@ def play_social_tom_episode(
                 c_last_tool_status = str(bash_sum.get("tool_status") or c_last_tool_status)
                 if (res.audit or {}).get("smoke_probe"):
                     c_smoke_probe_turns += 1
-                curr_sub = (res.audit or {}).get("submitted_action")
-                if int(bash_sum.get("bash_calls") or 0) > 0:
-                    if had_exec_prior and last_exec_action is not None and curr_sub != last_exec_action:
-                        c_post_exec_changes += 1
-                    had_exec_prior = True
-                    last_exec_action = curr_sub
+                changed = res.audit.get("post_exec_action_changed")
+                if changed is not None:
+                    c_comparable += 1
+                    c_post_exec_changes += int(changed)
 
             turn_traces.append({
                 "turn_idx": decision_idx,
@@ -333,6 +339,13 @@ def play_social_tom_episode(
                     adapter.record_parse_failure(state, actor, res.error_msg or res.error_category)
                 break
             adapter.execute_action(state, res.action)
+        # A terminal reply is evidence, but cannot influence a decision already taken.
+        # Keep this separate from pre-decision updates. Never request a fictitious extra turn.
+        if hasattr(agent, "hyp_module") and turn_traces:
+            terminal_feedback, _ = agent.hyp_module.evaluate_pending(
+                adapter=adapter, state=state, seat_name=episode.evaluated_seat, turn_idx=decision_idx,
+            )
+            turn_traces[-1]["audit"]["terminal_feedback_updates"] = terminal_feedback
     finally:
         if hasattr(adapter, "close_state"):
             adapter.close_state(state)
@@ -355,6 +368,7 @@ def play_social_tom_episode(
         "metadata": raw_score.get("trace_metadata", {}),
         "events": raw_score.get("events", []),
         "turns": turn_traces,
+        "terminal_feedback_updates": terminal_feedback,
         "partner_calls": getattr(partner_ctrl, "call_records", []),
         "score_raw": {k: v for k, v in raw_score.items() if k not in {"events", "trace_metadata"}},
     }
@@ -391,7 +405,8 @@ def play_social_tom_episode(
         "c_task_computation_calls": c_task_compute,
         "c_cross_turn_script_reuse": c_cross_reuse,
         "c_last_tool_status": c_last_tool_status,
-        "c_post_exec_action_changes": c_post_exec_changes,
+        "c_post_exec_comparable_turns": c_comparable,
+        "c_post_exec_action_changes": c_post_exec_changes if c_comparable else None,
         "auxiliary_metrics": raw_score.get("auxiliary_metrics", {}),
         "trace": trace_rel,
     }
@@ -412,17 +427,26 @@ def preview_plan(
     model = manifest.get("model", DEFAULT_MODEL)
     rate = prices.get(model)
     by_arm: dict[str, int] = {}
-    est_requests_upper = 0
+    expected = 0.0
+    # Standard two-seat Hanabi: <= 42 plays/discards and <= 8+42+5 hints.
+    # CT alternates seats for 100 moves. Enact uses at most 20 joint rounds.
+    bench = manifest["benchmark"]
+    turns = {"ct": 50, "hanabi": 50, "craft": 20, "rhs": 50, "enact": 20}[bench]
+    per_call_max = SOCIAL_TOM_BUDGET_POLICY.max_tokens_per_call
+    calls = SOCIAL_TOM_BUDGET_POLICY.max_model_calls_per_turn
+    partner_calls = {"craft": 3, "enact": 5}.get(bench, 0)
     for ep in episodes:
         by_arm[ep.arm] = by_arm.get(ep.arm, 0) + 1
-        est_requests_upper += int(round(est_turns_per_episode * est_calls_per_turn.get(ep.arm, 2.0)))
-
-    per_call_max = int(SOCIAL_TOM_BUDGET_POLICY.max_tokens_per_call or 8192)
+        expected += est_turns_per_episode * est_calls_per_turn[ep.arm]
+    max_decisions = len(episodes) * turns
+    est_requests_upper = max_decisions * (calls + partner_calls)
     est_max_output_tokens = est_requests_upper * per_call_max
-    if rate is not None:
-        est_cost = round((est_max_output_tokens / 1_000_000.0) * rate.get("output_usd_per_million", 0.0), 4)
-    else:
-        est_cost = "unknown"
+    est_cost = "unknown" if rate is None else round(est_max_output_tokens / 1_000_000 * float(rate[1]), 6)
+    availability = dict(availability or {"ready": True})
+    missing = list(availability.get("missing") or [])
+    if manifest.get("docker_image") and not manifest.get("docker_image_id"):
+        missing.append(manifest["docker_image"])
+    availability.update(missing=missing, ready=bool(availability.get("ready")) and not missing)
 
     if export_manifest is not None:
         save_snapshot(Path(export_manifest), manifest)
@@ -442,13 +466,17 @@ def preview_plan(
         "docker_image": manifest.get("docker_image"),
         "docker_image_id": manifest.get("docker_image_id"),
         "h_prediction_schema": manifest.get("h_prediction_schema"),
+        "estimated_requests_heuristic": round(expected),
         "estimated_upper_bound": {
+            "scope": "logical model calls, including partners, excluding transport retries and separate diagnostics",
+            "max_focal_decisions": max_decisions,
+            "max_partner_calls": max_decisions * partner_calls,
             "requests": est_requests_upper,
             "max_output_tokens_ceiling": est_max_output_tokens,
             "configured_price_known": rate is not None,
             "estimated_output_cost_usd_ceiling": est_cost,
         },
-        "availability": availability or {"ready": True, "missing": []},
+        "availability": availability,
         "hashes": manifest["hashes"],
     }
 

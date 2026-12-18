@@ -5,6 +5,7 @@ from collections import Counter
 import csv
 import inspect
 import json
+import math
 from pathlib import Path
 import random
 from statistics import fmean, median, pstdev
@@ -231,27 +232,50 @@ def summarize_social_tom_run(
                 res = recompute_fn(row, tr)
                 return res.get("primary_score") if isinstance(res, dict) else res
 
+    verified = set()
     for r in rows:
         trace_rel = r.get("trace")
-        trace_data: dict[str, Any] | None = None
-        if isinstance(trace_rel, str) and trace_rel:
-            tpath = Path(trace_rel)
-            if not tpath.is_absolute():
-                tpath = run_path / trace_rel
-            if tpath.is_file():
-                trace_data = json.loads(tpath.read_text(encoding="utf-8"))
-
-        recomputed = recomputer(r, trace_data)
+        trace_data = None
         stored_score = r.get("primary_score")
-        if recomputed is not None and stored_score is not None and not r.get("parse_failed"):
-            if abs(float(recomputed) - float(stored_score)) > 1e-5:
-                recompute_mismatches.append({
-                    "record_key": r["record_key"],
-                    "stored": stored_score,
-                    "recomputed": recomputed,
-                })
+        recomputed = None
+        problem = None
+        try:
+            if not trace_rel:
+                raise ValueError("missing trace path")
+            tpath = (run_path / trace_rel).resolve()
+            if not tpath.is_relative_to(run_path.resolve()):
+                raise ValueError("trace outside run directory")
+            candidate = json.loads(tpath.read_text(encoding="utf-8"))
+            for field in ("record_key", "pair_key", "arm", "benchmark", "run_mode"):
+                if candidate.get(field) != r.get(field):
+                    raise ValueError(f"wrong trace {field}")
+            events = candidate["events"]
+            bench = r["benchmark"]
+            term = f"{bench}_terminal"
+            if not events or events[-1]["kind"] != term or sum(e["kind"] == term for e in events) != 1:
+                raise ValueError("expected one final terminal event")
+            if bool(events[-1].get("parse_failed")) != bool(r.get("parse_failed")):
+                raise ValueError("parse status mismatch")
+            if not r.get("parse_failed"):
+                if bench == "rhs" and [e["round"] for e in events if e["kind"] == "rhs_round"] != list(range(1, 51)):
+                    raise ValueError("incomplete 50-round match")
+                if bench == "ct" and sum(e["kind"] == "ct_action" for e in events) != events[-1]["actions_count"]:
+                    raise ValueError("incomplete negotiation")
+                if bench in ("craft", "hanabi") and not any(e["kind"] in ("craft_builder", "hanabi_move") for e in events):
+                    raise ValueError("missing game actions")
+                recomputed = recomputer(r, candidate)
+                if any(v is None or not math.isfinite(float(v)) for v in (stored_score, recomputed)):
+                    raise ValueError("missing or nonfinite score")
+                if abs(float(recomputed) - float(stored_score)) > 1e-5:
+                    raise ValueError("score mismatch")
+                verified.add(r["record_key"])
+            trace_data = candidate
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+            problem = str(exc)
+            recompute_mismatches.append({"record_key": r["record_key"], "stored": stored_score,
+                                         "recomputed": recomputed, "error": problem})
 
-        scorable = (not bool(r.get("parse_failed"))) and (stored_score is not None)
+        scorable = r["record_key"] in verified
         native_neg = bool(scorable and float(stored_score) < 0)
 
         episode_table.append({
@@ -269,9 +293,9 @@ def summarize_social_tom_run(
             "termination_reason": r.get("termination_reason", ""),
             "effective_decisions": r.get("effective_decisions", 0),
             "parse_failed": bool(r.get("parse_failed", False)),
-            "technical_failed": False,
+            "technical_failed": bool(problem),
             "native_negative_outcome": native_neg,
-            "failure_reason": r.get("failure_reason", ""),
+            "failure_reason": problem or r.get("failure_reason", ""),
             "trace_path": trace_rel or "",
         })
 
@@ -292,6 +316,7 @@ def summarize_social_tom_run(
                 "proposed_action": json.dumps(audit.get("proposed_action"), ensure_ascii=False) if audit.get("proposed_action") is not None else "",
                 "submitted_action": json.dumps(audit.get("submitted_action"), ensure_ascii=False) if audit.get("submitted_action") is not None else "",
                 "observed_feedback": json.dumps(fb_updates, ensure_ascii=False) if fb_updates else t.get("observed_feedback", ""),
+                "terminal_feedback": json.dumps(audit.get("terminal_feedback_updates", []), ensure_ascii=False),
                 "post_feedback_updated": post_updated,
                 "offline_ground_truth": json.dumps(t.get("offline_ground_truth"), ensure_ascii=False) if t.get("offline_ground_truth") is not None else "",
             }
@@ -366,7 +391,7 @@ def summarize_social_tom_run(
 
     for arm in manifest_arms:
         group = [r for r in rows if r["arm"] == arm]
-        scorable_vals = [float(r["primary_score"]) for r in group if not r.get("parse_failed") and r.get("primary_score") is not None]
+        scorable_vals = [float(r["primary_score"]) for r in group if r["record_key"] in verified]
         alias = group[0].get("arm_alias", "") if group else next((t.get("arm_alias", "") for t in manifest["tasks"] if t["arm"] == arm), "")
         entry = {
             "benchmark": manifest.get("benchmark", ""),
@@ -376,7 +401,8 @@ def summarize_social_tom_run(
             "planned": planned_by_arm.get(arm, 0),
             "completed": len(group),
             "scorable": len(scorable_vals),
-            "technical_failures": err_by_arm.get(arm, 0),
+            "technical_failures": err_by_arm.get(arm, 0) + sum(
+                r["record_key"] not in verified and not r.get("parse_failed") for r in group),
             "parse_failures": sum(1 for r in group if r.get("parse_failed")),
             "no_opportunity": sum(1 for r in group if r.get("no_action_opportunity")),
             "primary_mean": round(fmean(scorable_vals), 4) if scorable_vals else None,
@@ -394,7 +420,7 @@ def summarize_social_tom_run(
         arms_dict[arm] = entry
 
     # Paired comparisons: C vs H, C vs T, (C vs CAC for hanabi), and each non-A arm vs A.
-    by_pair_arm = {(r["pair_key"], r["arm"]): r for r in rows}
+    by_pair_arm = {(r["pair_key"], r["arm"]): r for r in rows if r["record_key"] in verified}
     all_pairs = sorted({str(t["pair_key"]) for t in manifest["tasks"]})
     arm_set = set(manifest_arms)
     target_pairs: list[tuple[str, str]] = []
@@ -461,7 +487,7 @@ def summarize_social_tom_run(
 
     # Complete paired denominator & missingness concentration.
     seen_by_pair: dict[str, set[str]] = {pk: set() for pk in all_pairs}
-    for r in rows:
+    for r in by_pair_arm.values():
         seen_by_pair.setdefault(r["pair_key"], set()).add(r["arm"])
     complete_pairs = sum(1 for s in seen_by_pair.values() if arm_set.issubset(s))
     incomplete_pairs = [
@@ -481,7 +507,9 @@ def summarize_social_tom_run(
         "task_computation_calls": sum(int(r.get("c_task_computation_calls") or 0) for r in c_rows),
         "cross_turn_script_reuse_episodes": sum(1 for r in c_rows if r.get("c_cross_turn_script_reuse")),
         "tool_status_counts": dict(Counter(str(r.get("c_last_tool_status") or "no_call") for r in c_rows)),
-        "post_exec_action_change_turns": sum(int(r.get("c_post_exec_action_changes") or 0) for r in c_rows),
+        "post_exec_comparable_turns": sum(int(r.get("c_post_exec_comparable_turns") or 0) for r in c_rows),
+        "post_exec_action_change_turns": (sum(int(r.get("c_post_exec_action_changes") or 0) for r in c_rows)
+                                          if any(r.get("c_post_exec_comparable_turns") for r in c_rows) else None),
     }
 
     usage_table: list[dict[str, Any]] = []
@@ -507,7 +535,7 @@ def summarize_social_tom_run(
         "upstream": manifest.get("upstream"),
         "planned": len(manifest_keys),
         "completed": len(rows),
-        "scorable": sum(1 for r in episode_table if not r["parse_failed"] and not r["technical_failed"]),
+        "scorable": len(verified),
         "valid_paired_units": complete_pairs,
         "expected_paired_units": len(all_pairs),
         "incomplete_pair_units": incomplete_pairs,
@@ -574,7 +602,7 @@ def summarize_social_tom_run(
                 "record_key", "pair_key", "arm", "arm_alias", "turn_idx", "seat_name",
                 "visible_evidence_summary", "explicit_judgment_or_prediction",
                 "proposed_action", "submitted_action", "observed_feedback",
-                "post_feedback_updated", "offline_ground_truth",
+                "terminal_feedback", "post_feedback_updated", "offline_ground_truth",
             ],
         )
 

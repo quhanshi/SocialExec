@@ -100,7 +100,7 @@ class HypothesisModule:
                 any_observed = True
                 match_score = float(fb.get("match_score") if fb.get("match_score") is not None else (1.0 if fb.get("matched") else 0.0))
                 score_before, score_after = hyp.update_score(match_score)
-                if match_score < 0.5:
+                if fb.get("matched") is False or match_score < 0.5:
                     mismatch_detected = True
             updates.append({
                 "hyp_id": hid,
@@ -273,7 +273,9 @@ class HypothesisModule:
                         fields = item.get("predicted_fields")
                         if not isinstance(fields, dict):
                             fields = {k: v for k, v in item.items() if k not in {"hyp_id", "target_actor", "conditioned_on_own_action"}}
+                        valid_ids.discard(hid)
                         predictions.append({
+                            "feedback_cursor": adapter.feedback_cursor(state) if hasattr(adapter, "feedback_cursor") else 0,
                             "hyp_id": hid,
                             "target_actor": str(item.get("target_actor") or schema.get("default_target_actor", "partner")),
                             "predicted_at_turn": turn_idx,

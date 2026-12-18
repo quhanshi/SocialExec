@@ -166,3 +166,27 @@ def test_hanabi_three_partners_differ_on_same_obs_and_finish_both_seats() -> Non
                 assert recomp["primary_score"] == sc["primary_score"]
             finally:
                 adapter.close_state(st)
+
+
+def test_all_arms_receive_full_public_history_and_discards():
+    from socialrsi.workspace.shell import input_files
+    import json
+
+    adapter = HanabiAdapter()
+    state = adapter.initialize({"item_id": load_hanabi_decks(split="smoke")[0].deck_id,
+                                "evaluated_seat": "P0", "other_roles": "hle_simple"})
+    try:
+        for _ in range(28):
+            seat = adapter.current_actor(state)
+            legal = adapter.seat_view(state, seat).extra_visible["legal_moves"]
+            move = next((m for m in legal if m["action_type"] == "DISCARD"), None)
+            move = move or next(m for m in legal if m["action_type"].startswith("REVEAL"))
+            adapter.execute_action(state, Action(kind="hanabi", seat=seat, name=move["action_type"], payload=move))
+        text = adapter.render_turn_prompt(state, "P0")[1][0]["content"]
+        files = input_files(**adapter.shell_projection(state, "P0", 15))
+        cards = json.loads(files["context.json"])["discard_pile"]
+        assert len(json.loads(files["history.json"])) == text.count("- Turn ") == 28
+        assert len(cards) == 14 and str(cards) in text
+        assert adapter.extract_observable_feedback(state, "P0", {"feedback_cursor": 28}, None)["status"] == "unobservable"
+    finally:
+        adapter.close_state(state)

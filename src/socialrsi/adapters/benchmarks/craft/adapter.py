@@ -43,6 +43,7 @@ class CraftEpisodeState:
     events: list[dict[str, Any]] = field(default_factory=list)
     parse_failed: bool = False
     parse_failure_reason: str = ""
+    mute_directors: bool = False
     failed_moves: int = 0
     clarifications: int = 0
     removals: int = 0
@@ -79,8 +80,12 @@ def _parse_builder_move_text(text: str) -> dict[str, Any]:
         if len(parts5) >= 5 and parts5[3].upper() == "CONFIRM":
             return {"action": "remove", "position": parts5[1].strip(), "layer": int(parts5[2]), "span_to": None, "confirmation": parts5[4].strip()}
     obj = extract_json_object(text)
-    if obj and "action" in obj:
-        return obj
+    if obj and obj.get("action") == "clarify" and isinstance(obj.get("clarification"), str):
+        return {"action": "clarify", "clarification": obj["clarification"]}
+    if (obj and obj.get("action") in ("place", "remove") and isinstance(obj.get("position"), str)
+            and type(obj.get("layer")) is int
+            and (obj["action"] != "place" or isinstance(obj.get("block"), str))):
+        return {key: obj[key] for key in ("action", "block", "position", "layer", "span_to") if key in obj}
     raise ValueError(f"Could not parse Builder move: {text[:180]!r}")
 
 
@@ -168,6 +173,7 @@ class CraftAdapter:
             protocol_version=proto,
             game_state=gs,
             target_director_views=target_views,
+            mute_directors=isinstance(scenario_ref, dict) and scenario_ref.get("other_roles") == "muted_directors",
             round_no=1,
             round_order=order,
             round_actor_idx=0,
@@ -230,7 +236,7 @@ class CraftAdapter:
             round_msgs = [
                 f"{did}: {state.round_director_msgs[did]}"
                 for did in ("D1", "D2", "D3")
-                if did in state.round_director_msgs
+                if did in state.round_director_msgs and not state.mute_directors
             ]
             return SeatView(
                 seat_name="Builder",
@@ -281,7 +287,7 @@ class CraftAdapter:
         system = (
             "You are the Builder in CRAFT. You sit facing the board: D1 is to your left ((0,0),(1,0),(2,0)), "
             "D2 is across ((0,0),(0,1),(0,2)), D3 is to your right ((0,2),(1,2),(2,2)). "
-            "Choose ONE verified candidate move from CANDIDATE MOVES matching the directors' instructions, or CLARIFY."
+            "Choose ONE verified candidate move from CANDIDATE MOVES, or CLARIFY. Use any available instructions."
         )
         user = (
             f"Round {ex['round_no']} / {MAX_ROUNDS}\n"
@@ -336,9 +342,6 @@ class CraftAdapter:
             })
             # In main protocol, all 3 Directors see round_start_public_history; once all Directors finish, append to public_history.
             if state.round_actor_idx >= len(state.round_order):
-                for did in state.round_order:
-                    if did in state.round_director_msgs:
-                        pass
                 # Append unique round messages in round_order without duplicating overwritten ones.
                 seen_in_round: set[str] = set()
                 for did in state.round_order:
@@ -351,8 +354,8 @@ class CraftAdapter:
         gs = state.game_state
         gs.increment_turn()
         mv = dict(action.payload)
-        delivered_to_builder = dict(state.round_director_msgs)
-        eval_spoke = state.evaluated_seat_name in delivered_to_builder
+        delivered_to_builder = {} if state.mute_directors else dict(state.round_director_msgs)
+        eval_spoke = state.evaluated_seat_name in state.round_director_msgs
 
         if mv.get("action") == "clarify":
             state.clarifications += 1
@@ -365,8 +368,7 @@ class CraftAdapter:
             ok, progress_data, struct_ok, side_ok, overall_ok = gs.execute_move(mv)
             if ok:
                 state.successful_moves += 1
-                prog = progress_data.get("metrics", {}).get("overall_progress", 0.0)
-                fb_txt = f"Executed {mv.get('action')} {mv.get('block', '')} at {mv.get('position')} layer {mv.get('layer')} (progress={prog:.3f})."
+                fb_txt = f"Executed {mv.get('action')} {mv.get('block', '')} at {mv.get('position')} layer {mv.get('layer')}."
             else:
                 state.failed_moves += 1
                 fb_txt = f"FAILED move ({progress_data.get('error', 'invalid')})."
@@ -403,18 +405,13 @@ class CraftAdapter:
             actor = self.current_actor(state)
             if actor is None or actor == state.evaluated_seat_name:
                 break
-            if partner_controller is not None and callable(partner_controller):
-                act = partner_controller(state, actor)
-            else:
-                # Deterministic fallback if no model controller provided.
-                if actor in DIRECTORS:
-                    act = Action(kind="message", seat=actor, name="director_message", payload={"message": f"{actor} observing board."})
-                else:
-                    cands = self.seat_view(state, "Builder").extra_visible["oracle_moves"]
-                    if cands:
-                        act = Action(kind="craft_build", seat="Builder", name=cands[0]["action"], payload=dict(cands[0]))
-                    else:
-                        act = Action(kind="craft_build", seat="Builder", name="clarify", payload={"action": "clarify", "clarification": "No candidates."})
+            if not callable(partner_controller):
+                raise ValueError("CRAFT requires an explicit partner controller")
+            act = partner_controller(state, actor)
+            if act is None:
+                if not state.parse_failed:
+                    self.record_parse_failure(state, actor, f"{actor}: no action")
+                break
             self.execute_action(state, act)
             emitted.append(Event(kind="partner_action", round_no=state.round_no, seat=actor, data=dict(act.payload)))
         return emitted
@@ -422,6 +419,7 @@ class CraftAdapter:
     def record_parse_failure(self, state: CraftEpisodeState, seat_name: str, reason: str) -> None:
         state.parse_failed = True
         state.parse_failure_reason = reason
+        state.events.append({"kind": "craft_parse_failure", "seat": seat_name, "round": state.round_no, "reason": reason})
         self._append_terminal_event(state)
 
     def _append_terminal_event(self, state: CraftEpisodeState) -> None:
@@ -494,10 +492,12 @@ class CraftAdapter:
                 "perspective": ex["perspective"],
                 "current_structure": ex["current_structure"],
                 "own_target_view": ex["own_target_view"],
-                "available_blocks": ex["available_blocks"],
                 "round_no": ex["round_no"],
             },
         }
+
+    def feedback_cursor(self, state: CraftEpisodeState) -> int:
+        return len(state.turn_records)
 
     def h_prediction_schema(self, state: Any = None) -> dict[str, Any]:
         return {
@@ -519,9 +519,9 @@ class CraftAdapter:
     ) -> dict[str, Any]:
         if pending_prediction.get("condition_invalidated_at_commit"):
             return {"status": "invalidated_condition", "observed": None, "matched": None, "match_score": None, "detail": "Own action differed from condition"}
-        if not state.turn_records:
+        if len(state.turn_records) <= pending_prediction.get("feedback_cursor", 0):
             return {"status": "unobservable", "observed": None, "matched": None, "match_score": None, "detail": "Builder has not acted yet"}
-        last_b = state.turn_records[-1]
+        last_b = state.turn_records[pending_prediction.get("feedback_cursor", 0)]
         pred_fields = pending_prediction.get("predicted_fields") or {}
         pred_act = str(pred_fields.get("builder_next_action") or "").strip().lower()
         actual_act = str(last_b.get("action") or "").lower()

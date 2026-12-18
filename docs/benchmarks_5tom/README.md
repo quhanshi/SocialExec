@@ -6,7 +6,7 @@ This guide documents the five multi-agent Social-ToM interactive benchmarks inte
 
 ## 1. Benchmark Matrix & Screening Allocations
 
-All five benchmarks implement the shared [`SocialTomAdapter`](file:///d:/Work/5/SocialRSI/src/socialrsi/adapters/benchmarks/social_tom_base.py) contract and execute through [`social_tom_suite.py`](file:///d:/Work/5/SocialRSI/src/socialrsi/experiments/social_tom_suite.py) and [`social_tom_summary.py`](file:///d:/Work/5/SocialRSI/src/socialrsi/analysis/social_tom_summary.py).
+All five benchmarks implement the shared [`SocialTomAdapter`](../../src/socialrsi/adapters/benchmarks/social_tom_base.py) contract and execute through [`social_tom_suite.py`](../../src/socialrsi/experiments/social_tom_suite.py) and [`social_tom_summary.py`](../../src/socialrsi/analysis/social_tom_summary.py).
 
 | Benchmark | CLI Command | Protocol Version | Primary Metric | Screening (`screen`) Pairs / Episodes | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -14,7 +14,7 @@ All five benchmarks implement the shared [`SocialTomAdapter`](file:///d:/Work/5/
 | **Hanabi Cross-Play (`hanabi`)** | `python -m socialrsi hanabi` | `hanabi_hle2p_cardknowledge_v1` | `team_score` (`0..25`, 3rd misfire = `0`) | 24 pairs / 120 episodes (`A/T/H/C/CAC`) | Ready (`socialexec-hle:54e7959`) |
 | **CRAFT (`craft`)** | `python -m socialrsi craft` | `craft_all3_fixed_perm_v1` | `overall_progress` (`[0.0, 1.0]`) | 9 pairs / 36 episodes (`A/T/H/C`) | Ready |
 | **Repeated Hide & Seek (`rhs`)** | `python -m socialrsi rhs` | `rhs_tomsup141_50rounds_v1` | `cumulative_payoff` (50 rounds, zero-sum) | 12 pairs / 48 episodes (`A/T/H/C`) | Ready (`.cache/rhs_tomsup_141`) |
-| **EnactToM Standard (`enact`)** | `python -m socialrsi enact` | `enact_standard_2agent_v1` | `functional_goal_rate` | 4 pairs / 16 episodes (`A/T/H/C`) | Level 1 Ready; Level 2/3 Blocked (WSL Habitat/HSSD/OVMM assets absent) |
+| **EnactToM Standard (`enact`)** | `python -m socialrsi enact` | `enact_standard_2agent_v1` | `functional_success` | 4 pairs / 16 episodes (`A/T/H/C`) | Level 1 Ready; Level 2/3 Blocked (WSL Habitat/HSSD/OVMM assets absent) |
 
 Total screening plan across all 5 benchmarks: **73 paired units / 316 episodes**.
 Recommended live-smoke rollout order: run **`ct`** and **`hanabi`** paid smoke first.
@@ -35,7 +35,7 @@ Recommended live-smoke rollout order: run **`ct`** and **`hanabi`** paid smoke f
 
 ## 3. Shared Comparison Arms & Unified Budget Ceiling
 
-Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](file:///d:/Work/5/SocialRSI/src/socialrsi/agents/social_tom/methods.py):
+Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](../../src/socialrsi/agents/social_tom/methods.py):
 - `protocol_version`: `strict_tool_v2`
 - `max_tokens_per_call`: `8192`
 - `max_total_tokens_per_turn`: `60000`
@@ -44,11 +44,11 @@ Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](file:///d:/Work/5/SocialRSI/src/so
 
 | Arm ID | Alias | Implementation & Adaptation Summary |
 | :--- | :--- | :--- |
-| `text_base` | `A` | [`TextBaseAgent`](file:///d:/Work/5/SocialRSI/src/socialrsi/agents/social_tom/text_base.py): native seat-scoped observation, action candidates, and 1-shot uniform format repair. |
-| `tom_guide_adapted` | `T` | [`ToMGuideAgent`](file:///d:/Work/5/SocialRSI/src/socialrsi/agents/social_tom/tom_guide.py): two explicit calls linked by `correlation_id` — Stage 1 serialized mental-state JSON judgment strictly from `SeatView`, Stage 2 consumes Stage 1 output. |
-| `hypothetical_minds_adapted` | `H` | [`HypotheticalMindsAgent`](file:///d:/Work/5/SocialRSI/src/socialrsi/agents/social_tom/hypothetical_minds.py): maintains up to `K=3` explicit hypotheses (prior `0.5`), emits pre-feedback predictions, evaluates observable feedback, skips invalidated conditions & unobservables cleanly, and separates `HypothesisModule` from `ActionModule`. |
-| `socialexec_bash_w` | `C` | [`SocialExecWorkspaceAgent`](file:///d:/Work/5/SocialRSI/src/socialrsi/agents/social_tom/workspace_c.py): persistent per-episode Docker `ShellWorkspace` (`socialexec-ci:py312`), read-only `task.md`/`transcript.txt`/`context.json`/`history.json`/`events.jsonl` + `w` library. |
-| `cac_hanabi` | `CAC` | [`CACHanabiAgent`](file:///d:/Work/5/SocialRSI/src/socialrsi/agents/social_tom/cac_hanabi.py): Hanabi-only seat memory -> hint interpreter -> action proposer -> independent verifier/safety check -> legal action mapper. |
+| `text_base` | `A` | [`TextBaseAgent`](../../src/socialrsi/agents/social_tom/text_base.py): native seat-scoped observation, action candidates, and 1-shot uniform format repair. |
+| `tom_guide_adapted` | `T` | [`ToMGuideAgent`](../../src/socialrsi/agents/social_tom/tom_guide.py): two explicit calls linked by `correlation_id` — Stage 1 serialized mental-state JSON judgment strictly from `SeatView`, Stage 2 consumes Stage 1 output. |
+| `hypothetical_minds_adapted` | `H` | [`HypotheticalMindsAgent`](../../src/socialrsi/agents/social_tom/hypothetical_minds.py): maintains up to `K=3` explicit hypotheses (prior `0.5`), emits pre-feedback predictions, evaluates observable feedback, skips invalidated conditions & unobservables cleanly, and separates `HypothesisModule` from `ActionModule`. |
+| `socialexec_bash_w` | `C` | [`SocialExecWorkspaceAgent`](../../src/socialrsi/agents/social_tom/workspace_c.py): persistent per-episode Docker `ShellWorkspace` (`socialexec-ci:py312`), read-only `task.md`/`transcript.txt`/`context.json`/`history.json`/`events.jsonl` + `w` library. |
+| `cac_hanabi` | `CAC` | [`CACHanabiAgent`](../../src/socialrsi/agents/social_tom/cac_hanabi.py): Hanabi-only seat memory -> hint interpreter -> action proposer -> independent verifier/safety check -> legal action mapper. |
 
 ### `H` Pre-Feedback Prediction Schemas (`h_prediction_schema`)
 
@@ -56,9 +56,19 @@ Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](file:///d:/Work/5/SocialRSI/src/so
 - **`hanabi`**: `{"partner_next_action_type": "PLAY | DISCARD | REVEAL_COLOR | REVEAL_RANK", "responded_to_hint": "true | false | null"}`
 - **`craft`**: `{"builder_next_action": "place | remove | clarify"}`
 - **`rhs`**: `{"opponent_next_action": "0 | 1", "opponent_action_1_prob": "float in [0.0, 1.0]"}`
-- **`enact`**: `{"partner_next_action": "<Primitive>[<arg>] | Wait[] | Communicate[...]", "partner_location_belief": "string"}`
+- **`enact`**: `{"message_received": "true | false"}`
 
 ---
+
+### Suite revision 2
+
+Use a new run ID. The frozen manifest includes the shared agent, adapter and turn-loop source hashes. Existing output directories remain readable. A missing trace, wrong identity, missing terminal event or unverified score stops strict summary. Non-strict mode reports the error and excludes the row from means and complete pairs. A failed balance query pauses further paid requests.
+
+- H scores only new observations. The last reply is stored under `terminal_feedback_updates`, separate from feedback used to decide. CT gives half credit for a correct counteroffer type and half for the fraction of correctly predicted opponent chip counts. Missing counts earn no allocation credit. Acceptance and withdrawal require an exact type match.
+- All Hanabi methods receive the entire public move log, discard pile and both players' positive and negative card knowledge. An immediate response to our hint means the recipient plays or discards a card in an indicated slot.
+- CRAFT marks malformed partner turns unscorable. Global progress stays in the offline trace. Use a separate run with `--mute-directors` to measure how much the Builder can do with candidates alone. The Directors still speak and incur the same call budget. The Builder receives no messages.
+- C records a same-turn change only if a legal proposal accompanied the first tool request, output reached a later model call and a valid final action followed without repair. Missing evidence yields null. `output_delivered` records transport only. Inline Python classification is heuristic. Direct script execution is counted separately. Rerun detection requires successful invocation of an existing script from a preceding turn.
+- `estimated_requests_heuristic` is a planning estimate. `estimated_upper_bound` covers logical calls including partners, before transport retries. The output token ceiling excludes input and separate diagnostic runs. Use explicit budget caps. Paid screening rejects the development Bash probe.
 
 ## 4. Windows PowerShell Commands (Copy-Paste)
 
@@ -92,16 +102,28 @@ Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](file:///d:/Work/5/SocialRSI/src/so
 ### Zero-Cost Offline Scripted E2E Smoke Batches & Audit Tables
 
 ```powershell
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct smoke --split offline_dev --limit 2 --opponents ToM0 --run-dir runs/offline_verify/ct_e2e_v1
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi smoke --split offline_dev --limit 2 --partners hle_simple --run-dir runs/offline_verify/hanabi_e2e_v1
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --run-dir runs/offline_verify/craft_e2e_v1
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs smoke --split offline_dev --limit 2 --opponents WSLS --run-dir runs/offline_verify/rhs_e2e_v1
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct smoke --split offline_dev --limit 2 --opponents ToM0 --run-dir runs/offline_verify/ct_e2e_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi smoke --split offline_dev --limit 2 --partners hle_simple --run-dir runs/offline_verify/hanabi_e2e_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --run-dir runs/offline_verify/craft_e2e_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs smoke --split offline_dev --limit 2 --opponents WSLS --run-dir runs/offline_verify/rhs_e2e_v2
 
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_e2e_v1 --runs-root runs/offline_verify --out-dir runs/offline_verify/ct_e2e_v1/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi summary --run-id hanabi_e2e_v1 --runs-root runs/offline_verify --out-dir runs/offline_verify/hanabi_e2e_v1/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft summary --run-id craft_e2e_v1 --runs-root runs/offline_verify --out-dir runs/offline_verify/craft_e2e_v1/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs summary --run-id rhs_e2e_v1 --runs-root runs/offline_verify --out-dir runs/offline_verify/rhs_e2e_v1/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/offline_verify/rhs_e2e_v1
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/ct_e2e_v2/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi summary --run-id hanabi_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/hanabi_e2e_v2/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft summary --run-id craft_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/craft_e2e_v2/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs summary --run-id rhs_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/rhs_e2e_v2/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/offline_verify/rhs_e2e_v2
+```
+
+### Separate controls and probability probes
+
+The default RHS diagnostic returns only references with null model forecasts. The optional paid command starts a fresh harness per prefix. Every method receives the same completed A-match prefix. Round 5 includes rounds 1–4 only. A separate output directory contains the probe manifest, request journal and per-probe Brier scores and squared errors in `episodes.jsonl`. Undefined second-order beliefs remain N/A. Aggregate within each source seed before estimating uncertainty.
+
+```powershell
+# Zero-cost Builder control with the same seats and split as the scripted example above
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --mute-directors --run-dir runs/offline_verify/craft_muted_v2
+
+# Optional paid probes on a completed RHS screen, charged separately
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/rhs/rhs_screen_v2 --rounds 5 25 45 --live --out-dir runs/rhs/rhs_probes_v2 --max-balance-drop 1.00 --max-tokens 100000
 ```
 
 ### Live Paid Smoke & Screening Runs (Explicit Budget Cap Required)
@@ -110,24 +132,24 @@ Start with **`ct`** and **`hanabi`** paid smoke first:
 
 ```powershell
 # Paid smoke (tiny cap)
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_paid_smoke_v1 --split smoke --limit 1 --opponents ToM0 --max-balance-drop 1.00 --smoke-probe-bash
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_paid_smoke_v1 --split smoke --limit 1 --partners hle_simple --max-balance-drop 2.00 --smoke-probe-bash
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_paid_smoke_v2 --split smoke --limit 1 --opponents ToM0 --max-balance-drop 1.00 --smoke-probe-bash
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_paid_smoke_v2 --split smoke --limit 1 --partners hle_simple --max-balance-drop 2.00 --smoke-probe-bash
 
 # Staged live screening
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen_v1 --split screen --max-balance-drop 10.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_screen_v1 --split screen --max-balance-drop 25.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft run --run-id craft_screen_v1 --split screen --max-balance-drop 15.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs run --run-id rhs_screen_v1 --split screen --max-balance-drop 10.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen_v2 --split screen --max-balance-drop 10.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_screen_v2 --split screen --max-balance-drop 25.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft run --run-id craft_screen_v2 --split screen --max-balance-drop 15.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs run --run-id rhs_screen_v2 --split screen --max-balance-drop 10.00
 ```
 
 ### Status, Pause, Resume, Usage & Summary
 
 ```powershell
-.venv\Scripts\python.exe -X utf8 -m socialrsi status --run-dir runs/ct/ct_screen_v1
-.venv\Scripts\python.exe -X utf8 -m socialrsi pause --run-dir runs/ct/ct_screen_v1
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen_v1 --split screen --max-balance-drop 10.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi usage --run-dir runs/ct/ct_screen_v1
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_screen_v1 --out-dir runs/ct/ct_screen_v1/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi status runs/ct/ct_screen_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi pause runs/ct/ct_screen_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen_v2 --split screen --max-balance-drop 10.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi usage runs/ct/ct_screen_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_screen_v2 --out-dir runs/ct/ct_screen_v2/audit_tables
 ```
 
 ---
@@ -142,4 +164,15 @@ EnactToM Level 1 (`deps`, `preview`, `standard.jsonl` catalog loading, seat sele
 # 2. Install pytorch==2.4.1 pytorch-cuda=12.4 + habitat-sim=0.3.3 withbullet headless
 # 3. Install habitat-lab / habitat-baselines @ 094d6be2f9d057e4781a68ae792132895fd4d3d0 and EnactTom (-e --no-deps)
 # 4. Download rearrange_task_assets, hab_spot_arm, OVMM_objects, hssd-hab (-b partnr), and partnr_episodes train_2k.json.gz
+```
+
+The worker uses the pinned native `BenchmarkRunner` in partial-observation standard mode. Each planner yields its own prompt to the host over stdio. The host routes partner, perception and end-of-game probe calls separately and limits their combined total to 100 per episode. The native runner owns joint turns, message delivery, game mechanics and scoring. The optional communication judge is disabled.
+
+The bridge has host-side contract tests. Real Habitat initialization and complete cooperative and mixed episodes still require verification on a provisioned machine. After installation run the following from PowerShell.
+
+```powershell
+# Real Habitat with scripted Wait actions and zero paid model requests
+.venv\Scripts\python.exe -X utf8 -m socialrsi enact smoke --split offline_dev --run-id enact_offline_v2 --concurrency 1 --max-concurrency 1
+# Separate paid smoke, only after native stepping and scoring are verified
+.venv\Scripts\python.exe -X utf8 -m socialrsi enact run --split smoke --limit 1 --run-id enact_paid_smoke_v2 --max-balance-drop 1.00 --concurrency 1 --max-concurrency 1
 ```

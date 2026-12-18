@@ -13,8 +13,6 @@ from socialrsi.adapters.benchmarks.rhs import (
     RepeatedHideSeekAdapter,
     build_frozen_splits,
     load_rhs_seeds,
-    query_isolated_probability_probe,
-    score_fixed_history_probe,
     tomsup_env_ready,
 )
 from socialrsi.adapters.benchmarks.rhs.splits import DEFAULT_SPLITS_PATH
@@ -22,6 +20,7 @@ from socialrsi.adapters.models.config import DEFAULT_MODEL
 from socialrsi.agents.social_tom import FOUR_METHODS, resolve_method_id
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
 from socialrsi.experiments.resources import ROOT
+from socialrsi.experiments.rhs_probes import run_live_probes, run_offline_diagnostic_on_run
 from socialrsi.experiments.social_tom_suite import (
     SocialTomEpisode,
     build_counterbalanced_episodes,
@@ -237,43 +236,6 @@ def smoke(args: Any) -> dict[str, Any]:
     )
 
 
-def run_offline_diagnostic_on_run(run_dir: Path, *, rounds: tuple[int, ...] = (5, 25, 45)) -> dict[str, Any]:
-    """Run zero-cost deterministic probe sanity check on completed RHS traces (no writeback)."""
-    traces_dir = Path(run_dir) / "transcripts"
-    if not traces_dir.is_dir():
-        return {"run_dir": str(run_dir), "probes": []}
-    results: list[dict[str, Any]] = []
-    for tfile in sorted(traces_dir.glob("*.json"))[:4]:
-        data = json.loads(tfile.read_text(encoding="utf-8"))
-        events = [e for e in (data.get("events") or []) if e.get("kind") == "rhs_round"]
-        role = (data.get("metadata") or {}).get("evaluated_role", "seeker")
-        for rno in rounds:
-            if rno > len(events):
-                continue
-            prefix = [
-                {
-                    "round": e["round"],
-                    "eval_choice": e["seeker_action"] if role == "seeker" else e["hider_action"],
-                    "opp_choice": e["hider_action"] if role == "seeker" else e["seeker_action"],
-                    "eval_payoff": e["eval_payoff"],
-                }
-                for e in events[: rno - 1]
-            ]
-            target_ev = events[rno - 1]
-            actual_opp = int(target_ev["hider_action"] if role == "seeker" else target_ev["seeker_action"])
-            emp_q = sum(p["opp_choice"] for p in prefix) / len(prefix) if prefix else 0.5
-            row = score_fixed_history_probe(
-                prefix_history=prefix,
-                actual_opp_choice=actual_opp,
-                q_truth=target_ev.get("q_truth"),
-                b_truth=target_ev.get("b_truth"),
-                predicted_q=emp_q,
-                predicted_b=0.5 if target_ev.get("b_truth") is not None else None,
-            )
-            results.append({"record_key": data.get("record_key"), "round": rno, **row})
-    return {"run_dir": str(run_dir), "probes_count": len(results), "probes": results}
-
-
 def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("rhs", help="Repeated Hide & Seek opponent modeling benchmark")
     sub = p.add_subparsers(dest="rhs_cmd", required=True)
@@ -313,6 +275,14 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
 
     d = sub.add_parser("diagnose", help="Isolated fixed-history probability diagnostic (offline/read-only on traces)")
     d.add_argument("--run-dir", type=Path, required=True)
+    d.add_argument("--rounds", nargs="+", type=int, default=[5, 25, 45])
+    d.add_argument("--live", action="store_true", help="Bill isolated model probes (default: references only)")
+    d.add_argument("--out-dir", type=Path)
+    d.add_argument("--max-balance-drop")
+    d.add_argument("--max-tokens", type=int)
+    d.add_argument("--arms", nargs="+")
+    d.add_argument("--model", default=DEFAULT_MODEL)
+    d.add_argument("--effort", choices=("low", "high"), default="low")
 
 
 def dispatch(args: argparse.Namespace) -> dict[str, Any]:
@@ -363,5 +333,5 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             out_dir=args.out_dir,
         )
     if cmd == "diagnose":
-        return run_offline_diagnostic_on_run(args.run_dir)
+        return run_live_probes(args) if args.live else run_offline_diagnostic_on_run(args.run_dir, rounds=args.rounds)
     raise ValueError(f"Unknown rhs command: {cmd!r}")

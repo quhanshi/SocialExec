@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 from typing import Any
 
 from socialrsi.experiments.resources import ROOT
 
-TOMSUP_PYTHON = ROOT / ".cache" / "rhs_tomsup_141" / "Scripts" / "python.exe"
+_VENV = ROOT / ".cache" / "rhs_tomsup_141"
+TOMSUP_PYTHON = _VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 TOMSUP_WORKER = Path(__file__).with_name("tomsup_worker.py")
 
 
@@ -17,7 +19,7 @@ def tomsup_env_ready() -> tuple[bool, str]:
         return False, f"Missing isolated tomsup venv python at {TOMSUP_PYTHON}"
     try:
         res = subprocess.run(
-            [str(TOMSUP_PYTHON), "-X", "utf8", "-c", "import tomsup; print(tomsup.__version__)"],
+            [str(TOMSUP_PYTHON), "-I", "-X", "utf8", "-c", "import tomsup; print(tomsup.__version__)"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -44,7 +46,7 @@ class TomSupSession:
         if not self.python_path.is_file():
             raise RuntimeError(f"Missing isolated tomsup venv python at {self.python_path}")
         self._proc = subprocess.Popen(
-            [str(self.python_path), "-X", "utf8", "-u", str(TOMSUP_WORKER)],
+            [str(self.python_path), "-I", "-X", "utf8", "-u", str(TOMSUP_WORKER)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

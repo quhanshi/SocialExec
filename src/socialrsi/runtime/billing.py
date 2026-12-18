@@ -207,11 +207,11 @@ class BalanceBudget:
                     self.reason=self.reason or "account_balance_exhausted"
                 snap=self.snapshot()
         except Exception as exc:
-            # Surface query errors in UI telemetry without stopping the run;
-            # the background poller keeps retrying until the endpoint recovers.
+            # Pause before admitting further charges against an unverified balance.
             with self.lock:
                 self.error=str(exc)[:300]
-            logging.getLogger(__name__).warning("Balance query failed (will retry): %s", exc)
+                self.reason=self.reason or "balance_query_failed"
+            logging.getLogger(__name__).warning("Balance query failed (paused): %s", exc)
             return
         try:
             save_snapshot(self.path,snap)

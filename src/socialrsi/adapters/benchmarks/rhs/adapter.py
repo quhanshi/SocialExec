@@ -306,6 +306,9 @@ class RepeatedHideSeekAdapter:
             },
         }
 
+    def feedback_cursor(self, state: RHSEpisodeState) -> int:
+        return len(state.history)
+
     def h_prediction_schema(self, state: Any = None) -> dict[str, Any]:
         return {
             "default_target_actor": "opponent",
@@ -327,17 +330,15 @@ class RepeatedHideSeekAdapter:
     ) -> dict[str, Any]:
         if pending_prediction.get("condition_invalidated_at_commit"):
             return {"status": "invalidated_condition", "observed": None, "matched": None, "match_score": None, "detail": "Own action differed from condition"}
-        if not state.history:
+        if len(state.history) <= pending_prediction.get("feedback_cursor", 0):
             return {"status": "unobservable", "observed": None, "matched": None, "match_score": None, "detail": "No completed rounds yet"}
-        last_r = state.history[-1]
+        last_r = state.history[pending_prediction.get("feedback_cursor", -1)]
         pred_fields = pending_prediction.get("predicted_fields") or {}
         raw_pred = pred_fields.get("opponent_next_action")
-        if raw_pred is None and pred_fields.get("opponent_action_1_prob") is not None:
-            raw_pred = 1 if float(pred_fields["opponent_action_1_prob"]) > 0.5 else 0
-        try:
-            pred_act = int(raw_pred)
-        except Exception:
-            pred_act = -1
+        prob = pred_fields.get("opponent_action_1_prob")
+        if raw_pred is None and type(prob) in (float, int) and 0 <= prob <= 1:
+            raw_pred = int(prob > 0.5)
+        pred_act = int(raw_pred) if str(raw_pred) in ("0", "1") else -1
         actual_act = int(last_r["opp_choice"])
         matched = pred_act == actual_act
         return {

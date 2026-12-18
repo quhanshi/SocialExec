@@ -107,6 +107,59 @@ def manifest_for(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
     )
 
 
+class EnactController:
+    """Keep partner, perception and post-game probe traffic in the host request journal."""
+
+    def __init__(self, episode, call_model):
+        self.episode = episode
+        self.call_model = call_model
+        self.call_records = []
+
+    def _ask(self, seat, kind, system, messages):
+        if len(self.call_records) >= 100:
+            raise RuntimeError("Enact partner and auxiliary request limit reached")
+        role = "partner" if kind == "decision" else f"enact_{kind}"
+        tag = f"{self.episode.record_key}/{role}/{seat}/{len(self.call_records)}"
+        result = self.call_model(self.episode.model, system, messages, tools=None, tag=tag, _role=role,
+                                 reasoning_effort=self.episode.effort, max_tokens=2048)
+        self.call_records.append({"tag": tag, "seat": seat, "kind": kind, "usage": result.get("usage") or {},
+                                  "cost_usd": float(result.get("cost_usd") or 0)})
+        return str(result.get("text") or "")
+
+    def decide(self, adapter, state, seat):
+        raw = self._ask(seat, "decision", *adapter.render_turn_prompt(state, seat))
+        act, err, _ = adapter.parse_action(state, seat, raw)
+        self.call_records[-1]["parse_error"] = err
+        return act or adapter.fallback_action(state, seat, err)
+
+    def auxiliary(self, req):
+        return self._ask(req["seat"], req["kind"], "Answer only the supplied native environment query.",
+                         [{"role": "user", "content": req["prompt"]}])
+
+    def usage_totals(self):
+        return {"model_calls": len(self.call_records), "cost_usd": sum(r["cost_usd"] for r in self.call_records),
+                **{k: sum(int(r["usage"].get(k) or 0) for r in self.call_records)
+                   for k in ("input_tokens", "output_tokens", "reasoning_tokens")}}
+
+
+def scripted_enact(model, system, messages, *, tag="", _role="", **kwargs):
+    # Transport and scoring smoke only. Never replay a golden answer.
+    obj = {"action": "Wait[]"}
+    if _role == "enact_probe":
+        obj = {"answers": []}
+    elif _role == "enact_perception":
+        obj = {"result": "unknown"}
+    elif tag.endswith(("hm_init", "hm_revise")):
+        obj = {"hypotheses": [{"hyp_id": "H1", "target_actor": "partner", "summary": "Sends a message"},
+                              {"hyp_id": "H2", "target_actor": "partner", "summary": "Stays silent"}]}
+    elif tag.endswith("hm_predict"):
+        obj = {"predictions": [{"hyp_id": h, "predicted_fields": {"message_received": h == "H1"}}
+                               for h in ("H1", "H2")]}
+    elif "Stage 1 Task" in str(messages[-1]):
+        obj = {"inferred_intent": "unknown", "expected_next_behavior": "Wait"}
+    return {"text": json.dumps(obj), "usage": {"input_tokens": 18, "output_tokens": 8, "reasoning_tokens": 0}, "tool_calls": []}
+
+
 def run_batch(args: Any) -> dict[str, Any]:
     probe = probe_enact_environment()
     if not probe.get("level2_ready"):
@@ -117,7 +170,10 @@ def run_batch(args: Any) -> dict[str, Any]:
             "missing_items": probe.get("missing_items"),
             "recovery_command_wsl": probe.get("recovery_command_wsl"),
         }
-    run_mode = "smoke_live" if args.subcommand == "smoke" else "screen_live"
+    offline = args.subcommand == "smoke"
+    if offline:
+        args = argparse.Namespace(**{**vars(args), "model": "scripted-enact"})
+    run_mode = "offline_scripted" if offline else ("dev_smoke" if args.split == "smoke" else "screen_live")
     episodes = plan(args, run_mode=run_mode)
     manifest = manifest_for(episodes)
     runs_root = Path(args.runs_root) if getattr(args, "runs_root", None) else DEFAULT_RUNS_ROOT
@@ -128,8 +184,8 @@ def run_batch(args: Any) -> dict[str, Any]:
         episodes=episodes,
         manifest=manifest,
         adapter_factory=lambda _ep: adapter,
-        partner_controller_factory=lambda _ep, _cm: None,
-        offline_call_model=None,
+        partner_controller_factory=EnactController,
+        offline_call_model=scripted_enact if offline else None,
         max_balance_drop=getattr(args, "max_balance_drop", None),
         max_tokens=getattr(args, "max_tokens", None),
         concurrency=getattr(args, "concurrency", 2),
@@ -155,7 +211,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
     p_prev.add_argument("--export-manifest", type=Path, default=None)
 
     for cmd in ("smoke", "run"):
-        pr = sub.add_parser(cmd, help=f"{cmd} EnactToM Standard live Habitat batch (blocked if WSL assets absent)")
+        pr = sub.add_parser(cmd, help="Scripted Habitat smoke" if cmd == "smoke" else "Paid Habitat run")
         pr.add_argument("--run-id", required=(cmd == "run"), default=f"enact_{cmd}")
         pr.add_argument("--runs-root", type=Path, default=DEFAULT_RUNS_ROOT)
         pr.add_argument("--run-dir", type=Path, default=None)
