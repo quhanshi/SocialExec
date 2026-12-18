@@ -1,4 +1,4 @@
-"""Counterexamples from the v1 protocol review. No credentialed requests."""
+"""Social-ToM protocol regression tests. No credentialed requests."""
 import json
 from types import SimpleNamespace
 
@@ -7,8 +7,8 @@ import pytest
 from socialrsi.adapters.benchmarks.ct import ColoredTrailsAdapter
 from socialrsi.agents.social_tom.workspace_c import SocialExecWorkspaceAgent, summarize_bash_audit
 from socialrsi.analysis.loader import BatchValidationError
-from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
-from socialrsi.experiments import ct, craft, rhs, rhs_probes, social_tom_suite as suite
+from socialrsi.analysis.social_tom_summary import _recompute_primary_from_trace, summarize_social_tom_run
+from socialrsi.experiments import ct, craft, enact, hanabi, rhs, rhs_probes, social_tom_suite as suite
 from socialrsi.workspace.shell_backend import ShellExecResult
 
 
@@ -73,6 +73,33 @@ def test_terminal_h_feedback_no_extra_decision_and_missing_trace(tmp_path):
         summarize_social_tom_run(tmp_path)
     report = summarize_social_tom_run(tmp_path, strict=False)
     assert report["scorable"] == 1 and report["valid_paired_units"] == 0
+
+
+def test_summary_resolves_run_under_configured_root(tmp_path, monkeypatch):
+    run_id = "ct_paid_smoke"
+    root = tmp_path / "runs"
+    (tmp_path / run_id).mkdir()
+    monkeypatch.chdir(tmp_path)
+    ct.smoke(SimpleNamespace(split="smoke", limit=1, seats=["P0"], arms=["A"], run_dir=root / run_id))
+    args = SimpleNamespace(ct_cmd="summary", run_id=run_id, runs_root=root, non_strict=False, out_dir=None)
+    assert ct.dispatch(args)["scorable"] == 1
+    path = root / run_id / "frozen_manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert "suite_revision" not in manifest
+    del manifest["tasks"][0]["smoke_probe_bash"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(BatchValidationError, match="smoke_probe_bash"):
+        ct.dispatch(args)
+
+
+@pytest.mark.parametrize("bench,adapter,event", [
+    ("hanabi", hanabi.HanabiAdapter(), {"kind": "hanabi_terminal", "life_exhausted": False, "team_score": 7}),
+    ("enact", enact.EnactToMAdapter(), {"kind": "terminal_eval", "functional_goal_satisfied": True}),
+    ("enact", enact.EnactToMAdapter(), {"kind": "enact_terminal", "functional_goal_satisfied": False}),
+])
+def test_missing_native_scoring_evidence_is_unscorable(bench, adapter, event):
+    assert adapter.recompute_score_from_events([event], {})["primary_score"] is None
+    assert _recompute_primary_from_trace({"benchmark": bench}, {"events": [event]}) is None
 
 
 def test_telemetry_distinguishes_print_read_and_execution():

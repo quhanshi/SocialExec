@@ -31,6 +31,7 @@ from socialrsi.experiments.social_tom_suite import (
 
 EXPERIMENT_ID = "workspace/craft"
 DEFAULT_RUNS_ROOT = ROOT / "runs" / "craft"
+DEFAULT_SMOKE_DIR = ROOT / "runs" / "offline_verify" / "craft_smoke"
 SEATS = ("D1", "D2", "D3")
 
 
@@ -285,7 +286,7 @@ def make_scripted_craft_model() -> Any:
 
 
 def smoke(args: Any) -> dict[str, Any]:
-    run_dir = Path(getattr(args, "run_dir", None) or (ROOT / "runs" / "offline_verify" / "craft_smoke_v1"))
+    run_dir = Path(getattr(args, "run_dir", None) or (DEFAULT_SMOKE_DIR))
     smoke_args = argparse.Namespace(
         split=getattr(args, "split", "smoke"),
         limit=getattr(args, "limit", None),
@@ -333,7 +334,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         if name == "preview":
             c.add_argument("--export-manifest", type=Path, default=None)
         elif name == "smoke":
-            c.add_argument("--run-dir", type=Path, default=ROOT / "runs" / "offline_verify" / "craft_smoke_v1")
+            c.add_argument("--run-dir", type=Path, default=DEFAULT_SMOKE_DIR)
         elif name == "run":
             c.add_argument("--run-id", required=True)
             c.add_argument("--runs-root", type=Path, default=DEFAULT_RUNS_ROOT)
@@ -393,7 +394,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             stop_at=args.stop_at,
         )
     if cmd == "summary":
-        run_dir = Path(args.run_id) if Path(args.run_id).is_dir() else (Path(args.runs_root) / args.run_id)
+        run_dir = Path(args.runs_root) / args.run_id
         return summarize_social_tom_run(
             run_dir,
             expected_experiment_id=EXPERIMENT_ID,

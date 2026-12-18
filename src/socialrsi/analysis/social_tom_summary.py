@@ -3,13 +3,12 @@ from __future__ import annotations
 
 from collections import Counter
 import csv
-import inspect
 import json
 import math
 from pathlib import Path
 import random
 from statistics import fmean, median, pstdev
-from typing import Any, Callable
+from typing import Any
 
 from socialrsi.analysis.loader import (
     BatchValidationError,
@@ -69,13 +68,10 @@ def _recompute_primary_from_trace(row: dict[str, Any], trace: dict[str, Any] | N
     if bench == "hanabi":
         for ev in reversed(events):
             if ev.get("kind") == "hanabi_terminal":
-                if ev.get("life_exhausted"):
-                    return 0.0
-                fw = ev.get("fireworks") or {}
-                if isinstance(fw, dict) and fw:
-                    return float(sum(int(v) for v in fw.values()))
-                if ev.get("team_score") is not None:
-                    return float(ev["team_score"])
+                fw = ev.get("fireworks")
+                if not isinstance(fw, dict) or not fw or not isinstance(ev.get("life_exhausted"), bool):
+                    return None
+                return 0.0 if ev["life_exhausted"] else float(sum(int(v) for v in fw.values()))
         return None
 
     if bench == "craft":
@@ -103,8 +99,8 @@ def _recompute_primary_from_trace(row: dict[str, Any], trace: dict[str, Any] | N
     if bench == "enact":
         for ev in reversed(events):
             if ev.get("kind") == "enact_terminal":
-                if ev.get("functional_success") is not None:
-                    return 1.0 if bool(ev["functional_success"]) else 0.0
+                if isinstance(ev.get("functional_success"), bool):
+                    return float(ev["functional_success"])
         return None
 
     return None
@@ -116,7 +112,6 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
     if not tasks or not arms:
         raise BatchValidationError("Missing frozen tasks or arms in manifest")
     seen: set[tuple[str, str]] = set()
-    run_modes = set()
     for task in tasks:
         key = str(task["record_key"])
         pair_key = str(task["pair_key"])
@@ -124,7 +119,8 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
         if arm not in arms or (pair_key, arm) in seen:
             raise BatchValidationError(f"Unexpected or duplicate pair/arm in manifest for {key}")
         seen.add((pair_key, arm))
-        run_modes.add(task.get("run_mode"))
+        if not task.get("run_mode") or task["run_mode"] != manifest.get("run_mode"):
+            raise BatchValidationError(f"Missing or inconsistent run_mode for {key}")
         row = valid_rows.get(key)
         if row is None:
             continue
@@ -138,6 +134,8 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
             "cluster_key",
             "benchmark",
             "protocol_version",
+            "split",
+            "smoke_probe_bash",
             "item_id",
             "evaluated_seat",
             "other_roles",
@@ -149,12 +147,10 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
             "reasoning_effort",
             "opening_sha256",
         ):
-            if field in task and row.get(field) != task.get(field):
+            if field not in task or field not in row or row[field] != task[field]:
                 raise BatchValidationError(
                     f"Episode {key} differs from frozen task on {field}: {row.get(field)!r} != {task.get(field)!r}"
                 )
-    if len(run_modes) > 1:
-        raise BatchValidationError(f"Manifest mixes multiple run_modes: {sorted(str(x) for x in run_modes)}")
 
 
 def _write_csv(path: Path, rows: list[dict[str, Any]], fieldnames: list[str]) -> None:
@@ -172,7 +168,6 @@ def summarize_social_tom_run(
     expected_experiment_id: str | None = None,
     strict: bool = True,
     out_dir: Path | None = None,
-    recompute_fn: Callable[[dict[str, Any], dict[str, Any] | None], float | None] | None = None,
 ) -> dict[str, Any]:
     """Validate, recompute scores from raw events, and build verifiable Social-ToM tables."""
     run_path = Path(run_dir)
@@ -219,19 +214,6 @@ def summarize_social_tom_run(
     traj_updated_and_changed: dict[str, Any] | None = None
     traj_judgment_no_followup: dict[str, Any] | None = None
 
-    if recompute_fn is None:
-        recomputer = _recompute_primary_from_trace
-    else:
-        sig_params = tuple(inspect.signature(recompute_fn).parameters)
-        if sig_params and sig_params[0] == "events":
-            def recomputer(row: dict[str, Any], tr: dict[str, Any] | None) -> float | None:
-                res = recompute_fn((tr or {}).get("events") or [], (tr or {}).get("metadata") or {})
-                return res.get("primary_score") if isinstance(res, dict) else res
-        else:
-            def recomputer(row: dict[str, Any], tr: dict[str, Any] | None) -> float | None:
-                res = recompute_fn(row, tr)
-                return res.get("primary_score") if isinstance(res, dict) else res
-
     verified = set()
     for r in rows:
         trace_rel = r.get("trace")
@@ -263,7 +245,7 @@ def summarize_social_tom_run(
                     raise ValueError("incomplete negotiation")
                 if bench in ("craft", "hanabi") and not any(e["kind"] in ("craft_builder", "hanabi_move") for e in events):
                     raise ValueError("missing game actions")
-                recomputed = recomputer(r, candidate)
+                recomputed = _recompute_primary_from_trace(r, candidate)
                 if any(v is None or not math.isfinite(float(v)) for v in (stored_score, recomputed)):
                     raise ValueError("missing or nonfinite score")
                 if abs(float(recomputed) - float(stored_score)) > 1e-5:
@@ -283,7 +265,7 @@ def summarize_social_tom_run(
             "pair_key": r["pair_key"],
             "cluster_key": r["cluster_key"],
             "benchmark": r["benchmark"],
-            "run_mode": r.get("run_mode", manifest.get("run_mode")),
+            "run_mode": r.get("run_mode"),
             "arm": r["arm"],
             "arm_alias": r.get("arm_alias", ""),
             "evaluated_seat": r.get("evaluated_seat", ""),
@@ -315,7 +297,7 @@ def summarize_social_tom_run(
                 "explicit_judgment_or_prediction": audit.get("explicit_judgment", "unknown"),
                 "proposed_action": json.dumps(audit.get("proposed_action"), ensure_ascii=False) if audit.get("proposed_action") is not None else "",
                 "submitted_action": json.dumps(audit.get("submitted_action"), ensure_ascii=False) if audit.get("submitted_action") is not None else "",
-                "observed_feedback": json.dumps(fb_updates, ensure_ascii=False) if fb_updates else t.get("observed_feedback", ""),
+                "observed_feedback": json.dumps(fb_updates, ensure_ascii=False) if fb_updates else "",
                 "terminal_feedback": json.dumps(audit.get("terminal_feedback_updates", []), ensure_ascii=False),
                 "post_feedback_updated": post_updated,
                 "offline_ground_truth": json.dumps(t.get("offline_ground_truth"), ensure_ascii=False) if t.get("offline_ground_truth") is not None else "",

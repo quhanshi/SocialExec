@@ -322,18 +322,13 @@ class EnactToMAdapter:
         }
 
     def recompute_score_from_events(self, events: list[dict[str, Any]], metadata: dict[str, Any]) -> dict[str, Any]:
-        fg = None
-        tp = None
-        for ev in reversed(events):
-            if ev.get("kind") in ("enact_terminal", "terminal_eval"):
-                raw_fg = ev.get("functional_success") if "functional_success" in ev else ev.get("functional_goal_satisfied")
-                fg = 1.0 if raw_fg else 0.0
-                tp = ev.get("literal_tom_probe_score")
-                break
+        term = events[-1] if events and events[-1].get("kind") == "enact_terminal" else {}
+        success = term.get("functional_success")
+        fg = float(success) if isinstance(success, bool) else None
         return {
             "primary_score": fg,
             "functional_goal_rate": fg,
-            "tom_probe_accuracy": tp,
+            "tom_probe_accuracy": term.get("literal_tom_probe_score"),
         }
 
 

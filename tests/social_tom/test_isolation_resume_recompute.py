@@ -94,9 +94,9 @@ def test_serial_vs_concurrent_vs_shuffled_parity(tmp_path: Path) -> None:
         show_progress=False,
     )
 
-    s_serial = summarize_social_tom_run(d_serial, expected_experiment_id=ct_exp.EXPERIMENT_ID, strict=True, out_dir=d_serial / "out", recompute_fn=adapter.recompute_score_from_events)
-    s_conc = summarize_social_tom_run(d_conc, expected_experiment_id=ct_exp.EXPERIMENT_ID, strict=True, out_dir=d_conc / "out", recompute_fn=adapter.recompute_score_from_events)
-    s_shuf = summarize_social_tom_run(d_shuf, expected_experiment_id=ct_exp.EXPERIMENT_ID, strict=True, out_dir=d_shuf / "out", recompute_fn=adapter.recompute_score_from_events)
+    s_serial = summarize_social_tom_run(d_serial, expected_experiment_id=ct_exp.EXPERIMENT_ID, strict=True, out_dir=d_serial / "out")
+    s_conc = summarize_social_tom_run(d_conc, expected_experiment_id=ct_exp.EXPERIMENT_ID, strict=True, out_dir=d_conc / "out")
+    s_shuf = summarize_social_tom_run(d_shuf, expected_experiment_id=ct_exp.EXPERIMENT_ID, strict=True, out_dir=d_shuf / "out")
 
     assert s_serial["recompute_mismatches"] == []
     assert s_conc["recompute_mismatches"] == []

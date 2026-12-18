@@ -208,7 +208,6 @@ def build_frozen_manifest(
         "effort": episodes[0].effort if episodes else "low",
         "split": episodes[0].split if episodes else "unknown",
         "arms": arms,
-        "suite_revision": 2,
         "method_notes": {arm: METHOD_ADAPTATION_NOTES.get(arm, {}) for arm in arms},
         "budget": {
             "protocol_version": SOCIAL_TOM_BUDGET_POLICY.protocol_version,

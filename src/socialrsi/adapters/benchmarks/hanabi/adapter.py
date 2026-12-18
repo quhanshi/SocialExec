@@ -529,7 +529,9 @@ class HanabiAdapter:
         term = next((e for e in reversed(events) if e.get("kind") == "hanabi_terminal"), None)
         if not term or term.get("parse_failed"):
             return {"primary_score": None}
-        if term.get("life_exhausted"):
+        fw = term.get("fireworks")
+        if not isinstance(fw, dict) or not fw or not isinstance(term.get("life_exhausted"), bool):
+            return {"primary_score": None}
+        if term["life_exhausted"]:
             return {"primary_score": 0.0}
-        fw = term.get("fireworks") or {}
         return {"primary_score": float(sum(int(v) for v in fw.values()))}

@@ -272,7 +272,6 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             expected_experiment_id=EXPERIMENT_ID,
             strict=not bool(getattr(args, "non_strict", False)),
             out_dir=out_dir,
-            recompute_fn=EnactToMAdapter().recompute_score_from_events,
         )
     raise ValueError(f"Unknown enact subcommand: {args.subcommand}")
 

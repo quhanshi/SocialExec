@@ -60,9 +60,9 @@ Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](../../src/socialrsi/agents/social_
 
 ---
 
-### Suite revision 2
+### Run integrity and scoring
 
-Use a new run ID. The frozen manifest includes the shared agent, adapter and turn-loop source hashes. Existing output directories remain readable. A missing trace, wrong identity, missing terminal event or unverified score stops strict summary. Non-strict mode reports the error and excludes the row from means and complete pairs. A failed balance query pauses further paid requests.
+Reuse the same run ID to resume an interrupted batch. The frozen manifest checks the shared agent, adapter and turn-loop source hashes. The run and summary commands resolve IDs under the same runs root. A missing trace, wrong identity, missing terminal event or unverified score stops strict summary. Non-strict mode reports the error and excludes the row from means and complete pairs. A failed balance query pauses further paid requests.
 
 - H scores only new observations. The last reply is stored under `terminal_feedback_updates`, separate from feedback used to decide. CT gives half credit for a correct counteroffer type and half for the fraction of correctly predicted opponent chip counts. Missing counts earn no allocation credit. Acceptance and withdrawal require an exact type match.
 - All Hanabi methods receive the entire public move log, discard pile and both players' positive and negative card knowledge. An immediate response to our hint means the recipient plays or discards a card in an indicated slot.
@@ -102,16 +102,16 @@ Use a new run ID. The frozen manifest includes the shared agent, adapter and tur
 ### Zero-Cost Offline Scripted E2E Smoke Batches & Audit Tables
 
 ```powershell
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct smoke --split offline_dev --limit 2 --opponents ToM0 --run-dir runs/offline_verify/ct_e2e_v2
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi smoke --split offline_dev --limit 2 --partners hle_simple --run-dir runs/offline_verify/hanabi_e2e_v2
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --run-dir runs/offline_verify/craft_e2e_v2
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs smoke --split offline_dev --limit 2 --opponents WSLS --run-dir runs/offline_verify/rhs_e2e_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct smoke --split offline_dev --limit 2 --opponents ToM0 --run-dir runs/offline_verify/ct_e2e
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi smoke --split offline_dev --limit 2 --partners hle_simple --run-dir runs/offline_verify/hanabi_e2e
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --run-dir runs/offline_verify/craft_e2e
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs smoke --split offline_dev --limit 2 --opponents WSLS --run-dir runs/offline_verify/rhs_e2e
 
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/ct_e2e_v2/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi summary --run-id hanabi_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/hanabi_e2e_v2/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft summary --run-id craft_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/craft_e2e_v2/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs summary --run-id rhs_e2e_v2 --runs-root runs/offline_verify --out-dir runs/offline_verify/rhs_e2e_v2/audit_tables
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/offline_verify/rhs_e2e_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_e2e --runs-root runs/offline_verify --out-dir runs/offline_verify/ct_e2e/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi summary --run-id hanabi_e2e --runs-root runs/offline_verify --out-dir runs/offline_verify/hanabi_e2e/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft summary --run-id craft_e2e --runs-root runs/offline_verify --out-dir runs/offline_verify/craft_e2e/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs summary --run-id rhs_e2e --runs-root runs/offline_verify --out-dir runs/offline_verify/rhs_e2e/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/offline_verify/rhs_e2e
 ```
 
 ### Separate controls and probability probes
@@ -120,36 +120,40 @@ The default RHS diagnostic returns only references with null model forecasts. Th
 
 ```powershell
 # Zero-cost Builder control with the same seats and split as the scripted example above
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --mute-directors --run-dir runs/offline_verify/craft_muted_v2
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft smoke --split offline_dev --limit 2 --seats D1 D2 --mute-directors --run-dir runs/offline_verify/craft_muted
 
 # Optional paid probes on a completed RHS screen, charged separately
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/rhs/rhs_screen_v2 --rounds 5 25 45 --live --out-dir runs/rhs/rhs_probes_v2 --max-balance-drop 1.00 --max-tokens 100000
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/rhs/rhs_screen --rounds 5 25 45 --live --out-dir runs/rhs/rhs_probes --max-balance-drop 1.00 --max-tokens 100000
 ```
 
 ### Live Paid Smoke & Screening Runs (Explicit Budget Cap Required)
 
-Start with **`ct`** and **`hanabi`** paid smoke first:
+Configure `llm.toml` and check both images with `docker image inspect socialexec-ci:py312 socialexec-hle:54e7959`. Run CT (4 episodes) and Hanabi (5 episodes) in sequence. Each uses one P0 opening across all methods. The development Bash probe checks the tool connection and is excluded from autonomous-use metrics.
 
 ```powershell
-# Paid smoke (tiny cap)
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_paid_smoke_v2 --split smoke --limit 1 --opponents ToM0 --max-balance-drop 1.00 --smoke-probe-bash
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_paid_smoke_v2 --split smoke --limit 1 --partners hle_simple --max-balance-drop 2.00 --smoke-probe-bash
+# Paid smoke with balance-drop thresholds
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_paid_smoke --split smoke --limit 1 --seats P0 --opponents ToM0 --max-balance-drop 1.00 --smoke-probe-bash
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_paid_smoke --split smoke --limit 1 --seats P0 --partners hle_simple --max-balance-drop 2.00 --smoke-probe-bash
+```
 
+Check the summaries in `runs/ct/ct_paid_smoke/summary` and `runs/hanabi/hanabi_paid_smoke/summary`. Look for 4 and 5 scorable episodes respectively, one complete pair per benchmark and no recomputation mismatches. Review the decision counts and C tool calls before starting a separate screening run.
+
+```powershell
 # Staged live screening
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen_v2 --split screen --max-balance-drop 10.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_screen_v2 --split screen --max-balance-drop 25.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi craft run --run-id craft_screen_v2 --split screen --max-balance-drop 15.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi rhs run --run-id rhs_screen_v2 --split screen --max-balance-drop 10.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen --split screen --max-balance-drop 10.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi hanabi run --run-id hanabi_screen --split screen --max-balance-drop 25.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi craft run --run-id craft_screen --split screen --max-balance-drop 15.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi rhs run --run-id rhs_screen --split screen --max-balance-drop 10.00
 ```
 
 ### Status, Pause, Resume, Usage & Summary
 
 ```powershell
-.venv\Scripts\python.exe -X utf8 -m socialrsi status runs/ct/ct_screen_v2
-.venv\Scripts\python.exe -X utf8 -m socialrsi pause runs/ct/ct_screen_v2
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen_v2 --split screen --max-balance-drop 10.00
-.venv\Scripts\python.exe -X utf8 -m socialrsi usage runs/ct/ct_screen_v2
-.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_screen_v2 --out-dir runs/ct/ct_screen_v2/audit_tables
+.venv\Scripts\python.exe -X utf8 -m socialrsi status runs/ct/ct_screen
+.venv\Scripts\python.exe -X utf8 -m socialrsi pause runs/ct/ct_screen
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct run --run-id ct_screen --split screen --max-balance-drop 10.00
+.venv\Scripts\python.exe -X utf8 -m socialrsi usage runs/ct/ct_screen
+.venv\Scripts\python.exe -X utf8 -m socialrsi ct summary --run-id ct_screen --out-dir runs/ct/ct_screen/audit_tables
 ```
 
 ---
@@ -172,7 +176,7 @@ The bridge has host-side contract tests. Real Habitat initialization and complet
 
 ```powershell
 # Real Habitat with scripted Wait actions and zero paid model requests
-.venv\Scripts\python.exe -X utf8 -m socialrsi enact smoke --split offline_dev --run-id enact_offline_v2 --concurrency 1 --max-concurrency 1
+.venv\Scripts\python.exe -X utf8 -m socialrsi enact smoke --split offline_dev --run-id enact_offline --concurrency 1 --max-concurrency 1
 # Separate paid smoke, only after native stepping and scoring are verified
-.venv\Scripts\python.exe -X utf8 -m socialrsi enact run --split smoke --limit 1 --run-id enact_paid_smoke_v2 --max-balance-drop 1.00 --concurrency 1 --max-concurrency 1
+.venv\Scripts\python.exe -X utf8 -m socialrsi enact run --split smoke --limit 1 --run-id enact_paid_smoke --max-balance-drop 1.00 --concurrency 1 --max-concurrency 1
 ```
