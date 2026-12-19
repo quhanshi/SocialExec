@@ -479,6 +479,13 @@ class HanabiAdapter:
             },
         }
 
+    def workspace_moves(self, state: HanabiEpisodeState, seat_name: str) -> list[dict[str, Any]]:
+        return [
+            {"id": m["turn"], "player": m["player"], "move": m["move"],
+             "misfire": m["summary"].endswith("[MISFIRE -1 life]")}
+            for m in state.public_log
+        ]
+
     def feedback_cursor(self, state: HanabiEpisodeState) -> int:
         return len(state.public_log)
 
@@ -487,7 +494,7 @@ class HanabiAdapter:
             "default_target_actor": "partner",
             "predicted_fields": {
                 "partner_next_action_type": "PLAY | DISCARD | REVEAL_COLOR | REVEAL_RANK",
-                "responded_to_hint": "true | false | null",
+                "responded_to_hint": "JSON boolean true or false, or null (no prediction). Do not quote.",
             },
             "observation_source": "Partner's next public Hanabi action in public_log",
             "match_condition": "Match action type and, after our hint, whether their next play/discard picked an indicated slot. No partner move = unobservable.",
@@ -520,8 +527,14 @@ class HanabiAdapter:
         if hint is not None:
             response = last_mv["move"].get("card_index") in hint["targeted_indices"]
             observed["responded_to_hint"] = response
-            if pred_fields.get("responded_to_hint") is not None:
-                matched = matched and pred_fields["responded_to_hint"] is response
+            expected = pred_fields.get("responded_to_hint")
+            if isinstance(expected, str):
+                expected = {"true": True, "false": False, "null": None}.get(expected.strip().lower(), expected)
+            if expected is not None:
+                if not isinstance(expected, bool):
+                    return {"status": "invalid_prediction", "observed": observed, "matched": None,
+                            "match_score": None, "detail": "responded_to_hint must be a boolean or null"}
+                matched = matched and expected == response
         return {"status": "observed", "observed": observed, "matched": matched,
                 "match_score": float(matched), "detail": f"predicted={pred_type}, observed={actual_type}"}
 

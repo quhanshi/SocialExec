@@ -98,7 +98,7 @@ def test_docker_shell_uses_fresh_inputs_and_keeps_nonzero_edits(docker_shell):
         "pwd; python -c 'import w; print(w.value)'; python check.py; "
         "cat /work/lib/README.md history.json /work/events.jsonl /work/context.json; "
         "printf changed > history.json; printf log > _runs/result.log; printf kept > result.log; "
-        "rm old.md; touch /tmp/nonpersistent; exit 124",
+        "rm old.md; touch /tmp/retained; exit 124",
         files,
         inputs,
         library,
@@ -107,10 +107,12 @@ def test_docker_shell_uses_fresh_inputs_and_keeps_nonzero_edits(docker_shell):
     assert not result.timed_out and result.exit_code == 124
     assert result.stdout == '/work\n17\n17\nLibrary instructions\n"first"\n{}\n{}\n'
     assert result.stderr.count("Permission denied") == 2
-    assert updated == {"check.py": files["check.py"], "result.log": b"kept"}
+    assert {shell_backend.guest_path(k): v for k, v in updated.items()} == {
+        "check.py": files["check.py"], "result.log": b"kept", "/tmp/retained": b"",
+    }
 
     result, persisted = docker_shell.run(
-        "test ! -e /tmp/nonpersistent && cat history.json result.log; "
+        "test -e /tmp/retained && cat history.json result.log; "
         "test -x /bin/bash",
         updated,
         {**inputs, "history.json": b'"second"\n'},
@@ -119,6 +121,32 @@ def test_docker_shell_uses_fresh_inputs_and_keeps_nonzero_edits(docker_shell):
     assert not result.sandbox_error, result.error_message
     assert result.exit_code == 0 and result.stdout == '"second"\nkept'
     assert persisted == updated
+
+
+def test_tmp_scripts_survive_calls_and_turns_only_for_their_workspace(docker_shell):
+    from socialrsi.workspace.shell import ShellWorkspace
+
+    def start(seat):
+        ws = ShellWorkspace(episode="test", seat=seat, backend=docker_shell)
+        ws.begin_turn(context={"seat": seat, "round": 1}, history=[], events=[])
+        return ws
+
+    ws = start("P0")
+    cmd = ("mkdir -p /tmp/sub/empty; echo 'print(42)' >/tmp/sub/test.py; "
+           "echo tmp >/tmp/result; echo work >result")
+    assert ws.dispatch("bash", {"command": cmd}).startswith("exit=0")
+    assert set(ws.audit[-1]["changed"]) == {"/tmp/sub/test.py", "/tmp/result", "result"}
+    cmd = "test -d /tmp/sub/empty && python /tmp/sub/test.py && cat /tmp/result result"
+    assert ws.dispatch("bash", {"command": cmd}) == "exit=0\n42\ntmp\nwork"
+    ws.begin_turn(context={"seat": "P0", "round": 2}, history=[], events=[])
+    assert "/tmp/sub/test.py" in ws.turn_hint()
+    assert ".socialexec-tmp" not in ws.turn_hint()
+    cmd = "python /tmp/sub/test.py && rm /tmp/result"
+    assert ws.dispatch("bash", {"command": cmd}) == "exit=0\n42"
+    assert ws.audit[-1]["deleted"] == ["/tmp/result"]
+    assert ws.dispatch("bash", {"command": "test ! -e /tmp/result"}).startswith("exit=0")
+    other = start("P1")
+    assert other.dispatch("bash", {"command": "test ! -e /tmp/sub/test.py"}).startswith("exit=0")
 
 
 def test_docker_python_supports_local_module_and_explicit_library_priority(docker_shell):
@@ -170,6 +198,8 @@ def test_docker_shell_handles_full_command_size_and_stops_background_processes(d
     "command",
     [
         "ln -s /etc/passwd symlink.txt",
+        "ln -s /etc/passwd /tmp/symlink.txt",
+        "truncate -s 3M /tmp/oversize.txt",
         "unlink private && ln -s /tmp private",
         "printf unsafe > /work/outside.txt; ln /work/outside.txt hardlink.txt",
         "mkfifo pipe",

@@ -486,6 +486,14 @@ class ColoredTrailsAdapter:
             },
         }
 
+    def workspace_moves(self, state: CTEpisodeState, seat_name: str) -> list[dict[str, Any]]:
+        # Offers are totals held by the actor, exactly as in the public summary.
+        return [
+            {"id": h["action_idx"], "player": h["player"], "action": h["outcome"],
+             "offer_for_actor": h["offer_for_actor"]}
+            for h in state.public_history
+        ]
+
     def feedback_cursor(self, state: CTEpisodeState) -> int:
         return len(state.public_history)
 

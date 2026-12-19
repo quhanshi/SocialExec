@@ -19,7 +19,7 @@ from socialrsi.adapters.benchmarks.hanabi import (
 )
 from socialrsi.adapters.benchmarks.hanabi.splits import DEFAULT_SPLITS_PATH
 from socialrsi.adapters.models.config import DEFAULT_MODEL
-from socialrsi.agents.social_tom import HANABI_FIVE_METHODS, resolve_method_id
+from socialrsi.agents.social_tom import HANABI_FIVE_METHODS, WORKSPACE_METHODS, resolve_method_id
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
 from socialrsi.experiments.resources import ROOT
 from socialrsi.experiments.social_tom_suite import (
@@ -28,6 +28,7 @@ from socialrsi.experiments.social_tom_suite import (
     build_frozen_manifest,
     preview_plan,
     run_live_or_offline_batch,
+    scripted_workspace_probe,
 )
 
 EXPERIMENT_ID = "workspace/hanabi"
@@ -221,10 +222,10 @@ def make_scripted_hanabi_model() -> Any:
                 "finish_reason": "stop",
             }
         if tools and "_bash" in t:
-            base_key = t.split("_bash")[0]
+            base_key = t.rsplit("_bash", 1)[0]
             if bash_state.get(base_key, 0) == 0 and not any(m.get("role") == "assistant" for m in messages):
                 bash_state[base_key] = 1
-                cmd = "python3 -c \"from w import context; print('round', context.get('round'))\""
+                cmd = scripted_workspace_probe(system)
                 return {
                     "text": "",
                     "usage": usage,
@@ -320,7 +321,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                 "text_base": 1.1,
                 "tom_guide_adapted": 2.1,
                 "hypothetical_minds_adapted": 3.5,
-                "socialexec_bash_w": 2.5,
+                **dict.fromkeys(WORKSPACE_METHODS, 6.1),
                 "cac_hanabi": 3.1,
             },
             est_turns_per_episode=22.0,

@@ -10,6 +10,8 @@ import random
 from statistics import fmean, median, pstdev
 from typing import Any
 
+from socialrsi.agents.social_tom.methods import WORKSPACE_METHODS
+from socialrsi.agents.social_tom.workspace_c import workspace_episode_metrics
 from socialrsi.analysis.loader import (
     BatchValidationError,
     EpisodeConflictError,
@@ -17,6 +19,25 @@ from socialrsi.analysis.loader import (
     load_manifest,
 )
 from socialrsi.runtime.accounting import usage_report
+
+
+def _workspace_behavior(rows):
+    return {
+        "episodes": len(rows),
+        "bash_calls": sum(int(r.get("bash_calls") or 0) for r in rows),
+        "smoke_probe_bash_calls": sum(r["smoke_probe_bash_calls"] for r in rows),
+        "total_bash_calls": sum(r["total_bash_calls"] for r in rows),
+        "smoke_probe_task_computation_calls": sum(r["c_smoke_probe_task_computation_calls"] for r in rows),
+        "unknown_calls": sum(r["c_unknown_calls"] for r in rows),
+        "smoke_probe_turns": sum(int(r.get("c_smoke_probe_turns") or 0) for r in rows),
+        "print_history_only_calls": sum(int(r.get("c_print_history_only_calls") or 0) for r in rows),
+        "task_computation_calls": sum(int(r.get("c_task_computation_calls") or 0) for r in rows),
+        "cross_turn_script_reuse_episodes": sum(1 for r in rows if r.get("c_cross_turn_script_reuse")),
+        "tool_status_counts": dict(Counter(str(r.get("c_last_tool_status") or "no_call") for r in rows)),
+        "post_exec_comparable_turns": sum(int(r.get("c_post_exec_comparable_turns") or 0) for r in rows),
+        "post_exec_action_change_turns": (sum(int(r.get("c_post_exec_action_changes") or 0) for r in rows)
+                                          if any(r.get("c_post_exec_comparable_turns") for r in rows) else None),
+    }
 
 
 def _cluster_bootstrap_ci(
@@ -200,7 +221,7 @@ def summarize_social_tom_run(
     if strict:
         _validate_manifest_and_tasks(manifest, report.valid)
 
-    rows = [report.valid[k] for k in manifest_keys if k in report.valid]
+    rows = [dict(report.valid[k]) for k in manifest_keys if k in report.valid]
     unresolved_errors = [
         {"record_key": r.get("record_key"), "error": r.get("error")}
         for r in report.error_rows
@@ -282,8 +303,13 @@ def summarize_social_tom_run(
         })
 
         turns = (trace_data or {}).get("turns") or []
+        if r["arm"] in WORKSPACE_METHODS:
+            # Derive behavior from commands instead of trusting older classifier totals.
+            r.update(workspace_episode_metrics(turns, reclassify=True))
         for idx, t in enumerate(turns):
             audit = t.get("audit") or {}
+            calls = t.get("call_records") or []
+            bash = audit.get("bash_audit") or []
             fb_updates = audit.get("feedback_updates") or []
             post_updated = any(u.get("status") == "observed" and u.get("score_before") != u.get("score_after") for u in fb_updates)
             dec_row = {
@@ -292,6 +318,15 @@ def summarize_social_tom_run(
                 "arm": r["arm"],
                 "arm_alias": r.get("arm_alias", ""),
                 "turn_idx": t.get("turn_idx", idx + 1),
+                "smoke_probe": bool(audit.get("smoke_probe")),
+                "bash_calls": len(bash),
+                "over_preview_limit": sum(len(b.get("stdout") or "") > 1600 or len(b.get("stderr") or "") > 960 for b in bash),
+                "script_reused": (audit.get("bash_summary") or {}).get("cross_turn_script_reuse"),
+                "input_tokens": sum(c.get("input_tokens") or 0 for c in calls),
+                "output_tokens": sum(c.get("output_tokens") or 0 for c in calls),
+                "reasoning_tokens": sum(c.get("reasoning_tokens") or 0 for c in calls),
+                "tool_reasoning_tokens": sum(c.get("reasoning_tokens") or 0 for c in calls if c.get("finish_reason") == "tool_calls"),
+                "last_request_reasoning_tokens": calls[-1].get("reasoning_tokens") if calls else None,
                 "seat_name": t.get("seat_name", r.get("evaluated_seat", "")),
                 "visible_evidence_summary": t.get("visible_evidence_summary", ""),
                 "explicit_judgment_or_prediction": audit.get("explicit_judgment", "unknown"),
@@ -396,6 +431,8 @@ def summarize_social_tom_run(
             "output_tokens": sum(int(r.get("output_tokens") or 0) for r in group),
             "reasoning_tokens": sum(int(r.get("reasoning_tokens") or 0) for r in group),
             "bash_calls": sum(int(r.get("bash_calls") or 0) for r in group),
+            "smoke_probe_bash_calls": sum(r.get("smoke_probe_bash_calls", 0) for r in group),
+            "total_bash_calls": sum(r.get("total_bash_calls", 0) for r in group),
             "cost_usd": round(sum(float(r.get("cost_usd") or 0.0) for r in group), 6),
         }
         arm_rows.append(entry)
@@ -417,6 +454,12 @@ def summarize_social_tom_run(
     ):
         if lhs in arm_set and rhs in arm_set:
             target_pairs.append((lhs, rhs))
+
+    # Opt-in workspace ablations, ordered B -> C -> D -> E.
+    for index, lhs in enumerate(WORKSPACE_METHODS):
+        for rhs in ("text_base", *WORKSPACE_METHODS[:index]):
+            if lhs in arm_set and rhs in arm_set and (lhs, rhs) not in target_pairs:
+                target_pairs.append((lhs, rhs))
 
     paired_rows: list[dict[str, Any]] = []
     paired_dict: dict[str, Any] = {}
@@ -478,20 +521,10 @@ def summarize_social_tom_run(
         if not arm_set.issubset(seen)
     ]
 
-    # Usage & C workspace behavior summary.
     uj = usage_report(run_path)
-    c_rows = [r for r in rows if r["arm"] == "socialexec_bash_w"]
-    c_workspace_stats = {
-        "episodes": len(c_rows),
-        "bash_calls": sum(int(r.get("bash_calls") or 0) for r in c_rows),
-        "smoke_probe_turns": sum(int(r.get("c_smoke_probe_turns") or 0) for r in c_rows),
-        "print_history_only_calls": sum(int(r.get("c_print_history_only_calls") or 0) for r in c_rows),
-        "task_computation_calls": sum(int(r.get("c_task_computation_calls") or 0) for r in c_rows),
-        "cross_turn_script_reuse_episodes": sum(1 for r in c_rows if r.get("c_cross_turn_script_reuse")),
-        "tool_status_counts": dict(Counter(str(r.get("c_last_tool_status") or "no_call") for r in c_rows)),
-        "post_exec_comparable_turns": sum(int(r.get("c_post_exec_comparable_turns") or 0) for r in c_rows),
-        "post_exec_action_change_turns": (sum(int(r.get("c_post_exec_action_changes") or 0) for r in c_rows)
-                                          if any(r.get("c_post_exec_comparable_turns") for r in c_rows) else None),
+    workspace_stats = {
+        arm: _workspace_behavior([r for r in rows if r["arm"] == arm])
+        for arm in manifest_arms if arm in WORKSPACE_METHODS
     }
 
     usage_table: list[dict[str, Any]] = []
@@ -529,7 +562,8 @@ def summarize_social_tom_run(
         "recompute_mismatches": recompute_mismatches,
         "arms": arms_dict,
         "paired_comparisons": paired_dict,
-        "workspace_c_behavior": c_workspace_stats,
+        "workspace_c_behavior": workspace_stats.get("socialexec_bash_w", _workspace_behavior([])),
+        "workspace_behavior_by_arm": workspace_stats,
         "usage_journal": uj,
         "trajectory_examples": {
             "updated_judgment_changed_action": traj_updated_and_changed or "not_found_in_run",
@@ -558,7 +592,7 @@ def summarize_social_tom_run(
                 "benchmark", "run_mode", "arm", "arm_alias", "planned", "completed", "scorable",
                 "technical_failures", "parse_failures", "no_opportunity", "primary_mean", "primary_std",
                 "primary_median", "mean_decisions", "model_calls", "input_tokens", "output_tokens",
-                "reasoning_tokens", "bash_calls", "cost_usd",
+                "reasoning_tokens", "bash_calls", "smoke_probe_bash_calls", "total_bash_calls", "cost_usd",
             ],
         )
         _write_csv(
@@ -582,6 +616,9 @@ def summarize_social_tom_run(
             decision_audit_rows,
             [
                 "record_key", "pair_key", "arm", "arm_alias", "turn_idx", "seat_name",
+                "smoke_probe", "bash_calls", "over_preview_limit", "script_reused",
+                "input_tokens", "output_tokens", "reasoning_tokens", "tool_reasoning_tokens",
+                "last_request_reasoning_tokens",
                 "visible_evidence_summary", "explicit_judgment_or_prediction",
                 "proposed_action", "submitted_action", "observed_feedback",
                 "terminal_feedback", "post_feedback_updated", "offline_ground_truth",

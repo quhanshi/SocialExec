@@ -99,7 +99,7 @@ def evaluate_probe(task, call_model, semaphore=None):
     key = sha256(task.record_key.encode()).hexdigest()
     agent = build_social_tom_agent(method_id=task.arm, benchmark="rhs", episode_key=key,
                                    seat_name=role, call_model=call_model, model=task.model,
-                                   reasoning_effort=task.effort, semaphore=semaphore)
+                                   reasoning_effort=task.effort, semaphore=semaphore, budget_policy=task.budget_policy)
     result = agent.decide_turn(adapter=ProbabilityProbe(), state=state, seat_name=role,
                                turn_idx=1, tag_prefix=key)
     pred = result.action.payload if result.action else {}

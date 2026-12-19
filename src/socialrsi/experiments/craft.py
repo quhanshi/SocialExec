@@ -124,11 +124,9 @@ def build_manifest(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
 class CraftPartnerController:
     """Calls frozen model (or scripted model) for the other 2 Directors and Builder."""
 
-    def __init__(self, call_model: Any, model: str, effort: str, record_key: str) -> None:
+    def __init__(self, episode: SocialTomEpisode, call_model: Any) -> None:
         self.call_model = call_model
-        self.model = model
-        self.effort = effort
-        self.record_key = record_key
+        self.episode = episode
         self.call_records: list[dict[str, Any]] = []
         self._input_tokens = 0
         self._output_tokens = 0
@@ -139,10 +137,10 @@ class CraftPartnerController:
     def __call__(self, state: Any, seat_name: str) -> Action | None:
         adapter = CraftAdapter(state.protocol_version)
         sys_p, msgs = adapter.render_turn_prompt(state, seat_name)
-        tag = f"{self.record_key}/partner_{seat_name}_r{state.round_no}"
+        tag = f"{self.episode.record_key}/partner_{seat_name}_r{state.round_no}"
         resp = self.call_model(
-            self.model, sys_p, msgs, tools=None,
-            reasoning_effort=self.effort, max_tokens=2048,
+            self.episode.model, sys_p, msgs, tools=None,
+            reasoning_effort=self.episode.effort, max_tokens=self.episode.budget_policy.max_tokens_per_call,
             _role="partner", tag=tag,
         )
         usage = dict(resp.get("usage") or {})
@@ -306,7 +304,7 @@ def smoke(args: Any) -> dict[str, Any]:
         manifest=manifest,
         run_dir=run_dir,
         adapter_factory=lambda _ep: CraftAdapter(PROTOCOL_MAIN),
-        partner_controller_factory=lambda ep, cm: CraftPartnerController(cm, ep.model, ep.effort, ep.record_key),
+        partner_controller_factory=CraftPartnerController,
         max_balance_drop="100.00",
         concurrency=2,
         max_concurrency=4,
@@ -384,7 +382,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             manifest=manifest,
             run_dir=run_dir,
             adapter_factory=lambda _ep: CraftAdapter(PROTOCOL_MAIN),
-            partner_controller_factory=lambda ep, cm: CraftPartnerController(cm, ep.model, ep.effort, ep.record_key),
+            partner_controller_factory=CraftPartnerController,
             max_balance_drop=args.max_balance_drop,
             max_tokens=args.max_tokens,
             concurrency=args.concurrency,

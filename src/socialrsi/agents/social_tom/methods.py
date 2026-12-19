@@ -6,14 +6,17 @@ import json
 from typing import Any
 
 from socialrsi.core.models import BudgetPolicy
-
-MAX_TOKENS_PER_CALL = 8192
+from socialrsi.env import DEFAULT_MAX_OUTPUT_TOKENS
 
 # Persistent canonical method IDs (isolated from historical A-E single-letter IDs).
 METHOD_TEXT_BASE = "text_base"
 METHOD_TOM_GUIDE = "tom_guide_adapted"
 METHOD_HYPOTHETICAL_MINDS = "hypothetical_minds_adapted"
 METHOD_SOCIALEXEC_BASH = "socialexec_bash_w"
+METHOD_BASH_ONLY = "socialexec_bash_only"
+METHOD_CONTINUITY = "socialexec_continuity"
+METHOD_DECISION = "socialexec_decision"
+WORKSPACE_METHODS = (METHOD_BASH_ONLY, METHOD_SOCIALEXEC_BASH, METHOD_CONTINUITY, METHOD_DECISION)
 METHOD_CAC_HANABI = "cac_hanabi"
 
 ALIAS_TO_METHOD: dict[str, str] = {
@@ -21,6 +24,9 @@ ALIAS_TO_METHOD: dict[str, str] = {
     "T": METHOD_TOM_GUIDE,
     "H": METHOD_HYPOTHETICAL_MINDS,
     "C": METHOD_SOCIALEXEC_BASH,
+    "B": METHOD_BASH_ONLY,
+    "D": METHOD_CONTINUITY,
+    "E": METHOD_DECISION,
     "CAC": METHOD_CAC_HANABI,
 }
 
@@ -41,13 +47,11 @@ HANABI_FIVE_METHODS: tuple[str, ...] = (
     METHOD_CAC_HANABI,
 )
 
-ALL_METHODS: tuple[str, ...] = HANABI_FIVE_METHODS
+ALL_METHODS: tuple[str, ...] = (*HANABI_FIVE_METHODS, METHOD_BASH_ONLY, METHOD_CONTINUITY, METHOD_DECISION)
 
-# Unified public per-decision ceiling matching task specification:
-# 8192 per-call output, 60000 cumulative tokens per turn, up to 8 Bash calls + closing turn (= 9 model calls).
+# Up to 8 Bash calls and a closing reply. The plan freezes the configured output limit.
 MAX_BASH_CALLS_PER_TURN = 8
 MAX_MODEL_CALLS_PER_TURN = 9
-MAX_TOTAL_TOKENS_PER_TURN = 60000
 
 SOCIAL_TOM_BUDGET_POLICY = BudgetPolicy(
     protocol_version="strict_tool_v2",
@@ -55,8 +59,8 @@ SOCIAL_TOM_BUDGET_POLICY = BudgetPolicy(
     max_tool_calls_per_turn=MAX_BASH_CALLS_PER_TURN,
     max_model_calls_per_turn=MAX_MODEL_CALLS_PER_TURN,
     max_subcalls_per_turn=6,
-    max_tokens_per_call=MAX_TOKENS_PER_CALL,
-    max_total_tokens_per_turn=MAX_TOTAL_TOKENS_PER_TURN,
+    max_tokens_per_call=DEFAULT_MAX_OUTPUT_TOKENS,
+    max_total_tokens_per_turn=None,
     reserve_public_closing=True,
     notes="Unified decision budget across A/T/H/C/CAC for 5 Social-ToM benchmarks.",
 )
@@ -103,7 +107,7 @@ METHOD_ADAPTATION_NOTES: dict[str, dict[str, Any]] = {
     METHOD_SOCIALEXEC_BASH: {
         "alias": "C",
         "label": "SocialExec Workspace (Bash + Python + w)",
-        "source": "SocialExec ShellWorkspace v5 (socialexec_shell_v5)",
+        "source": "SocialExec ShellWorkspace v6 (socialexec_shell_v6)",
         "preserved": [
             "Isolated ephemeral Docker sandbox (socialexec-ci:py312, network=none, readonly rootfs, uid 1000), cross-turn files in /work, pre-installed w library, up to 8 Bash calls per turn.",
             "Neutral benchmark task instructions without CI submit/channel leakage.",
@@ -122,11 +126,24 @@ METHOD_ADAPTATION_NOTES: dict[str, dict[str, Any]] = {
             "Separate pipeline stages: partner hint/move interpretation -> candidate action proposal -> independent verification/self-check -> deterministic legal action mapping.",
         ],
         "adapted": [
-            "Adapted from paper's model/prompt setup to the frozen SocialExec model and strict 9-call / 60k-token per-turn budget.",
+            "Uses the frozen SocialExec model and configured per-call output limit, with up to 9 model calls per turn and no cumulative turn token cap.",
         ],
         "omitted": ["No seer mode, no access to own true hand or global state; Hanabi-only."],
     },
 }
+
+
+for _method, _label in (
+    (METHOD_BASH_ONLY, "Bash + Python without w"),
+    (METHOD_CONTINUITY, "C with typed public moves and cross-turn script hints"),
+    (METHOD_DECISION, "D with optional action-by-scenario comparison"),
+):
+    METHOD_ADAPTATION_NOTES[_method] = {
+        "alias": METHOD_TO_ALIAS[_method], "label": _label,
+        "source": "SocialExec CT/Hanabi workspace ablation",
+        "preserved": ["Same visible state, native action, tool budget and per-seat persistence as C."],
+        "adapted": [_label], "omitted": ["No built-in policy or domain solver."],
+    }
 
 
 def resolve_method_id(name: str, *, benchmark: str | None = None) -> str:
@@ -142,6 +159,8 @@ def resolve_method_id(name: str, *, benchmark: str | None = None) -> str:
         raise ValueError(f"Unknown Social-ToM method {name!r}; expected one of {list(ALIAS_TO_METHOD)} or {list(METHOD_TO_ALIAS)}")
     if resolved == METHOD_CAC_HANABI and benchmark is not None and benchmark != "hanabi":
         raise ValueError(f"Method {resolved!r} (CAC) is only supported for benchmark='hanabi', not {benchmark!r}")
+    if benchmark is not None and resolved not in allowed_methods_for_benchmark(benchmark):
+        raise ValueError(f"Method {resolved!r} is only supported for CT and Hanabi")
     return resolved
 
 
@@ -151,7 +170,11 @@ def method_alias(method_id: str) -> str:
 
 
 def allowed_methods_for_benchmark(benchmark: str) -> tuple[str, ...]:
-    return HANABI_FIVE_METHODS if benchmark == "hanabi" else FOUR_METHODS
+    if benchmark == "hanabi":
+        return ALL_METHODS
+    if benchmark == "ct":
+        return (*FOUR_METHODS, METHOD_BASH_ONLY, METHOD_CONTINUITY, METHOD_DECISION)
+    return FOUR_METHODS
 
 
 def _estimate_messages_tokens(system: str, messages: list[dict[str, Any]]) -> int:
@@ -179,27 +202,28 @@ class TurnBudgetMeter:
         cap = self.policy.max_model_calls_per_turn or MAX_MODEL_CALLS_PER_TURN
         return max(0, cap - self.model_calls)
 
-    def remaining_tokens(self) -> int:
-        cap = self.policy.max_total_tokens_per_turn or MAX_TOTAL_TOKENS_PER_TURN
-        return max(0, cap - self.total_tokens)
+    def remaining_tokens(self) -> int | None:
+        cap = self.policy.max_total_tokens_per_turn
+        return None if cap is None else max(0, cap - self.total_tokens)
 
     def can_call_auxiliary(self, *, reserve_calls_for_closing: int = 1, reserve_tokens_for_closing: int = 1024) -> bool:
         if self.remaining_calls() <= reserve_calls_for_closing:
             return False
-        if self.remaining_tokens() <= reserve_tokens_for_closing:
-            return False
-        return True
+        remaining = self.remaining_tokens()
+        return remaining is None or remaining > reserve_tokens_for_closing
 
     def next_max_tokens(self, system: str, messages: list[dict[str, Any]], *, reserve_tokens: int = 0) -> int | None:
         if self.remaining_calls() <= 0:
             self.budget_exhausted_reason = "model_call_limit_reached"
             return None
-        est_in = _estimate_messages_tokens(system, messages)
-        rem = self.remaining_tokens() - reserve_tokens - est_in
+        per_call = self.policy.max_tokens_per_call or DEFAULT_MAX_OUTPUT_TOKENS
+        remaining = self.remaining_tokens()
+        if remaining is None:
+            return per_call
+        rem = remaining - reserve_tokens - _estimate_messages_tokens(system, messages)
         if rem <= 32:
             self.budget_exhausted_reason = "turn_token_budget_reached"
             return None
-        per_call = self.policy.max_tokens_per_call or MAX_TOKENS_PER_CALL
         return min(per_call, rem)
 
     def record_response(

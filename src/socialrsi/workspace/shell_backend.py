@@ -21,6 +21,8 @@ from socialrsi.workspace.sandbox import BashExecResult, IsolatedDockerSandbox, i
 INPUT_FILES = frozenset({"history.json", "events.jsonl", "context.json", "task.md", "transcript.txt"})
 MAX_COMMAND_BYTES = 32 * 1024
 _COMMAND_FILE = ".socialexec-command"
+# Archive-only namespace. Never expose this staging directory to Bash.
+_TMP_DIR = ".socialexec-tmp"
 _RESERVED = INPUT_FILES | {"lib", "private", _COMMAND_FILE}
 _STDOUT_LIMIT = 64 * 1024
 _STDERR_LIMIT = 16 * 1024
@@ -29,15 +31,26 @@ _ARCHIVE_LIMIT = MAX_BYTES + 2 * 1024 * 1024
 _INVALID_SNAPSHOT = 65
 
 
+def guest_path(path: str) -> str:
+    """Use relative /work paths and absolute /tmp paths in hints and audits."""
+    return "/tmp/" + path[len(_TMP_DIR) + 1:] if path.startswith(_TMP_DIR + "/") else path
+
+
 # Run only inside the container. Bash output goes through the guest supervisor,
 # which reports the command status separately from the status of docker exec.
 _RUN_COMMAND = """
 import json, os, selectors, signal, subprocess, sys
 
-command_path, stdout_limit, stderr_limit, *inputs = sys.argv[1:]
+command_path, stdout_limit, stderr_limit, tmp_dir, *inputs = sys.argv[1:]
 with open(command_path, 'rb') as source:
     command = source.read().decode('utf-8')
 os.unlink(command_path)
+# The validated archive arrived under /work. Restore /tmp on its own noexec mount.
+if os.path.isdir(tmp_dir):
+    import shutil
+    for name in os.listdir(tmp_dir):
+        shutil.move(os.path.join(tmp_dir, name), '/tmp')
+    os.rmdir(tmp_dir)
 # Legacy absolute paths refer to the same root, never a second copy of the inputs.
 os.symlink('.', '/work/private')
 # Generated paths refresh every call. Make accidental edits fail immediately.
@@ -108,14 +121,25 @@ import os, stat, sys, tarfile
 
 max_files, max_bytes, max_file = map(int, sys.argv[1:4])
 invalid_snapshot = int(sys.argv[4])
-reserved = set(sys.argv[5:])
+tmp_dir = sys.argv[5]
+reserved = set(sys.argv[6:]) | {tmp_dir}
+
+def folders():
+    for mount, prefix in (('/work', '.'), ('/tmp', tmp_dir)):
+        root = os.open(mount, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for folder, subdirs, names, fd in os.fwalk('.', dir_fd=root):
+                relative = prefix if folder == '.' else os.path.join(prefix, folder[2:])
+                yield relative, subdirs, names, fd
+        finally:
+            os.close(root)
 
 def export():
-    root = os.open('/work', os.O_DIRECTORY | os.O_NOFOLLOW)
     count = total = directories = 0
+    tree = folders()
     try:
         with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:
-            for folder, subdirs, names, fd in os.fwalk('.', dir_fd=root):
+            for folder, subdirs, names, fd in tree:
                 if folder == '.':
                     if 'private' in subdirs:
                         if os.readlink('private', dir_fd=fd) != '.':
@@ -139,6 +163,8 @@ def export():
                     archive.addfile(entry)
                 for name in names:
                     path = os.path.join(folder, name).removeprefix('./')
+                    if path == tmp_dir:
+                        raise ValueError('Reserved workspace path')
                     info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         raise ValueError('Links and special files cannot be saved')
@@ -160,7 +186,7 @@ def export():
                         if os.fstat(source).st_ctime_ns != current.st_ctime_ns:
                             raise ValueError('Private workspace changed during export')
     finally:
-        os.close(root)
+        tree.close()
 
 try:
     export()
@@ -258,7 +284,7 @@ def _read_archive(blob: bytes) -> dict[str, bytes]:
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as archive:
         for member in archive:
             path = member.name
-            if path.split("/")[0] in _RESERVED:
+            if path == _TMP_DIR or path.split("/")[0] in _RESERVED:
                 raise WorkspaceValidationError("Invalid member of private workspace archive")
             if safe_path(path) != path or path in files or path in files.directories:
                 raise WorkspaceValidationError("Unsafe or duplicate private workspace path")
@@ -318,7 +344,8 @@ class ShellBackend:
                 raise WorkspaceValidationError("Bash command exceeds 32 KiB")
             for group in (files, inputs, library):
                 _validate_files(group)
-            if _RESERVED.intersection(path.split("/")[0] for path in files) or inputs.keys() - INPUT_FILES:
+            if (_TMP_DIR in files or _RESERVED.intersection(path.split("/")[0] for path in files)
+                    or inputs.keys() - INPUT_FILES):
                 raise WorkspaceValidationError("Invalid use of a reserved shell input path")
 
             # Starting by local ID avoids implicitly pulling a missing tag.
@@ -363,7 +390,7 @@ class ShellBackend:
                         "-e", "PYTHONDONTWRITEBYTECODE=1",
                         sandbox.container_name, "/usr/local/bin/python", "-I", "-S", "-B", "-c",
                         _RUN_COMMAND, f"/work/{_COMMAND_FILE}", str(_STDOUT_LIMIT), str(_STDERR_LIMIT),
-                        *sorted(inputs),
+                        _TMP_DIR, *sorted(inputs),
                     ],
                     timeout=self.timeout_s,
                     stdout_limit=_RESULT_LIMIT,
@@ -394,7 +421,7 @@ class ShellBackend:
                         "docker", "exec", "-u", "1000:1000", "-w", "/", sandbox.container_name,
                         "/usr/local/bin/python", "-I", "-S", "-B", "-c", _EXPORT_FILES,
                         str(MAX_FILES), str(MAX_BYTES), str(MAX_FILE), str(_INVALID_SNAPSHOT),
-                        *sorted(_RESERVED),
+                        _TMP_DIR, *sorted(_RESERVED),
                     ],
                     timeout=15,
                     stdout_limit=_ARCHIVE_LIMIT,

@@ -16,7 +16,7 @@ from socialrsi.adapters.benchmarks.ct import (
 from socialrsi.adapters.benchmarks.ct.splits import DEFAULT_SPLITS_PATH, analyze_board_metadata
 from socialrsi.adapters.benchmarks.ct.upstream import BOARDS_50_PATH, verify_upstream_checkout
 from socialrsi.adapters.models.config import DEFAULT_MODEL
-from socialrsi.agents.social_tom import FOUR_METHODS, method_alias, resolve_method_id
+from socialrsi.agents.social_tom import FOUR_METHODS, WORKSPACE_METHODS, method_alias, resolve_method_id
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
 from socialrsi.experiments.resources import ROOT
 from socialrsi.experiments.social_tom_suite import (
@@ -25,6 +25,7 @@ from socialrsi.experiments.social_tom_suite import (
     build_frozen_manifest,
     preview_plan,
     run_live_or_offline_batch,
+    scripted_workspace_probe,
 )
 
 EXPERIMENT_ID = "workspace/ct"
@@ -191,14 +192,11 @@ def make_scripted_ct_model() -> Any:
             }
 
         if tools and "_bash" in t:
-            base_key = t.split("_bash")[0]
+            base_key = t.rsplit("_bash", 1)[0]
             step = bash_state.get(base_key, 0)
             if step == 0 and not any(m.get("role") == "assistant" for m in messages):
                 bash_state[base_key] = 1
-                cmd = (
-                    "python3 -c \"from w import context; open('probe.py','w').write('print(123)\\n'); "
-                    "print('pool', context.get('round'))\""
-                )
+                cmd = scripted_workspace_probe(system)
                 return {
                     "text": "",
                     "usage": usage,
@@ -325,7 +323,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                 "text_base": 1.1,
                 "tom_guide_adapted": 2.1,
                 "hypothetical_minds_adapted": 3.5,
-                "socialexec_bash_w": 2.5,
+                **dict.fromkeys(WORKSPACE_METHODS, 6.4),
             },
             est_turns_per_episode=6.0,
             export_manifest=args.export_manifest,

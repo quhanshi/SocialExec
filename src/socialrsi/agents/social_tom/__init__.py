@@ -14,6 +14,7 @@ from socialrsi.agents.social_tom.methods import (
     METHOD_CAC_HANABI,
     METHOD_HYPOTHETICAL_MINDS,
     METHOD_SOCIALEXEC_BASH,
+    WORKSPACE_METHODS,
     METHOD_TEXT_BASE,
     METHOD_TOM_GUIDE,
     METHOD_TO_ALIAS,
@@ -27,6 +28,7 @@ from socialrsi.agents.social_tom.text_base import TextBaseAgent
 from socialrsi.agents.social_tom.tom_guide import ToMGuideAgent
 from socialrsi.agents.social_tom.turn_utils import TurnDecisionResult
 from socialrsi.agents.social_tom.workspace_c import SocialExecWorkspaceAgent
+from socialrsi.core.models import BudgetPolicy
 
 
 def build_social_tom_agent(
@@ -41,28 +43,29 @@ def build_social_tom_agent(
     docker_image: str = "socialexec-ci:py312",
     semaphore: Any = None,
     smoke_probe_bash: bool = False,
+    budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY,
 ) -> Any:
     """Instantiate an episode-scoped evaluated-seat agent for the requested method."""
     resolved = resolve_method_id(method_id, benchmark=benchmark)
+    common = dict(call_model=call_model, model=model, reasoning_effort=reasoning_effort, budget_policy=budget_policy)
     if resolved == METHOD_TEXT_BASE:
-        return TextBaseAgent(call_model=call_model, model=model, reasoning_effort=reasoning_effort)
+        return TextBaseAgent(**common)
     if resolved == METHOD_TOM_GUIDE:
-        return ToMGuideAgent(call_model=call_model, model=model, reasoning_effort=reasoning_effort)
+        return ToMGuideAgent(**common)
     if resolved == METHOD_HYPOTHETICAL_MINDS:
-        return HypotheticalMindsAgent(call_model=call_model, model=model, reasoning_effort=reasoning_effort)
-    if resolved == METHOD_SOCIALEXEC_BASH:
+        return HypotheticalMindsAgent(**common)
+    if resolved in WORKSPACE_METHODS:
         return SocialExecWorkspaceAgent(
+            method_id=resolved,
             episode_key=episode_key,
             seat_name=seat_name,
-            call_model=call_model,
-            model=model,
-            reasoning_effort=reasoning_effort,
+            **common,
             docker_image=docker_image,
             semaphore=semaphore,
             smoke_probe_bash=smoke_probe_bash,
         )
     if resolved == METHOD_CAC_HANABI:
-        return CACHanabiAgent(call_model=call_model, model=model, reasoning_effort=reasoning_effort)
+        return CACHanabiAgent(**common)
     raise ValueError(f"Unsupported method_id {resolved!r}")
 
 
@@ -77,6 +80,7 @@ __all__ = [
     "METHOD_CAC_HANABI",
     "METHOD_HYPOTHETICAL_MINDS",
     "METHOD_SOCIALEXEC_BASH",
+    "WORKSPACE_METHODS",
     "METHOD_TEXT_BASE",
     "METHOD_TOM_GUIDE",
     "METHOD_TO_ALIAS",

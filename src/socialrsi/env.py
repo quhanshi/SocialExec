@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_MAX_OUTPUT_TOKENS = 32768
 
 
 @dataclass(frozen=True)
@@ -72,23 +73,38 @@ def load_credentials(
     return default
 
 
+def _read_llm_config(root: Path | str | None) -> dict:
+    ws_root = Path(root).resolve() if root is not None else DEFAULT_WORKSPACE_ROOT
+    path = ws_root / "llm.toml"
+    if not path.exists():
+        return {}
+    try:
+        # Windows PowerShell may write a UTF-8 byte-order mark.
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (tomllib.TOMLDecodeError, UnicodeError):
+        # Parser diagnostics can contain pieces of the source.
+        raise ValueError("Invalid llm.toml. Use UTF-8 TOML syntax with quoted string values.") from None
+
+
+def load_max_output_tokens(root: Path | str | None = None) -> int:
+    """Read the shared per-request output limit without requiring credentials."""
+    config = _read_llm_config(root)
+    table = config.get("default", {})
+    if not isinstance(table, dict) or "max_output_tokens" in config:
+        raise ValueError("Put max_output_tokens under [default] in llm.toml.")
+    value = table.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+    if type(value) is not int or value <= 0:
+        raise ValueError("llm.toml default.max_output_tokens must be a positive integer.")
+    return value
+
+
 def load_gateway_credentials(
     root: Path | str | None = None,
     *,
     normalize_v1: bool = True,
 ) -> tuple[ModelCredentials, dict[str, ModelCredentials]]:
     """Load [default] and index [profiles.*] by their exact model IDs."""
-    ws_root = Path(root).resolve() if root is not None else DEFAULT_WORKSPACE_ROOT
-    path = ws_root / "llm.toml"
-    if not path.exists():
-        config = {}
-    else:
-        try:
-            # Windows PowerShell may write a UTF-8 byte-order mark.
-            config = tomllib.loads(path.read_text(encoding="utf-8-sig"))
-        except (tomllib.TOMLDecodeError, UnicodeError):
-            # Parser diagnostics can contain pieces of the source.
-            raise ValueError("Invalid llm.toml. Use UTF-8 TOML syntax with quoted string values.") from None
+    config = _read_llm_config(root)
 
     fields = {
         "base_url": "SOCIALRSI_BASE_URL",

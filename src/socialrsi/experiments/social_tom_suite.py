@@ -1,7 +1,7 @@
 """Shared planning, preview, execution, resume, and pause suite for the 5 Social-ToM benchmarks."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 import hashlib
@@ -16,13 +16,16 @@ from socialrsi.adapters.models.config import DEFAULT_MODEL, resolve_role_credent
 from socialrsi.adapters.models.tool_chat import ToolChat
 from socialrsi.agents.social_tom import (
     METHOD_ADAPTATION_NOTES,
-    METHOD_SOCIALEXEC_BASH,
+    WORKSPACE_METHODS,
     SOCIAL_TOM_BUDGET_POLICY,
     build_social_tom_agent,
     method_alias,
     resolve_method_id,
 )
+from socialrsi.agents.social_tom.workspace_c import workspace_episode_metrics, workspace_options
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
+from socialrsi.core.models import BudgetPolicy
+from socialrsi.env import load_max_output_tokens
 from socialrsi.experiments.resources import ROOT, sha256_file
 from socialrsi.runtime.accounting import load_prices
 from socialrsi.runtime.billing import BalanceReading, load_billing
@@ -80,6 +83,7 @@ class SocialTomEpisode:
     opening_sha256: str
     item_payload: dict[str, Any]
     smoke_probe_bash: bool = False
+    budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY
 
     @property
     def pair_key(self) -> str:
@@ -142,6 +146,7 @@ def build_counterbalanced_episodes(
     if smoke_probe_bash and split != "smoke" and not run_mode.startswith("offline_"):
         raise ValueError("--smoke-probe-bash is only available in a development smoke")
     episodes: list[SocialTomEpisode] = []
+    policy = replace(SOCIAL_TOM_BUDGET_POLICY, max_tokens_per_call=load_max_output_tokens())
     for idx, spec in enumerate(unit_specs):
         offset = idx % len(resolved_arms)
         ordered = resolved_arms[offset:] + resolved_arms[:offset]
@@ -164,7 +169,8 @@ def build_counterbalanced_episodes(
                     run_mode=run_mode,
                     opening_sha256=str(spec["opening_sha256"]),
                     item_payload=dict(spec.get("payload") or {}),
-                    smoke_probe_bash=bool(smoke_probe_bash and arm == METHOD_SOCIALEXEC_BASH),
+                    budget_policy=policy,
+                    smoke_probe_bash=bool(smoke_probe_bash and arm in WORKSPACE_METHODS),
                 )
             )
     return episodes
@@ -184,11 +190,12 @@ def build_frozen_manifest(
 ) -> dict[str, Any]:
     """Freeze exact code, dataset, protocol, budget, method, and pairing manifest."""
     arms = sorted({ep.arm for ep in episodes}, key=lambda a: [ep.arm for ep in episodes].index(a))
-    needs_docker = METHOD_SOCIALEXEC_BASH in arms
+    needs_docker = any(a in WORKSPACE_METHODS for a in arms)
     img_id = _docker_image_id(docker_image) if needs_docker else None
     # Changes to the shared methods, prompts or feedback logic must also prevent mixed resumes.
     src = ROOT / "src" / "socialrsi"
     source_files = [*source_files, Path(__file__), src / "agents" / "tool_loop.py",
+                    src / "workspace" / "shell.py", src / "workspace" / "shell_backend.py",
                     *sorted((src / "agents" / "social_tom").glob("*.py")),
                     *sorted((src / "adapters" / "benchmarks" / benchmark).glob("*.py"))]
     hashes = {
@@ -196,8 +203,14 @@ def build_frozen_manifest(
         for p in sorted(set(source_files))
         if p.is_file()
     }
-    shell_ws = ShellWorkspace(episode="manifest_probe", seat="seat", backend=None, with_library=True)
+    workspaces = {
+        a: ShellWorkspace(episode="manifest_probe", seat="seat", **workspace_options(a)).manifest()
+        for a in arms if a in WORKSPACE_METHODS
+    }
     pair_keys = list(dict.fromkeys(ep.pair_key for ep in episodes))
+    policy = episodes[0].budget_policy if episodes else SOCIAL_TOM_BUDGET_POLICY
+    if any(ep.budget_policy != policy for ep in episodes):
+        raise ValueError("All episodes in a batch must share the same budget policy.")
     return {
         "experiment_id": experiment_id,
         "benchmark": benchmark,
@@ -210,15 +223,16 @@ def build_frozen_manifest(
         "arms": arms,
         "method_notes": {arm: METHOD_ADAPTATION_NOTES.get(arm, {}) for arm in arms},
         "budget": {
-            "protocol_version": SOCIAL_TOM_BUDGET_POLICY.protocol_version,
-            "max_private_steps_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_private_steps_per_turn,
-            "max_model_calls_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_model_calls_per_turn,
-            "max_tool_calls_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_tool_calls_per_turn,
-            "max_subcalls_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_subcalls_per_turn,
-            "max_tokens_per_call": SOCIAL_TOM_BUDGET_POLICY.max_tokens_per_call,
-            "max_total_tokens_per_turn": SOCIAL_TOM_BUDGET_POLICY.max_total_tokens_per_turn,
+            "protocol_version": policy.protocol_version,
+            "max_private_steps_per_turn": policy.max_private_steps_per_turn,
+            "max_model_calls_per_turn": policy.max_model_calls_per_turn,
+            "max_tool_calls_per_turn": policy.max_tool_calls_per_turn,
+            "max_subcalls_per_turn": policy.max_subcalls_per_turn,
+            "max_tokens_per_call": policy.max_tokens_per_call,
+            "max_total_tokens_per_turn": policy.max_total_tokens_per_turn,
         },
-        "shell_workspace": shell_ws.manifest(),
+        "shell_workspace": workspaces.get("socialexec_bash_w", next(iter(workspaces.values()), None)),
+        "shell_workspaces": workspaces,
         "docker_image": docker_image if needs_docker else None,
         "docker_image_id": img_id,
         "h_prediction_schema": h_prediction_schema,
@@ -229,6 +243,22 @@ def build_frozen_manifest(
         "hashes": hashes,
         "extra": extra_meta or {},
     }
+
+
+def scripted_workspace_probe(system: str) -> str:
+    """Offline smoke only. Exercise each workspace using its advertised interface."""
+    if "from w.game import" in system:
+        lines = ["from w.game import c, moves, new_moves",
+                 "assert new_moves == moves[c['new_from']:]",
+                 "print(c['round'], len(moves), len(new_moves))"]
+        if "from w.decision import" in system:
+            lines += ["from w.decision import evaluate, regret",
+                      "rows = evaluate([{'n': 2}], {'s': 3}, lambda a, s: a['n'] + s)",
+                      "assert rows[0][1]['s'] == 5 and regret(rows)[0][1] == 0"]
+        return "if [ ! -f probe.py ]; then\ncat >probe.py <<'PY'\n" + "\n".join(lines) + "\nPY\nfi\npython probe.py"
+    if "lib/w" not in system:
+        return """python -c 'import json; print(json.load(open("context.json"))["round"])'"""
+    return """python -c 'from w import context; print(context["round"])'"""
 
 
 def play_social_tom_episode(
@@ -264,19 +294,13 @@ def play_social_tom_episode(
         docker_image=docker_image,
         semaphore=semaphore,
         smoke_probe_bash=episode.smoke_probe_bash,
+        budget_policy=episode.budget_policy,
     )
 
     turn_traces: list[dict[str, Any]] = []
     decision_idx = 0
-    total_input = total_output = total_reasoning = total_calls = total_tool_calls = total_bash_calls = 0
+    total_input = total_output = total_reasoning = total_calls = total_tool_calls = 0
     total_cost = 0.0
-    c_smoke_probe_turns = 0
-    c_print_only = 0
-    c_task_compute = 0
-    c_cross_reuse = False
-    c_last_tool_status = "no_call"
-    c_post_exec_changes = 0
-    c_comparable = 0
     terminal_feedback = []
 
     try:
@@ -304,20 +328,6 @@ def play_social_tom_episode(
             total_calls += int(b.get("model_calls") or 0)
             total_tool_calls += int(b.get("tool_calls") or 0)
             total_cost += float(b.get("cost_usd") or 0.0)
-
-            bash_sum = (res.audit or {}).get("bash_summary") or {}
-            if bash_sum:
-                total_bash_calls += int(bash_sum.get("bash_calls") or 0)
-                c_print_only += int(bash_sum.get("print_history_only_calls") or 0)
-                c_task_compute += int(bash_sum.get("task_computation_calls") or 0)
-                c_cross_reuse = c_cross_reuse or bool(bash_sum.get("cross_turn_script_reuse"))
-                c_last_tool_status = str(bash_sum.get("tool_status") or c_last_tool_status)
-                if (res.audit or {}).get("smoke_probe"):
-                    c_smoke_probe_turns += 1
-                changed = res.audit.get("post_exec_action_changed")
-                if changed is not None:
-                    c_comparable += 1
-                    c_post_exec_changes += int(changed)
 
             turn_traces.append({
                 "turn_idx": decision_idx,
@@ -393,19 +403,12 @@ def play_social_tom_episode(
         "reasoning_tokens": all_reasoning,
         "model_calls": all_calls,
         "tool_calls": total_tool_calls,
-        "bash_calls": total_bash_calls,
         "cost_usd": round(all_cost, 6),
         "focal_input_tokens": total_input,
         "focal_output_tokens": total_output,
         "focal_reasoning_tokens": total_reasoning,
         "focal_model_calls": total_calls,
-        "c_smoke_probe_turns": c_smoke_probe_turns,
-        "c_print_history_only_calls": c_print_only,
-        "c_task_computation_calls": c_task_compute,
-        "c_cross_turn_script_reuse": c_cross_reuse,
-        "c_last_tool_status": c_last_tool_status,
-        "c_post_exec_comparable_turns": c_comparable,
-        "c_post_exec_action_changes": c_post_exec_changes if c_comparable else None,
+        **workspace_episode_metrics(turn_traces),
         "auxiliary_metrics": raw_score.get("auxiliary_metrics", {}),
         "trace": trace_rel,
     }
@@ -431,8 +434,8 @@ def preview_plan(
     # CT alternates seats for 100 moves. Enact uses at most 20 joint rounds.
     bench = manifest["benchmark"]
     turns = {"ct": 50, "hanabi": 50, "craft": 20, "rhs": 50, "enact": 20}[bench]
-    per_call_max = SOCIAL_TOM_BUDGET_POLICY.max_tokens_per_call
-    calls = SOCIAL_TOM_BUDGET_POLICY.max_model_calls_per_turn
+    per_call_max = manifest["budget"]["max_tokens_per_call"]
+    calls = manifest["budget"]["max_model_calls_per_turn"]
     partner_calls = {"craft": 3, "enact": 5}.get(bench, 0)
     for ep in episodes:
         by_arm[ep.arm] = by_arm.get(ep.arm, 0) + 1
@@ -467,6 +470,7 @@ def preview_plan(
         "h_prediction_schema": manifest.get("h_prediction_schema"),
         "estimated_requests_heuristic": round(expected),
         "estimated_upper_bound": {
+            "max_output_tokens_per_call": per_call_max,
             "scope": "logical model calls, including partners, excluding transport retries and separate diagnostics",
             "max_focal_decisions": max_decisions,
             "max_partner_calls": max_decisions * partner_calls,
@@ -530,7 +534,7 @@ def run_live_or_offline_batch(
     timer = _start_stop_timer(run_dir, stop_at)
     try:
         def prepare(_rd: Path) -> None:
-            if METHOD_SOCIALEXEC_BASH in (manifest.get("arms") or []):
+            if any(a in WORKSPACE_METHODS for a in manifest.get("arms") or []):
                 if _docker_image_id(docker_image) is None:
                     raise RuntimeError(f"Docker image {docker_image!r} is missing; cannot run SocialExec Workspace (C)")
 

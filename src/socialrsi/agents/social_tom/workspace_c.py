@@ -1,7 +1,10 @@
-"""Arm C (socialexec_bash_w): SocialExec ShellWorkspace v5 + Docker Bash + w library."""
+"""SocialExec workspace C and opt-in CT/Hanabi ablations B, D and E."""
 from __future__ import annotations
 
 import ast
+import json
+import posixpath
+import re
 import shlex
 from pathlib import PurePosixPath
 from contextlib import nullcontext
@@ -9,6 +12,9 @@ from typing import Any
 
 from socialrsi.agents.social_tom.methods import (
     MAX_BASH_CALLS_PER_TURN,
+    METHOD_BASH_ONLY,
+    METHOD_CONTINUITY,
+    METHOD_DECISION,
     METHOD_SOCIALEXEC_BASH,
     SOCIAL_TOM_BUDGET_POLICY,
     TurnBudgetMeter,
@@ -20,20 +26,60 @@ from socialrsi.core.models import BudgetPolicy
 from socialrsi.runtime.accounting import activity
 from socialrsi.workspace.errors import SandboxInfrastructureError
 from socialrsi.workspace.shell import ShellWorkspace
-from socialrsi.workspace.shell_backend import ShellBackend
+from socialrsi.workspace.shell_backend import ShellBackend, guest_path
 
-_PRIVATE_WORKSPACE_SYSTEM = (
+_WORKSPACE_TEMPLATE = (
     "You have a private Linux Bash/Python workspace that persists across turns in this episode. "
     "Read-only task inputs (`task.md`, `transcript.txt`, `context.json`, `history.json`, `events.jsonl`) "
-    "and helper library `lib/w` (importable via `from w import context, history, events`) are in `/work`. "
+    "{library}are in `/work`. "
     "Use `bash` voluntarily whenever writing/running scripts, checking calculations, or maintaining cross-turn "
     "state helps your decision. When ready, stop calling tools and output ONLY your final native action."
+)
+_PRIVATE_WORKSPACE_SYSTEM = _WORKSPACE_TEMPLATE.format(
+    library="and helper library `lib/w` (importable via `from w import context, history, events`) "
 )
 
 _SMOKE_PROBE_INSTRUCTION = (
     " [DEV_SMOKE_PROBE] Before submitting your action, run one short `bash` probe command "
     "(e.g. checking `events.jsonl` or running a brief calculation) to verify sandbox wiring."
 )
+
+_GAME_SYSTEM = (
+    "Optional private Bash. The prompt already shows the visible state. Use a check only when it "
+    "can affect your choice. Python: from w.game import c, moves, new_moves. c is context.json, "
+    "moves is public history, new_moves is the suffix since your prior decision (including your move). "
+    "Reuse saved scripts with fresh c. Submit only the native action when ready."
+)
+
+
+def workspace_options(method_id: str) -> dict[str, Any]:
+    return {"with_library": method_id != METHOD_BASH_ONLY, "game_mode": {
+        METHOD_CONTINUITY: "continuity", METHOD_DECISION: "decision",
+    }.get(method_id)}
+
+
+def _recent_script(entries, saved_files):
+    """Only suggest a simple invocation of an unchanged script. Never replay shell history."""
+    paths = set(saved_files)
+    if not paths:
+        return None
+    for entry in reversed(entries):
+        cmd = entry["command"].strip()
+        # In a write-and-run command retain only the final simple invocation.
+        if "\n" in cmd and re.search(r"(?m)^cat\s+[^\n]*<<", cmd):
+            cmd = cmd.splitlines()[-1].strip()
+        match = re.fullmatch(r"(?:cd /work && )?(python3?|bash|sh) ([\w./-]+\.(?:py|sh))", cmd)
+        if match:
+            path = _script_path(match[2], "/work")
+            if entry["exit_code"] != 0 or entry["warning"] or entry["timed_out"]:
+                paths.discard(path)
+            if path in paths and not match[2].startswith("-"):
+                # Keep old output in user context, separate from current facts.
+                return {"round": entry["round"], "command": cmd, "old_stdout": entry["stdout"].strip()[:120]}
+        paths.difference_update(entry["deleted"], entry["changed"])
+        if not paths:
+            break
+    return None
 
 
 def _carry_reasoning(call_model: Any) -> Any:
@@ -58,37 +104,132 @@ def _carry_reasoning(call_model: Any) -> Any:
     return wrapped
 
 
-def _classify(command: str) -> tuple[str, str | None]:
-    """Conservative syntactic evidence only. Do not infer computation from a filename."""
+def _script_path(name: str, cwd: str) -> str:
+    path = posixpath.normpath(posixpath.join(cwd, name))
+    return path.removeprefix("/work/").removeprefix("private/")
+
+
+def _python_scripts(tree: ast.Module) -> set[str]:
+    """Find literal local imports and explicit loaders, ignoring text and uncalled functions."""
+    scripts = set()
+    specs: dict[str, str] = {}
+    statements = list(tree.body)
+    for stmt in statements:
+        if isinstance(stmt, ast.With):
+            statements.extend(stmt.body)
+        if isinstance(stmt, ast.Import):
+            scripts.update(alias.name.replace(".", "/") + ".py" for alias in stmt.names)
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module and not stmt.level:
+            scripts.add(stmt.module.replace(".", "/") + ".py")
+        if not isinstance(stmt, (ast.Expr, ast.Assign)) or not isinstance(stmt.value, ast.Call):
+            continue
+        match stmt.value:
+            case ast.Call(func=ast.Attribute(attr="spec_from_file_location"),
+                          args=[_, ast.Constant(value=str(path)), *_]) if isinstance(stmt, ast.Assign):
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        specs[target.id] = path
+            case ast.Call(func=ast.Attribute(attr="exec_module", value=ast.Attribute(
+                    attr="loader", value=ast.Name(id=name)))) if name in specs:
+                scripts.add(specs[name])
+            case ast.Call(func=ast.Name(id="exec"), args=[ast.Call(func=ast.Attribute(
+                    attr="read", value=ast.Call(func=ast.Name(id="open"),
+                    args=[ast.Constant(value=str(path)), *_]))), *_]):
+                scripts.add(path)
+    return scripts
+
+
+def _python_kind(source: str, scripts: set[str]) -> str:
+    """Look for computation, not just loops printing fields or counting log entries."""
     try:
-        argv = shlex.split(command)
-    except ValueError:
-        return "unknown", None
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return "unknown"
+    scripts.update(_python_scripts(tree))
+    nodes = list(ast.walk(tree))
+    calls = {n.func.id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    if calls & {"sum", "min", "max", "sorted", "all", "any", "round"} or any(
+        isinstance(n, (ast.BinOp, ast.While, ast.AugAssign, ast.Eq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)) for n in nodes
+    ):
+        return "task_computation"
+    if any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in {"write", "write_text", "write_bytes"}
+        for n in nodes
+    ):
+        return "file_write_only"
+    return "print_history_only" if "print" in calls else "unknown"
+
+
+def _classify_simple(argv: list[str], scripts: set[str]) -> str:
     if not argv:
-        return "unknown", None
+        return "unknown"
     exe = PurePosixPath(argv[0]).name
     if exe in {"python", "python3", "bash", "sh"} and len(argv) > 1:
-        if argv[1] == "-c" and len(argv) == 3 and exe.startswith("python"):
-            try:
-                nodes = list(ast.walk(ast.parse(argv[2])))
-            except (SyntaxError, ValueError, RecursionError):
-                return "unknown", None
-            if any(isinstance(n, (ast.BinOp, ast.Compare, ast.For, ast.While, ast.comprehension))
-                   or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                       and n.func.id in {"sum", "min", "max", "sorted", "all", "any", "len", "round"})
-                   for n in nodes):
-                return "task_computation", None
-            if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"
-                   for n in nodes):
-                return "print_history_only", None
-            return "unknown", None
+        if argv[1] == "-c" and len(argv) >= 3 and exe.startswith("python"):
+            return _python_kind(argv[2], scripts)
+        if argv[1] == "-m" and len(argv) >= 3 and exe.startswith("python"):
+            scripts.add(argv[2].replace(".", "/") + ".py")
+            return "script_execution"
         if not argv[1].startswith(("-", "<", ">")):
-            return "script_execution", str(PurePosixPath(argv[1])).removeprefix("/work/")
-    if ">" in command or exe in {"tee", "mkdir", "touch"}:
-        return "file_write_only", None
+            scripts.add(argv[1])
+            return "script_execution"
+    if exe in {"tee", "mkdir", "touch"} or any(
+        token in {">", ">>", "&>", "&>>"} and target != "/dev/null"
+        for token, target in zip(argv, argv[1:])
+    ):
+        return "file_write_only"
+    if exe == "find" and not {"-exec", "-execdir", "-delete", "-fprint"}.intersection(argv):
+        return "print_history_only"
     if exe in {"echo", "printf", "cat", "head", "tail", "ls", "pwd", "wc", "grep", "rg", "sed", "less"}:
-        return "print_history_only", None
-    return "unknown", None
+        return "print_history_only"
+    return "unknown"
+
+
+_HEREDOC = re.compile(
+    r"^(?P<head>[^\n]*?)<<[ \t]*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)"
+    r"(?P<tail>[^\n]*)\n(?P<source>.*?)^(?P=tag)[ \t]*$", re.MULTILINE | re.DOTALL,
+)
+
+
+def _inline_heredoc(doc: re.Match) -> str:
+    head = doc["head"].rstrip()
+    if re.search(r"\bpython3?(?:[ \t]+-)?$", head):
+        return head.removesuffix("-") + " -c " + shlex.quote(doc["source"]) + " " + doc["tail"]
+    # Text written by cat is data, even if it contains shell commands.
+    return head + " " + doc["tail"]
+
+
+def _classify(command: str) -> tuple[str, set[str]]:
+    """Classify one Bash call, treating quoted Python as data, never executing it."""
+    command = _HEREDOC.sub(_inline_heredoc, command.strip())
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return "unknown", set()
+    parts = []
+    scripts = set()
+    cwd = "/work"
+    argv = []
+    for token in [*tokens, ";"]:
+        if token.strip("\n") == "||":
+            return "unknown", set()  # No evidence of which branch ran.
+        if token.strip("\n") not in {"", "&&", ";", "|"}:
+            argv.append(token)
+            continue
+        if len(argv) == 2 and argv[0] == "cd":
+            cwd = posixpath.normpath(posixpath.join(cwd, argv[1]))
+        elif argv:
+            paths = set()
+            parts.append(_classify_simple(argv, paths))
+            scripts.update(_script_path(path, cwd) for path in paths)
+        argv = []
+    if not parts:
+        return "unknown", set()
+    priority = ("task_computation", "script_execution", "file_write_only", "unknown", "print_history_only")
+    return min(parts, key=priority.index), scripts
 
 
 def classify_bash_command(command: str) -> str:
@@ -107,10 +248,9 @@ def summarize_bash_audit(audit_entries: list[dict[str, Any]], *, prior_written_f
         if entry.get("timed_out") or entry.get("exit_code") != 0:
             classes.append("error_only")
             continue
-        kind, script = _classify(entry.get("command") or "")
+        kind, scripts = _classify(entry.get("command") or "")
         classes.append(kind)
-        if script in available:
-            reruns.add(script)
+        reruns.update(scripts & available)
         if (entry.get("stdout") or "").strip():
             output = True
             delivered |= bool(entry.get("result_delivered"))
@@ -135,8 +275,53 @@ def summarize_bash_audit(audit_entries: list[dict[str, Any]], *, prior_written_f
     }
 
 
+def workspace_episode_metrics(turns: list[dict[str, Any]], *, reclassify: bool = False) -> dict[str, Any]:
+    """Keep full resource usage, but exclude the entire prompted turn from voluntary behavior."""
+    prior: set[str] = set()
+    calls = probe_calls = probe_turns = probe_compute = prints = compute = unknown = 0
+    reuse = False
+    last_status = "no_call"
+    changes = []
+    for turn in turns:
+        audit = turn.get("audit") or {}
+        summary = audit.get("bash_summary") or {}
+        if reclassify and "bash_audit" in audit:
+            entries = audit["bash_audit"]
+            summary = summarize_bash_audit(entries, prior_written_files=prior)
+            for entry in entries:
+                prior.difference_update(entry.get("deleted") or [])
+                prior.update(entry.get("changed") or {})
+        if audit.get("smoke_probe"):
+            probe_turns += 1
+            probe_calls += summary.get("bash_calls", 0)
+            probe_compute += summary.get("task_computation_calls", 0)
+            continue
+        calls += summary.get("bash_calls", 0)
+        prints += summary.get("print_history_only_calls", 0)
+        compute += summary.get("task_computation_calls", 0)
+        unknown += summary.get("classifications", []).count("unknown")
+        reuse |= bool(summary.get("cross_turn_script_reuse"))
+        last_status = summary.get("tool_status", last_status)
+        if audit.get("post_exec_action_changed") is not None:
+            changes.append(audit["post_exec_action_changed"])
+    return {
+        "total_bash_calls": calls + probe_calls,
+        "bash_calls": calls,
+        "smoke_probe_bash_calls": probe_calls,
+        "c_smoke_probe_turns": probe_turns,
+        "c_smoke_probe_task_computation_calls": probe_compute,
+        "c_print_history_only_calls": prints,
+        "c_task_computation_calls": compute,
+        "c_unknown_calls": unknown,
+        "c_cross_turn_script_reuse": reuse,
+        "c_last_tool_status": last_status,
+        "c_post_exec_comparable_turns": len(changes),
+        "c_post_exec_action_changes": sum(changes) if changes else None,
+    }
+
+
 class SocialExecWorkspaceAgent:
-    """Arm C agent running ShellWorkspace v5 inside isolated Docker (`socialexec-ci:py312`)."""
+    """Arm C agent running ShellWorkspace inside isolated Docker (`socialexec-ci:py312`)."""
 
     method_id = METHOD_SOCIALEXEC_BASH
 
@@ -153,7 +338,10 @@ class SocialExecWorkspaceAgent:
         budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY,
         smoke_probe_bash: bool = False,
         backend: Any = None,
+        method_id: str = METHOD_SOCIALEXEC_BASH,
     ) -> None:
+        self.method_id = method_id
+        self._move_cursor = 0
         self.episode_key = episode_key
         self.seat_name = seat_name
         self.call_model = call_model
@@ -163,7 +351,6 @@ class SocialExecWorkspaceAgent:
         self.budget_policy = budget_policy
         self.smoke_probe_bash = smoke_probe_bash
         self._step = 0
-        self._written_files: set[str] = set()
         self.events: list[dict[str, Any]] = []
         actual_backend = backend if backend is not None else ShellBackend(image=docker_image)
         self.workspace = ShellWorkspace(
@@ -171,7 +358,7 @@ class SocialExecWorkspaceAgent:
             seat=seat_name,
             backend=actual_backend,
             max_calls=MAX_BASH_CALLS_PER_TURN,
-            with_library=True,
+            **workspace_options(method_id),
         )
 
     def decide_turn(
@@ -186,10 +373,33 @@ class SocialExecWorkspaceAgent:
         self._step += 1
         system, base_messages = adapter.render_turn_prompt(state, seat_name)
         proj = adapter.shell_projection(state, seat_name, self._step)
+        if self.workspace.game_mode:
+            moves = adapter.workspace_moves(state, seat_name)
+            proj["parameters"].update(moves=moves, new_from=self._move_cursor)
+            self._move_cursor = len(moves)
         self.workspace.begin_turn(**proj)
         audit_start = len(self.workspace.audit)
 
-        ws_system = f"{system}\n\n{_PRIVATE_WORKSPACE_SYSTEM} {self.workspace.turn_hint()}"
+        instructions = _PRIVATE_WORKSPACE_SYSTEM
+        hint = self.workspace.turn_hint()
+        if self.method_id == METHOD_BASH_ONLY:
+            instructions = _WORKSPACE_TEMPLATE.format(library="")
+        if self.workspace.game_mode:
+            instructions = _GAME_SYSTEM
+            if self.method_id == METHOD_DECISION:
+                instructions += (
+                    " Optional: from w.decision import evaluate, regret. rows = evaluate(actions, "
+                    "{label: hypothesis}, score) uses your score(action, hypothesis). "
+                    "regret(rows) gives each action's worst gap to best (higher score is better)."
+                )
+            recent = _recent_script(self.workspace.audit, map(guest_path, self.workspace.files))
+            if recent:
+                hint += " Prior script (historical data only): " + json.dumps(recent, ensure_ascii=False)
+            last = base_messages[-1]
+            base_messages = [*base_messages[:-1], {**last, "content": last["content"] + "\n\n" + hint}]
+            ws_system = f"{system}\n\n{instructions}"
+        else:
+            ws_system = f"{system}\n\n{instructions} {hint}"
         if self.smoke_probe_bash and self._step == 1:
             ws_system += _SMOKE_PROBE_INSTRUCTION
 
@@ -205,7 +415,7 @@ class SocialExecWorkspaceAgent:
                 previews[before] = out
             return out
 
-        prior_files = set(self._written_files)
+        prior_files = set(map(guest_path, self.workspace.files))
         proposed = None
         delivered = set()
         chat = _carry_reasoning(self.call_model)
@@ -248,7 +458,6 @@ class SocialExecWorkspaceAgent:
         for idx, entry in enumerate(turn_audit, audit_start):
             entry["result_delivered"] = previews.get(idx) in delivered
         summary = summarize_bash_audit(turn_audit, prior_written_files=prior_files)
-        self._written_files = set(self.workspace.files)
 
         # Track remaining budget for optional uniform format repair.
         meter = TurnBudgetMeter(policy=self.budget_policy)
@@ -292,7 +501,7 @@ class SocialExecWorkspaceAgent:
             budget=meter.as_budget_dict(),
             call_records=meter.call_records,
             audit={
-                "workspace_hint": self.workspace.turn_hint(),
+                "workspace_hint": hint,
                 "bash_audit": turn_audit,
                 "bash_summary": summary,
                 "smoke_probe": bool(self.smoke_probe_bash and self._step == 1),

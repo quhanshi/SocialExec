@@ -8,13 +8,13 @@ from typing import Any
 
 from .errors import SandboxInfrastructureError, WorkspaceValidationError
 from .paths import check_files, digest, truncate_text
-from .shell_backend import MAX_COMMAND_BYTES, ShellBackend, ShellFiles
+from .shell_backend import MAX_COMMAND_BYTES, ShellBackend, ShellFiles, guest_path
 
-PROTOCOL = "socialexec_shell_v5"
+PROTOCOL = "socialexec_shell_v6"
 MAX_CALLS = 8
 GUEST = Path(__file__).with_name("shell_lib")
 _COMMON = (
-    "Offline Bash + Python in /work. Files persist. /tmp resets. Read-only inputs: task.md, "
+    "Offline Bash + Python in /work. Files in /work and /tmp persist for this seat and episode. Read-only inputs: task.md, "
     "transcript.txt, events.jsonl, context.json. Logs: _runs/history.txt, _runs/last.{sh,out,err}. "
 )
 BASH_TOOL = {
@@ -27,6 +27,10 @@ BASH_TOOL = {
 }
 PLAIN_BASH_TOOL = {**BASH_TOOL, "description": _COMMON + (
     """python -c 'import json; rows=list(map(json.loads,open("events.jsonl"))); print(rows[-1:])'"""
+)}
+GAME_BASH_TOOL = {**BASH_TOOL, "description": (
+    "Optional offline Bash in /work. Files in /work and /tmp persist for this seat and game. "
+    "Python: from w.game import c, moves, new_moves. Print compact results (1600 chars)."
 )}
 
 
@@ -79,7 +83,7 @@ class ShellWorkspace:
     """Keep bounded file snapshots. Only the Docker backend interprets commands."""
 
     def __init__(self, *, episode: str, seat: str, backend=None, max_calls: int = MAX_CALLS,
-                 with_library: bool = True):
+                 with_library: bool = True, game_mode: str | None = None):
         if not episode or not seat or max_calls < 1:
             raise ValueError("Provide episode, seat and positive per-turn call limit")
         self.episode, self.seat, self.max_calls = episode, seat, max_calls
@@ -90,13 +94,29 @@ class ShellWorkspace:
         self._hint = ""
         self._lib = guest_files() if with_library else {}
         self.tool = BASH_TOOL if with_library else PLAIN_BASH_TOOL
+        self.game_mode = game_mode
+        if game_mode:
+            if not with_library or game_mode not in {"continuity", "decision"}:
+                raise ValueError("Game modes require w and either continuity or decision")
+            self.tool = GAME_BASH_TOOL
+            self._lib["w/game.py"] = (GUEST / "w/game.py").read_bytes()
+            self._lib["README.md"] = (GUEST / "game.md").read_bytes()
+            if game_mode == "decision":
+                self._lib["w/decision.py"] = (GUEST / "w/decision.py").read_bytes()
+                self._lib["README.md"] += (
+                    b"\nfrom w.decision import evaluate, regret\n"
+                    b"# Native dict/list actions work. Supply your own scenarios and score.\n"
+                    b"rows = evaluate(actions, {'low': 1, 'high': 3}, lambda a, x: a['gain'] - x*a['cost'])\n"
+                    b"print(regret(rows))  # (action, worst gap to best), higher scores are better\n"
+                )
         self._inputs: dict[str, bytes] = {}
         self.round = -1
         self.calls = 0
         self.audit: list[dict] = []
 
     def manifest(self):
-        return {"protocol": PROTOCOL, "max_calls": self.max_calls, "tool": self.tool,
+        return {"protocol": PROTOCOL if not self.game_mode else "socialexec_game_v1_" + self.game_mode,
+                "max_calls": self.max_calls, "tool": self.tool,
                 "library_sha256": {path: digest(blob) for path, blob in self._lib.items()}}
 
     def begin_turn(self, *, context, history, events, task="", parameters=None):
@@ -106,6 +126,10 @@ class ShellWorkspace:
         self._previous = next((a for a in reversed(self.audit)
                                if a["round"] == self.round and a["exit_code"] == 0
                                and not a["warning"] and "_runs/" not in a["command"]), None)
+        if self.game_mode:
+            self._hint = self._game_hint(parameters)
+            self.round, self.calls = context["round"], 0
+            return
         parts = [f"events.jsonl 全量 {len(events)} 条"]
         if events and events[0]["kind"] == "message":
             first = events[0]
@@ -124,12 +148,25 @@ class ShellWorkspace:
             ]
             parts.append("context.json 含 " + ", ".join(names))
         if self.files:
-            names = sorted(self.files, key=lambda n: (not n.endswith((".py", ".sh")), n))
+            names = sorted(map(guest_path, self.files), key=lambda n: (not n.endswith((".py", ".sh")), n))
             parts.append("保留文件 " + json.dumps(names[:8], ensure_ascii=False)[:240])
         if self._previous:
             parts.append("上轮命令可查 _runs/previous.sh")
         self._hint = "。".join(parts)
         self.round, self.calls = context["round"], 0
+
+    def _game_hint(self, parameters):
+        moves = parameters["moves"]
+        start = parameters["new_from"]
+        parts = [f"{len(moves)} public moves, {len(moves) - start} new since prior decision."]
+        if self.round < 0:
+            parts.append("c keys: " + ", ".join(k for k in parameters if k not in {"moves", "new_from"}))
+        if moves and start == 0:
+            parts.append("Latest public row: " + _json(moves[-1]).decode())
+        if self.files:
+            paths = sorted(map(guest_path, self.files), key=lambda p: (not p.endswith((".py", ".sh")), p))
+            parts.append("Saved: " + json.dumps(paths[:6], ensure_ascii=False)[:180])
+        return " ".join(parts)
 
     def turn_hint(self):
         return self._hint
@@ -189,8 +226,8 @@ class ShellWorkspace:
             "command": command, "stdout": result.stdout, "stderr": result.stderr,
             "exit_code": result.exit_code, "elapsed_s": result.elapsed_s,
             "truncated": result.truncated, "timed_out": result.timed_out, "warning": warning,
-            "changed": {p: digest(v) for p, v in self.files.items() if before.get(p) != v},
-            "deleted": sorted(before.keys() - self.files.keys()),
+            "changed": {guest_path(p): digest(v) for p, v in self.files.items() if before.get(p) != v},
+            "deleted": sorted(map(guest_path, before.keys() - self.files.keys())),
         })
         out, clipped = truncate_text(result.stdout, 1600)
         err, err_clipped = truncate_text(result.stderr, 960)

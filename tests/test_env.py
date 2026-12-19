@@ -1,7 +1,7 @@
 """Offline coverage for the shared TOML credential loader."""
 import pytest
 
-from socialrsi.env import ModelCredentials, load_credentials, load_gateway_credentials
+from socialrsi.env import ModelCredentials, load_credentials, load_gateway_credentials, load_max_output_tokens
 
 
 TOML = '[default]\nbase_url = "https://gateway.example/"\napi_key = "fixture-key"\nmodel = "fixture-model"\n'
@@ -11,6 +11,22 @@ TOML = '[default]\nbase_url = "https://gateway.example/"\napi_key = "fixture-key
 def clean_env(monkeypatch):
     for name in ("SOCIALRSI_BASE_URL", "SOCIALRSI_API_KEY", "SOCIALRSI_MODEL"):
         monkeypatch.delenv(name, raising=False)
+
+
+def test_output_limit_without_credentials(tmp_path):
+    assert load_max_output_tokens(tmp_path) == 32768
+    path = tmp_path / "llm.toml"
+    path.write_text(TOML, encoding="utf-8")
+    assert load_max_output_tokens(tmp_path) == 32768
+    path.write_text("[default]\nmax_output_tokens = 12345\n", encoding="utf-8-sig")
+    assert load_max_output_tokens(tmp_path) == 12345
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "true", "1.5", '"123"'])
+def test_output_limit_requires_positive_integer(tmp_path, value):
+    (tmp_path / "llm.toml").write_text(TOML + f"max_output_tokens = {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="positive integer"):
+        load_max_output_tokens(tmp_path)
 
 
 def test_load_toml_with_windows_bom(tmp_path):

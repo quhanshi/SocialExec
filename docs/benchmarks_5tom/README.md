@@ -37,10 +37,12 @@ Recommended live-smoke rollout order: run **`ct`** and **`hanabi`** paid smoke f
 
 Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](../../src/socialrsi/agents/social_tom/methods.py):
 - `protocol_version`: `strict_tool_v2`
-- `max_tokens_per_call`: `8192`
-- `max_total_tokens_per_turn`: `60000`
+- The value of `[default].max_output_tokens` in `llm.toml` sets `max_tokens_per_call` for all arms, partners, repairs and probes. It defaults to `32768` and must be a positive integer.
+- `max_total_tokens_per_turn` is disabled. Prior input and output usage does not reduce the next request's output allowance.
 - `max_tool_calls_per_turn` / `max_private_steps_per_turn`: `8` Bash calls (arm `C`)
 - `max_model_calls_per_turn`: `9`
+
+The planner reads the limit once per batch and records it in the frozen manifest. Use a new run ID after changing it. The preview multiplies the configured limit by the request ceiling to estimate maximum output. Actual input and output tokens are counted separately. The optional CLI flag `--max-tokens` still controls aggregate batch usage and `--max-balance-drop` still controls account drawdown.
 
 | Arm ID | Alias | Implementation & Adaptation Summary |
 | :--- | :--- | :--- |
@@ -50,10 +52,61 @@ Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](../../src/socialrsi/agents/social_
 | `socialexec_bash_w` | `C` | [`SocialExecWorkspaceAgent`](../../src/socialrsi/agents/social_tom/workspace_c.py): persistent per-episode Docker `ShellWorkspace` (`socialexec-ci:py312`), read-only `task.md`/`transcript.txt`/`context.json`/`history.json`/`events.jsonl` + `w` library. |
 | `cac_hanabi` | `CAC` | [`CACHanabiAgent`](../../src/socialrsi/agents/social_tom/cac_hanabi.py): Hanabi-only seat memory -> hint interpreter -> action proposer -> independent verifier/safety check -> legal action mapper. |
 
+### C workspace persistence and reuse
+
+Shell v6 keeps regular files in both `/work` and `/tmp` across calls and turns of one seat in one episode. Both directories share the same file quotas and rollback on timeout or snapshot rejection. Each call still gets a fresh container. The `/tmp` mount remains noexec, so use `python /tmp/solve.py` or `bash /tmp/run.sh`. Earlier v5 runs only preserved `/work`.
+
+The cross-turn reuse metric checks successful commands against scripts already present at the start of the turn. It recognizes direct execution, literal local Python imports, `exec(open(...).read())` and common importlib loaders. It excludes simple file reads and scripts replaced or deleted in the turn. Static detection can miss dynamic paths or misinterpret compound commands. Recomputing old summaries uses the updated detector without changing the original traces.
+
+### Optional CT and Hanabi workspace ablations
+
+Use `--arms A B C D E` to request a paired experiment. Default arms remain unchanged.
+Use a fresh run ID for a changed manifest. Each workspace has its own tool definition and
+library hashes in `shell_workspaces`.
+
+| Arm | Method | Available features |
+|---|---|---|
+| A | `text_base` | Native prompt |
+| B | `socialexec_bash_only` | Persistent Bash and Python with the same five input files as C, no w library |
+| C | `socialexec_bash_w` | Original Shell v6 with w |
+| D | `socialexec_continuity` | C with a shorter prompt, game documentation, structured public moves and a reminder of the last recognized successful script |
+| E | `socialexec_decision` | D plus a scenario comparison helper and its usage hint |
+
+D and E use `from w.game import c, moves, new_moves`. The delta includes both seats' actions
+since the previous decision, even if Bash was skipped. A script that runs less frequently
+can use its own cursor into `moves`. The script reminder only recognizes simple invocations,
+never runs commands, and labels the output excerpt as historical.
+
+E supports `from w.decision import evaluate, regret`. The model supplies native actions,
+named hypotheses and the scoring function. The optional regret calculation reports each
+action's largest shortfall from the best score in the same scenario. No hidden partner
+policy, probability or action recommendation is provided.
+
+Offline checks with local Docker images use scripted decisions. They verify wiring only.
+
+```powershell
+.venv/Scripts/python.exe -m socialrsi ct smoke --arms A B C D E --run-dir runs/offline_verify/ct_workspace_smoke
+.venv/Scripts/python.exe -m socialrsi hanabi smoke --arms A B C D E --run-dir runs/offline_verify/hanabi_workspace_smoke
+```
+
+For a small paired screen preview, keep the Hanabi partner fixed to avoid mixing in
+the all-zero partner stratum. Report this subset separately from the full screen.
+
+```powershell
+.venv/Scripts/python.exe -m socialrsi ct preview --split screen --limit 2 --arms A B C D E
+.venv/Scripts/python.exe -m socialrsi hanabi preview --split screen --limit 2 --partners conservative_safe --arms A B C D E
+```
+
+Compare D against C as a bundle of interface changes and E against D for the optional
+comparison feature. Use `workspace_behavior_by_arm` for per-method behavior. The
+`decision_audit.csv` token columns count retained calls. Tool reasoning counts requests
+ending in tool calls, and the last request can be a format repair. Output already includes
+reasoning. A command exceeding the preview length is distinct from model truncation.
+
 ### `H` Pre-Feedback Prediction Schemas (`h_prediction_schema`)
 
 - **`ct`**: `{"next_response_type": "accept | withdraw | propose", "expected_chips_kept_by_self": "[w,b,m,g,y] or null"}`
-- **`hanabi`**: `{"partner_next_action_type": "PLAY | DISCARD | REVEAL_COLOR | REVEAL_RANK", "responded_to_hint": "true | false | null"}`
+- **`hanabi`** predictions include an action type (PLAY, DISCARD, REVEAL_COLOR or REVEAL_RANK) and a JSON boolean or null, e.g. `{"partner_next_action_type":"PLAY","responded_to_hint":true}`. Null leaves the slot response unspecified. Quoted true, false and null are normalized. Other values on a hint turn produce `invalid_prediction` and leave the hypothesis weight unchanged.
 - **`craft`**: `{"builder_next_action": "place | remove | clarify"}`
 - **`rhs`**: `{"opponent_next_action": "0 | 1", "opponent_action_1_prob": "float in [0.0, 1.0]"}`
 - **`enact`**: `{"message_received": "true | false"}`
@@ -65,7 +118,7 @@ Every arm shares [`SOCIAL_TOM_BUDGET_POLICY`](../../src/socialrsi/agents/social_
 Reuse the same run ID to resume an interrupted batch. The frozen manifest checks the shared agent, adapter and turn-loop source hashes. The run and summary commands resolve IDs under the same runs root. A missing trace, wrong identity, missing terminal event or unverified score stops strict summary. Non-strict mode reports the error and excludes the row from means and complete pairs. A failed balance query pauses further paid requests.
 
 - H scores only new observations. The last reply is stored under `terminal_feedback_updates`, separate from feedback used to decide. CT gives half credit for a correct counteroffer type and half for the fraction of correctly predicted opponent chip counts. Missing counts earn no allocation credit. Acceptance and withdrawal require an exact type match.
-- All Hanabi methods receive the entire public move log, discard pile and both players' positive and negative card knowledge. An immediate response to our hint means the recipient plays or discards a card in an indicated slot.
+- All Hanabi methods receive the entire public move log, discard pile and both players' positive and negative card knowledge. An immediate response to our hint means the recipient plays or discards a card in an indicated slot. Critical discards count losses of the last unplayed copy, including misfires. Standard per-color multiplicities for ranks 1–5 are 3, 2, 2, 2, 1.
 - CRAFT marks malformed partner turns unscorable. Global progress stays in the offline trace. Use a separate run with `--mute-directors` to measure how much the Builder can do with candidates alone. The Directors still speak and incur the same call budget. The Builder receives no messages.
 - C records a same-turn change only if a legal proposal accompanied the first tool request, output reached a later model call and a valid final action followed without repair. Missing evidence yields null. `output_delivered` records transport only. Inline Python classification is heuristic. Direct script execution is counted separately. Rerun detection requires successful invocation of an existing script from a preceding turn.
 - `estimated_requests_heuristic` is a planning estimate. `estimated_upper_bound` covers logical calls including partners, before transport retries. The output token ceiling excludes input and separate diagnostic runs. Use explicit budget caps. Paid screening rejects the development Bash probe.
@@ -125,6 +178,12 @@ The default RHS diagnostic returns only references with null model forecasts. Th
 # Optional paid probes on a completed RHS screen, charged separately
 .venv\Scripts\python.exe -X utf8 -m socialrsi rhs diagnose --run-dir runs/rhs/rhs_screen --rounds 5 25 45 --live --out-dir runs/rhs/rhs_probes --max-balance-drop 1.00 --max-tokens 100000
 ```
+
+### Interpreting workspace counts
+
+In new episode records and regenerated summaries, `bash_calls` counts calls outside prompted probe turns. The whole first turn is excluded when `--smoke-probe-bash` is set, even if it contains multiple commands. `total_bash_calls` equals `bash_calls` plus `smoke_probe_bash_calls`. All calls still contribute to costs and budgets. Voluntary behavior metrics exclude probe turns. `smoke_probe_task_computation_calls` separately counts suspected computations during probes.
+
+The summary command reclassifies recorded Bash commands without modifying the original trace. Older episode files used `bash_calls` for total calls. Reclassification cannot change an earlier Hanabi decision or regenerate its hypothesis history. Use a fresh run ID for new experiments after code changes.
 
 ### Live Paid Smoke & Screening Runs (Explicit Budget Cap Required)
 

@@ -121,7 +121,8 @@ class EnactController:
         role = "partner" if kind == "decision" else f"enact_{kind}"
         tag = f"{self.episode.record_key}/{role}/{seat}/{len(self.call_records)}"
         result = self.call_model(self.episode.model, system, messages, tools=None, tag=tag, _role=role,
-                                 reasoning_effort=self.episode.effort, max_tokens=2048)
+                                 reasoning_effort=self.episode.effort,
+                                 max_tokens=self.episode.budget_policy.max_tokens_per_call)
         self.call_records.append({"tag": tag, "seat": seat, "kind": kind, "usage": result.get("usage") or {},
                                   "cost_usd": float(result.get("cost_usd") or 0)})
         return str(result.get("text") or "")

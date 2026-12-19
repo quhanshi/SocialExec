@@ -5,7 +5,7 @@ from collections import Counter
 from typing import Any
 
 # Standard 2-player 5-color 5-rank deck multiplicity per rank index 0..4.
-RANK_MULTIPLICITY = {0: 3, 1: 2, 2: 2, 3: 1, 4: 1}
+RANK_MULTIPLICITY = {0: 3, 1: 2, 2: 2, 3: 2, 4: 1}
 
 
 def _is_card_playable(color: str, rank: int, fireworks: dict[str, int]) -> bool:
