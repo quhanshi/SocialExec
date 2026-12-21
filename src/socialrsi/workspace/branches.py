@@ -10,6 +10,7 @@ SCRIPT = "compare.py"
 RUN = "python compare.py"
 MARKER = ".socialexec-branches.json"
 LIMIT = 6
+PREVIEW = 1230  # Leave space for JSON escaping and the shared tool envelope.
 
 
 def ready(files, audit):
@@ -194,7 +195,9 @@ def stress(table):
     No new priors, extrapolation to other action types, or imputation of utilities.
     The original probabilities and scores remain the only registered forecasts.
     """
-    if table["benchmark"] == "rhs":
+    # Simultaneous RHS choices are not reactions. In a live CT negotiation all
+    # earlier replies necessarily continued play, so terminal replies are censored.
+    if table["benchmark"] in ("rhs", "ct"):
         return []
     prior = {h["kind"]: h for h in table.get("history", [])}
     result = []
@@ -213,8 +216,14 @@ def stress(table):
 
 
 def stress_text(table):
-    if not table.get("stress"):
+    display = table.get("stress_display", "full")
+    if not table.get("stress") or display == "omitted":
         return ""
+    if display == "compact":
+        cells = ["terminal" if row["terminal"] else "no history" for row in table["rows"]]
+        for case in table["stress"]:
+            cells[case["index"]] = "missing value" if case["mean"] is None else f"{case['mean']:.5g}"
+        return "If prior reply frequencies recur, means in row order | " + " | ".join(cells)
     lines = ["Sensitivity only. If the prior reply mix for each action type recurs, mean changes:"]
     for case in table["stress"]:
         row = table["rows"][case["index"]]
@@ -237,7 +246,10 @@ def render(table):
     if table.get("unchanged"):
         lines.append(f"Unchanged assumptions for {table['unchanged']} repeated actions.")
     if table.get("history"):
-        lines.append("Observed replies by prior action type (contexts may differ)")
+        if table["benchmark"] == "ct" and "stress" in table:
+            lines.append("Only counteroffers keep talks open. No acceptance rate.")
+        else:
+            lines.append("Observed replies by prior action type (contexts may differ)")
         for row in table["history"]:
             counts = " ".join(f"{reply}={n}" for reply, n in row["counts"].items())
             miss = f", misfires={row['misfires']}" if "PLAY" in row["counts"] else ""
@@ -246,6 +258,20 @@ def render(table):
     if extra:
         lines.append(extra)
     return "\n".join(lines)
+
+
+def preview(table):
+    """Keep the entire original comparison if the optional sensitivity text grows too long."""
+    message = render(table)
+    if table.get("stress"):
+        for mode in ("compact", "omitted"):
+            if len(message) <= PREVIEW:
+                break
+            table["stress_display"] = mode
+            message = render(table)
+    if len(message) > PREVIEW:
+        raise ValueError("Shorten the comparison to fit the evidence preview")
+    return message
 
 
 def _attempted(entry):
@@ -272,9 +298,7 @@ def receipt(ws, before, marker, scheduled, mixed):
         table["history"] = history(table, ws.seat, json.loads(ws._inputs["trials.json"])["moves"])
         if ws.reply_stress:
             table["stress"] = stress(table)
-        message = render(table)
-        if len(message) > 1230:
-            raise ValueError("Shorten the comparison to fit the evidence preview")
+        message = preview(table)
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         ws.files = before
         entry.update(rolled_back={"changed": entry["changed"], "deleted": entry["deleted"]},

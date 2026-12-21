@@ -288,16 +288,28 @@ def test_sensitivity_preserves_forecast_and_leaves_other_actions_unscored():
 
 
 def test_sensitivity_uses_empirical_mix_even_for_zero_probability_without_filling_missing_values():
-    first = dict(ROWS[0], responses=[["accept", 0, 595], ["withdraw", 1, -5]])
-    end = dict(action={"action": "withdraw"}, responses=[["end", 1, -4]])
-    data = table([first, dict(ROWS[1], responses=[["accept", 1, 645]]), end])
-    data["history"] = [dict(kind="propose", counts=dict(accept=1, withdraw=3), n=4, misfires=0)]
+    other = dict(HANABI[0], rank=2)
+    data = table([dict(action=HANABI[0], responses=[["PLAY", 0, 1], ["DISCARD", 1, -1]]),
+                  dict(action=other, responses=[["PLAY", 1, 1]])], "hanabi", {"legal_moves": [HANABI[0], other]})
+    data["history"] = [dict(kind="REVEAL_RANK", counts=dict(PLAY=1, DISCARD=3), n=4, misfires=0)]
     data["stress"] = b.stress(data)
-    assert data["stress"] == [dict(index=0, n=4, mean=145, missing=[]),
-                              dict(index=1, n=4, mean=None, missing=["withdraw"])]
+    assert data["stress"] == [dict(index=0, n=4, mean=-.5, missing=[]),
+                              dict(index=1, n=4, mean=None, missing=["DISCARD"])]
     assert "unknown (missing value)" in b.render(data)
     assert "No matching history" not in b.render(data)
-    assert data["rows"][0]["expected"] == -5
+    assert data["rows"][0]["expected"] == -1
+
+
+def test_ct_keeps_observed_counts_but_does_not_treat_survival_as_a_response_distribution():
+    data = table(ROWS)
+    moves = [dict(player=p, action="propose") for p in ("P0", "P1", "P0")]
+    data["history"] = b.history(data, "P1", moves)
+    assert "Observed replies by prior action type" in b.render(data)  # revision 7
+    data["stress"] = b.stress(data)
+    assert not data["stress"]
+    output = b.preview(data)
+    assert "propose n=1 -> propose=1" in output and "No acceptance rate" in output
+    assert "Sensitivity only" not in output and data["rows"][0]["expected"] == pytest.approx(475)
 
 
 def test_stress_is_optional_and_excludes_simultaneous_moves():
@@ -311,6 +323,46 @@ def test_stress_is_optional_and_excludes_simultaneous_moves():
                   for i in (0, 1)], "rhs", {})
     data["history"] = [dict(kind=0, counts={0: 1}, n=1, misfires=0)]
     assert b.stress(data) == []
+
+
+@pytest.mark.parametrize("value,format_expected", [(.1, "compact"), (.123, "omitted"), (.12345, "oversized")])
+def test_growing_reply_history_cannot_pause_a_valid_base_comparison(value, format_expected):
+    actions = [dict(HANABI[0], rank=i) for i in range(3)]
+    actions.extend([dict(action_type="REVEAL_COLOR", color="W", target_offset=1),
+                    HANABI[1], dict(action_type="PLAY", card_index=0)])
+    replies = ("PLAY", "DISCARD", "REVEAL_RANK", "REVEAL_COLOR")
+    rows = [dict(action=a, responses=[[k, .25, value] for k in replies]) for a in actions]
+    data = table(rows, "hanabi", dict(legal_moves=actions))
+    moves = []
+    for reply in actions[::-1][:4]:
+        for i in (0, 3, 4, 5):
+            moves.extend([dict(player="P1", move=actions[i]), dict(player="P0", move=reply)])
+    data.update(cursor=len(moves), unchanged=6)
+    data["history"] = b.history(data, "P1", moves)
+    original = b.render(data)
+    data["stress"] = b.stress(data)
+    assert len(b.render(data)) > b.PREVIEW
+    if format_expected == "oversized":
+        assert len(original) > b.PREVIEW
+        with pytest.raises(ValueError, match="Shorten"):
+            b.preview(data)
+        return
+    result = b.preview(data)
+    assert result.startswith(original) and result == b.render(data)
+    assert data["stress_display"] == format_expected and len(data["stress"]) == 6
+    assert len(result) <= b.PREVIEW and len(json.dumps(dict(ok=True, content=result))) <= 1400
+    if format_expected == "compact":
+        assert result.splitlines()[-1].split(" | ")[1:] == [str(value)] * 6
+    else:
+        assert result == original
+
+
+def test_compact_stress_keeps_row_alignment_and_distinguishes_unavailable_values():
+    end = dict(action={"action": "withdraw"}, responses=[["end", 1, -4]])
+    data = table([ROWS[0], end, ROWS[1]])
+    data["stress"] = [dict(index=2, n=2, mean=None, missing=["propose"])]
+    data["stress_display"] = "compact"
+    assert b.stress_text(data).endswith(" | no history | terminal | missing value")
 
 
 def test_stale_filter_requires_verified_previous_action_and_current_legality():

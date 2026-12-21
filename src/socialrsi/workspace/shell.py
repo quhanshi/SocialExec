@@ -227,8 +227,8 @@ class ShellWorkspace:
                         b"Recompute from w.c on every run. Rename compare.py to stop.\n")
                     if reply_stress:
                         self._lib["README.md"] += (
-                            b"Check how your means change under observed reply frequencies for the same "
-                            b"action type. These are sensitivity checks. Your assumptions remain unchanged.\n")
+                            b"Hanabi can show sensitivity to observed replies for the same action type. "
+                            b"CT counts cover an ongoing negotiation only. Your assumptions remain unchanged.\n")
             elif self.v2:
                 self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/predict.py").read_bytes().replace(b"\r\n", b"\n")
                 self._lib["README.md"] += (
