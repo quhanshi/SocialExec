@@ -188,6 +188,43 @@ def _name(action):
     return _key(action["offer"]) if "offer" in action else str(action["action"])
 
 
+def stress(table):
+    """Reweight stated utilities by past response counts of the same action type.
+
+    No new priors, extrapolation to other action types, or imputation of utilities.
+    The original probabilities and scores remain the only registered forecasts.
+    """
+    if table["benchmark"] == "rhs":
+        return []
+    prior = {h["kind"]: h for h in table.get("history", [])}
+    result = []
+    for i, row in enumerate(table["rows"]):
+        action = row["action"]
+        observed = prior.get(action.get("action_type", action.get("action")))
+        if row["terminal"] or not observed:
+            continue
+        utilities = {k: u for k, _, u in row["responses"]}
+        missing = sorted(observed["counts"].keys() - utilities.keys())
+        value = None if missing else math.fsum(
+            count * utilities[reply] for reply, count in observed["counts"].items()
+        ) / observed["n"]
+        result.append(dict(index=i, n=observed["n"], mean=value, missing=missing))
+    return result
+
+
+def stress_text(table):
+    if not table.get("stress"):
+        return ""
+    lines = ["Sensitivity only. If the prior reply mix for each action type recurs, mean changes:"]
+    for case in table["stress"]:
+        row = table["rows"][case["index"]]
+        estimate = "unknown (missing value)" if case["mean"] is None else f"{case['mean']:.5g}"
+        lines.append(f"{_name(row['action'])} {row['expected']:.5g} -> {estimate}")
+    if len(table["stress"]) < sum(not r["terminal"] for r in table["rows"]):
+        lines.append("No matching history for other action types.")
+    return "\n".join(lines)
+
+
 def render(table):
     lines = ["Your assumptions | reply:p/value | mean [min,max]"]
     for row in table["rows"]:
@@ -205,6 +242,9 @@ def render(table):
             counts = " ".join(f"{reply}={n}" for reply, n in row["counts"].items())
             miss = f", misfires={row['misfires']}" if "PLAY" in row["counts"] else ""
             lines.append(f"{row['kind']} n={row['n']} -> {counts}{miss}")
+    extra = stress_text(table)
+    if extra:
+        lines.append(extra)
     return "\n".join(lines)
 
 
@@ -230,6 +270,8 @@ def receipt(ws, before, marker, scheduled, mixed):
         table = validate(marker, entry, ws.files, ws.forecast_benchmark, ws.move_count,
                          json.loads(ws._inputs["context.json"]), prior=prior)
         table["history"] = history(table, ws.seat, json.loads(ws._inputs["trials.json"])["moves"])
+        if ws.reply_stress:
+            table["stress"] = stress(table)
         message = render(table)
         if len(message) > 1230:
             raise ValueError("Shorten the comparison to fit the evidence preview")

@@ -98,15 +98,15 @@ def sample(task, visible, table, m, model):
                 **{k: res.budget[k] for k in ("input_tokens", "output_tokens", "reasoning_tokens", "model_calls")})
 
 
-def main():
+def launch(plan_factory, run_dir, here):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     live = parser.parse_args().live
-    if (RUN / "frozen_manifest.json").exists():
+    if (run_dir / "frozen_manifest.json").exists():
         print("Frozen. No additional requests.")
         return
-    prefix, tables, tasks, m, inputs = plan()
-    preview = RUN / "preview_manifest.json"
+    prefix, tables, tasks, m, inputs = plan_factory()
+    preview = run_dir / "preview_manifest.json"
     if not live:
         legal = prefix.visible.view.extra_visible["legal_moves"]
         for task in tasks:
@@ -117,10 +117,10 @@ def main():
                 record = sample(task, prefix.visible, tables[task.arm], m, fake)
                 check(record["action"] == action, "validator mismatch")
         p.save_snapshot(preview, m)
-        p.save_snapshot(HERE / "inputs.json", inputs)
+        p.save_snapshot(here / "inputs.json", inputs)
         print(len(tasks) * (len(legal)+1), "offline prompt and parser checks. No model calls.")
         return
-    check(m == read(preview) and inputs == read(HERE / "inputs.json"), "preflight drift")
+    check(m == read(preview) and inputs == read(here / "inputs.json"), "preflight drift")
     credentials, profiles = p.load_gateway_credentials_checked(tasks)
     profile, = profiles
     billing = p.load_billing(ROOT, credentials, evaluated_credentials=tuple(profiles))
@@ -129,12 +129,16 @@ def main():
             result = sample(task, prefix.visible, tables[task.arm], m, chat)
             print(task.repeat, task.arm_alias, result["action"], flush=True)
             return result
-    status = p.execute_batch(tasks=tasks, run_dir=RUN, frozen=m, prepare=lambda _: None, worker=worker,
+    status = p.execute_batch(tasks=tasks, run_dir=run_dir, frozen=m, prepare=lambda _: None, worker=worker,
                              prices=p.load_prices(ROOT), billing_provider=billing, initial_concurrency=1,
                              max_concurrency=1, docker_concurrency=1, show_progress=False, secrets=(profile.api_key,),
                              **LIMITS)
     print({k: status[k] for k in ("state", "completed_now", "pending", "error_count", "stop_reason")})
     return int(status["state"] != "completed")
+
+
+def main():
+    return launch(plan, RUN, HERE)
 
 
 if __name__ == "__main__":

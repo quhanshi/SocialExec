@@ -45,7 +45,7 @@ FEEDBACK_OPTIONS = {
                **({"parallel_rules": True} if m in PARALLEL_METHODS else {}),
                **({"lean_rules": True} if m in LEAN_METHODS else {}),
                **({"reuse_first": True} if m in REUSE_METHODS else {}),
-               **({"compare_actions": True} if m == METHOD_SOCIALEXEC_V45 else {}))
+               **({"compare_actions": True, "reply_stress": True} if m == METHOD_SOCIALEXEC_V45 else {}))
        for m in V4_METHODS},
 }
 DOMAIN_METHODS = (METHOD_DOMAIN_TOOLS, METHOD_SOCIALEXEC_DOMAIN, METHOD_SOCIALEXEC_V2_DOMAIN,

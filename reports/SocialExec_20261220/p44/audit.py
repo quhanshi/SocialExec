@@ -36,13 +36,13 @@ def aggregate(rows):
                 moves=dict(Counter(x["action"] for x in valid)), **stats)
 
 
-def audit():
-    m = read(RUN / "frozen_manifest.json")
-    ledger = read(RUN / "progress.json")
+def audit(*, run_dir=RUN, here=HERE, arms=ARMS, receipts=None):
+    m = read(run_dir / "frozen_manifest.json")
+    ledger = read(run_dir / "progress.json")
     usage = ledger["usage"]
-    check(m == read(RUN / "preview_manifest.json") and ledger["state"] == "completed" and not ledger["retries"]
+    check(m == read(run_dir / "preview_manifest.json") and ledger["state"] == "completed" and not ledger["retries"]
           and usage["requests"] == REQUESTS and not usage["failed_requests"], "inspect incomplete sampling separately")
-    frozen = {k + "_sha256": window.sha(RUN / f) for k, f in (("manifest", "frozen_manifest.json"),
+    frozen = {k + "_sha256": window.sha(run_dir / f) for k, f in (("manifest", "frozen_manifest.json"),
               ("requests", "requests.jsonl"), ("episodes", "episodes.jsonl"))}
     # The P41 source archiver accepts scripts, manifests and plans. Pin this
     # additional offline result table separately and verify the live file we read.
@@ -50,27 +50,27 @@ def audit():
     baseline = window.HERE / "d06/all_replies.csv"
     relative = baseline.relative_to(ROOT).as_posix()
     check(window.sha(baseline) == inputs.pop(relative), "offline branch table drift")
-    frozen["hashes"] = sources(RUN, dict(m, hashes=inputs), snapshot=True)
+    frozen["hashes"] = sources(run_dir, dict(m, hashes=inputs), snapshot=True)
     frozen["reference_sha256"] = window.sha(baseline)
     prefix = p.load_prefix(CASE, ROOT / "runs", m["upstream"], prior_views=True)
     check(prefix.metadata() == m["extra"]["cases"][CASE], "opening mismatch")
-    hand, prompts = read(HERE / "replay.json")["hanabi"], read(HERE / "inputs.json")
+    hand, prompts = read(here / "replay.json")["hanabi"], read(here / "inputs.json")
     table = trace("d06")["turns"][0]["audit"]["bash_audit"][-1]["comparison"]
     check(table["version"] == hand["source_sha256"], "program version")
     estimates = {key(r["action"]): r["expected"] for r in table["rows"]}
-    for arm, receipt in zip(ARMS, [hand["original"], hand["with_history"]], strict=True):
+    for arm, receipt in zip(arms, receipts or [hand["original"], hand["with_history"]], strict=True):
         sys, msgs = Display(receipt).render_turn_prompt(prefix.visible, prefix.visible.view.seat_name)
         check(prompts[arm] == dict(system=sys, user=msgs[0]["content"])
               and m["extra"]["prompt_hashes"][arm] == p._digest(prompts[arm]), "display drift")
     with baseline.open(encoding="utf-8-sig", newline="") as f:
         ref = {r["move"]: r for r in csv.DictReader(f)}
     check(set(ref) == {key(a) for a in prefix.visible.view.extra_visible["legal_moves"]}, "missing legal branch")
-    calls = list(p.read_jsonl(RUN / "requests.jsonl"))
+    calls = list(p.read_jsonl(run_dir / "requests.jsonl"))
     tasks = {t["record_key"]: t for t in m["tasks"]}
     requests = {q["record_key"]: q for q in calls}
     check(len({q["request_id"] for q in calls}) == len(requests) == len(tasks) == REQUESTS, "physical calls")
     outcomes, rows = {}, []
-    for e in p.read_jsonl(RUN / "episodes.jsonl"):
+    for e in p.read_jsonl(run_dir / "episodes.jsonl"):
         arm, k = e["arm_alias"], e["record_key"]
         q = requests.pop(k)
         check(all(e[field] == v for field, v in tasks.pop(k).items()) and e["model_calls"] == 1
@@ -99,20 +99,20 @@ def audit():
                          finish=e["finish_reason"], prompt_sha256=e["prompt_sha256"]))
     check(not tasks and not requests, "unresolved tasks")
     check([(x["repeat"], x["arm"]) for x in rows] == [(i, arm) for i in range(REPEATS)
-          for arm in (ARMS if i % 2 == 0 else ARMS[::-1])], "unexpected sample order")
+          for arm in (arms if i % 2 == 0 else arms[::-1])], "unexpected sample order")
     total = aggregate(rows)
     check(all(total[k] == usage[k] for k in ("input_tokens", "output_tokens", "reasoning_tokens"))
           and total["cached"] == usage["cached_input_tokens"], "ledger")
-    grouped = {arm: aggregate([x for x in rows if x["arm"] == arm]) for arm in ARMS}
+    grouped = {arm: aggregate([x for x in rows if x["arm"] == arm]) for arm in arms}
     summary = dict(verified=frozen, totals=total, by_display=grouped, native_branches=len(outcomes),
                    unpriced=usage["unpriced_requests"])
-    report = RUN / "verified.json"
+    report = run_dir / "verified.json"
     if report.exists():
         check(read(report) == frozen, "ledger changed")
     else:
         p.save_snapshot(report, frozen)
-    csv_report(HERE / "decisions.csv", rows)
-    p.save_snapshot(HERE / "summary.json", summary)
+    csv_report(here / "decisions.csv", rows)
+    p.save_snapshot(here / "summary.json", summary)
     print(grouped, "Total tokens", total["tokens"])
 
 

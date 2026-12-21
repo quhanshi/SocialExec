@@ -24,15 +24,15 @@ def command(saved, name):
     return f"python -m w{arg} <<'{delim}'\n{source}{delim}"
 
 
-def start(name):
+def start(name, *, stress=False):
     m = read(folder(name) / "frozen_manifest.json")
     label = window.CASES[name]
     pref = p.load_prefix(label, ROOT / "runs", m["upstream"], prior_views=True)
     check(pref.metadata() == m["extra"]["cases"][label], "source")
     seat = pref.visible.view.seat_name
-    workspace = ShellWorkspace(episode="offline", seat=seat, backend=ShellBackend(image=m["docker_image_id"]),
-                               **workspace_options("socialexec_v45"))
-    check(workspace.manifest()["revision"] == 7, "expected revision 7")
+    opts = dict(workspace_options("socialexec_v45"), reply_stress=stress)
+    workspace = ShellWorkspace(episode="offline", seat=seat, backend=ShellBackend(image=m["docker_image_id"]), **opts)
+    check(workspace.manifest()["revision"] == (8 if stress else 7), "unexpected revision")
     workspace.forecast_benchmark = pref.source["benchmark"]
     for view in pref.prior_views:
         workspace.begin_turn(**view)
@@ -65,8 +65,8 @@ def ct_receipt():
     return stats
 
 
-def hand():
-    ws, pref, turns = start("d06")
+def hand(*, stress=False):
+    ws, pref, turns = start("d06", stress=stress)
     first, second = turns
     with p.replay(pref.source, pref.history) as (adapter, state):
         current(ws, pref, adapter, state, first)
@@ -75,7 +75,8 @@ def hand():
         check(entry.get("comparison") and not entry["preview_clipped"], out[:200])
         table = entry["comparison"]
         old = first["audit"]["bash_audit"][-1]["comparison"]
-        check({k: v for k, v in table.items() if k != "history"} == old, "changed primary assumptions")
+        check({k: v for k, v in table.items() if k not in ("history", "stress")} == old,
+              "changed primary assumptions")
         raw = b.render(old)
         check(out.startswith(raw + "\n") and out == b.render(table), "more than history changed")
         entry["result_delivered"] = True

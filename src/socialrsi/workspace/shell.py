@@ -113,7 +113,8 @@ class ShellWorkspace:
                  with_trials: bool = False, unified_mode: bool = False,
                  show_feedback: bool = False, compact_receipts: bool = False,
                  compare_forecasts: bool = False, bind_rules: bool = False, parallel_rules: bool = False,
-                 lean_rules: bool = False, reuse_first: bool = False, compare_actions: bool = False):
+                 lean_rules: bool = False, reuse_first: bool = False, compare_actions: bool = False,
+                 reply_stress: bool = False):
         if not episode or not seat or max_calls < 1:
             raise ValueError("Provide episode, seat and positive per-turn call limit")
         self.episode, self.seat, self.max_calls = episode, seat, max_calls
@@ -134,6 +135,9 @@ class ShellWorkspace:
         self.lean_rules = lean_rules
         self.reuse_first = reuse_first
         self.compare_actions = compare_actions
+        self.reply_stress = reply_stress
+        if reply_stress and not compare_actions:
+            raise ValueError("Reply sensitivity needs the comparison workspace")
         if compare_actions and not reuse_first:
             raise ValueError("Action comparisons require the V4.4 workspace")
         if reuse_first and not lean_rules:
@@ -221,6 +225,10 @@ class ShellWorkspace:
                         b"Past reply counts group public moves by type. Contexts may differ. "
                         b"An automatic run skips previously legal stale actions if at least two remain. "
                         b"Recompute from w.c on every run. Rename compare.py to stop.\n")
+                    if reply_stress:
+                        self._lib["README.md"] += (
+                            b"Check how your means change under observed reply frequencies for the same "
+                            b"action type. These are sensitivity checks. Your assumptions remain unchanged.\n")
             elif self.v2:
                 self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/predict.py").read_bytes().replace(b"\r\n", b"\n")
                 self._lib["README.md"] += (
@@ -272,7 +280,9 @@ class ShellWorkspace:
             protocol = "socialexec_workspace_v3" if self.compare_forecasts else "socialexec_workspace_v2"
         if self.bind_rules:
             protocol = "socialexec_workspace_v4"
-        revision = 7 if self.compare_actions else 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first)
+        revision = 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first)
+        if self.compare_actions:
+            revision = 8 if self.reply_stress else 7
         return {"protocol": protocol,
                 **({"bind_rules": True, "revision": revision,
                     "candidate_limit": 10} if self.bind_rules else {}),
@@ -280,6 +290,7 @@ class ShellWorkspace:
                 **({"lean_rules": True} if self.lean_rules else {}),
                 **({"reuse_first": True} if self.reuse_first else {}),
                 **({"compare_actions": True, "reply_history": True} if self.compare_actions else {}),
+                **({"reply_stress": True} if self.reply_stress else {}),
                 **({"compare_forecasts": True} if self.compare_forecasts else {}),
                 **({"show_feedback": self.show_feedback, "compact_receipts": self.compact_receipts} if self.v2 else {}),
                 "max_calls": self.max_calls, "tool": self.tool,

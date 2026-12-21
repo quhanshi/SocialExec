@@ -43,7 +43,8 @@ def test_isolated_opt_in_and_source_hashes(experiment, monkeypatch):
     m = experiment.build_manifest(experiment.plan(args))
     old, new = [m["shell_workspaces"][v] for v in ("socialexec_v44", "socialexec_v45")]
     assert old["revision"] == 5 and "compare_actions" not in old and "w/branches.py" not in old["library_sha256"]
-    assert new["revision"] == 7 and new["compare_actions"] and new["reuse_first"] and new["reply_history"]
+    assert new["revision"] == 8 and new["compare_actions"] and new["reuse_first"] and new["reply_history"]
+    assert new["reply_stress"]
     assert "w/branches.py" in new["library_sha256"] and not m.get("domain_tools")
     assert {"src/socialrsi/workspace/" + x for x in ("branches.py", "shell_lib/w/branches.py",
                                                        "shell_lib/w/reuse.py")} <= m["hashes"].keys()
@@ -264,6 +265,52 @@ def test_response_counts_stop_before_present_action_and_ignore_other_seat():
     assert b.history(dict(data, cursor=1), "P1", moves) == []
     assert b.history(dict(data, benchmark="rhs"), "P1", moves) == []
     assert "misfires=1" in b.render(dict(data, history=counts))
+
+
+def test_sensitivity_preserves_forecast_and_leaves_other_actions_unscored():
+    choices = [dict(action=a, responses=[["PLAY", .02, -.8], ["DISCARD", .98, .55]]) for a in HANABI]
+    data = table(choices, "hanabi", {"legal_moves": HANABI})
+    assert not b.stress(data)
+    moves = [dict(player="P1", move=HANABI[0]), dict(player="P0", move=dict(action_type="PLAY"))] * 5
+    data["cursor"] = len(moves)
+    data["history"] = b.history(data, "P1", moves)
+    before = deepcopy(data)
+    stress = b.stress(data)
+    assert data == before
+    assert stress == [dict(index=0, n=5, mean=-.8, missing=[])]
+    output = b.render(dict(data, stress=stress))
+    assert output.startswith(b.render(before) + "\nSensitivity only.")
+    assert "REVEAL_RANK(0) 0.523 -> -0.8" in output and "No matching history" in output
+    assert "DISCARD(0)" not in b.stress_text(dict(data, stress=stress))
+    e = dict(entry(), comparison=dict(data, stress=stress))
+    assert b.commit([e], {b.SCRIPT: b"script"}, {"payload": HANABI[0]})["selected"] == 0
+    assert b.resolve(e, "hanabi", "P1", moves + moves[:2])["probability"] == .02
+
+
+def test_sensitivity_uses_empirical_mix_even_for_zero_probability_without_filling_missing_values():
+    first = dict(ROWS[0], responses=[["accept", 0, 595], ["withdraw", 1, -5]])
+    end = dict(action={"action": "withdraw"}, responses=[["end", 1, -4]])
+    data = table([first, dict(ROWS[1], responses=[["accept", 1, 645]]), end])
+    data["history"] = [dict(kind="propose", counts=dict(accept=1, withdraw=3), n=4, misfires=0)]
+    data["stress"] = b.stress(data)
+    assert data["stress"] == [dict(index=0, n=4, mean=145, missing=[]),
+                              dict(index=1, n=4, mean=None, missing=["withdraw"])]
+    assert "unknown (missing value)" in b.render(data)
+    assert "No matching history" not in b.render(data)
+    assert data["rows"][0]["expected"] == -5
+
+
+def test_stress_is_optional_and_excludes_simultaneous_moves():
+    opts = workspace_options("socialexec_v45")
+    assert opts["reply_stress"]
+    ws = ShellWorkspace(episode="e", seat="P1", **dict(opts, reply_stress=False))
+    assert ws.manifest()["revision"] == 7 and "reply_stress" not in ws.manifest()
+    with pytest.raises(ValueError, match="comparison workspace"):
+        ShellWorkspace(episode="e", seat="P1", reply_stress=True)
+    data = table([dict(action={"action": i}, responses=[[0, .2, 1-2*i], [1, .8, 2*i-1]])
+                  for i in (0, 1)], "rhs", {})
+    data["history"] = [dict(kind=0, counts={0: 1}, n=1, misfires=0)]
+    assert b.stress(data) == []
 
 
 def test_stale_filter_requires_verified_previous_action_and_current_legality():
