@@ -1,3 +1,4 @@
+"""Regression checks for the P43 paired windows and the independent diagnostic."""
 import csv
 import json
 from pathlib import Path

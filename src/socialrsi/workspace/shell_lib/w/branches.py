@@ -35,6 +35,11 @@ def branches(actions, outcomes):
     for action in actions:
         if len(rows) >= 6:
             raise ValueError("Compare at most 6 actions")
+        # Keep the original action for host validation. A stale Hanabi move can fail
+        # inside a callback before the host can drop that row on a scheduled rerun.
+        if "legal_moves" in c and action not in c["legal_moves"]:
+            rows.append({"action": action, "responses": []})
+            continue
         scenarios = outcomes(deepcopy(action))
         if not isinstance(scenarios, dict) or not 1 <= len(scenarios) <= 4:
             raise ValueError("outcomes(action) must return {reply: (probability, utility)}")

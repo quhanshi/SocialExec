@@ -218,6 +218,8 @@ class ShellWorkspace:
                         b"outcomes(action) returns {reply: (probability, own_value)}. "
                         b"Include one distribution per action, higher values better. "
                         b"Range includes zero probability stress cases. Only played actions get feedback. "
+                        b"Past reply counts group public moves by type. Contexts may differ. "
+                        b"An automatic run skips previously legal stale actions if at least two remain. "
                         b"Recompute from w.c on every run. Rename compare.py to stop.\n")
             elif self.v2:
                 self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/predict.py").read_bytes().replace(b"\r\n", b"\n")
@@ -270,14 +272,14 @@ class ShellWorkspace:
             protocol = "socialexec_workspace_v3" if self.compare_forecasts else "socialexec_workspace_v2"
         if self.bind_rules:
             protocol = "socialexec_workspace_v4"
-        revision = 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first) + int(self.compare_actions)
+        revision = 7 if self.compare_actions else 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first)
         return {"protocol": protocol,
                 **({"bind_rules": True, "revision": revision,
                     "candidate_limit": 10} if self.bind_rules else {}),
                 **({"parallel_rules": True} if self.parallel_rules else {}),
                 **({"lean_rules": True} if self.lean_rules else {}),
                 **({"reuse_first": True} if self.reuse_first else {}),
-                **({"compare_actions": True} if self.compare_actions else {}),
+                **({"compare_actions": True, "reply_history": True} if self.compare_actions else {}),
                 **({"compare_forecasts": True} if self.compare_forecasts else {}),
                 **({"show_feedback": self.show_feedback, "compact_receipts": self.compact_receipts} if self.v2 else {}),
                 "max_calls": self.max_calls, "tool": self.tool,
@@ -378,7 +380,7 @@ class ShellWorkspace:
     def turn_hint(self):
         return self._hint
 
-    def dispatch(self, name: str, args: dict, *, scheduled: bool = False) -> str:
+    def dispatch(self, name: str, args: dict, *, scheduled: bool = False, final_tool: bool = False) -> str:
         """Compatible with run_private_chat_turn. Return short text to the seat."""
         if not self._inputs:
             raise RuntimeError("Call begin_turn with the current visible view first")
@@ -462,7 +464,7 @@ class ShellWorkspace:
                 if evidence is not None:
                     return evidence
             if self.bind_rules:
-                return self._rule_receipt(before, marker, scheduled)
+                return self._rule_receipt(before, marker, scheduled, final_tool=final_tool)
             notice = unified.track_check(self.files, self.audit, scheduled=scheduled)
             if marker:
                 from .feedback import register
@@ -473,7 +475,7 @@ class ShellWorkspace:
             return unified.receipt(self.audit[-1], notice, compact=self.compact_receipts)
         return legacy_receipt(self.audit[-1])
 
-    def _rule_receipt(self, before, marker, scheduled):
+    def _rule_receipt(self, before, marker, scheduled, *, final_tool=False):
         from .feedback import register
         e = self.audit[-1]
         label = ""
@@ -514,7 +516,11 @@ class ShellWorkspace:
             e["preview_clipped"] = True
             return unified.receipt({**e, "stdout":unified._excerpt(e["stdout"].strip(), 200, "out")},
                                    message, compact=self.compact_receipts)
-        return unified.receipt(e, message, compact=self.compact_receipts)
+        # With no reread available, use the standard 2k receipt for ordinary calculations.
+        full = self.compare_actions and final_tool and not scheduled
+        if full:
+            e["final_tool_preview"] = True
+        return unified.receipt(e, message, compact=self.compact_receipts and not full)
 
 
 def legacy_receipt(entry):

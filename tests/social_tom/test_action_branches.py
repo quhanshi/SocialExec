@@ -43,7 +43,7 @@ def test_isolated_opt_in_and_source_hashes(experiment, monkeypatch):
     m = experiment.build_manifest(experiment.plan(args))
     old, new = [m["shell_workspaces"][v] for v in ("socialexec_v44", "socialexec_v45")]
     assert old["revision"] == 5 and "compare_actions" not in old and "w/branches.py" not in old["library_sha256"]
-    assert new["revision"] == 6 and new["compare_actions"] and new["reuse_first"]
+    assert new["revision"] == 7 and new["compare_actions"] and new["reuse_first"] and new["reply_history"]
     assert "w/branches.py" in new["library_sha256"] and not m.get("domain_tools")
     assert {"src/socialrsi/workspace/" + x for x in ("branches.py", "shell_lib/w/branches.py",
                                                        "shell_lib/w/reuse.py")} <= m["hashes"].keys()
@@ -248,3 +248,80 @@ PY"""
     assert "0.5" in msgs[-1] and "Previous comparison" in msgs[-1]
     assert t.audit["comparison_feedback"]["probability"] == .25
     assert t.audit["forecast_feedback"]["hit"] is False
+
+
+def test_response_counts_stop_before_present_action_and_ignore_other_seat():
+    choices = [dict(action=action, responses=[["PLAY", .1, -1], ["DISCARD", .9, .3]]) for action in HANABI]
+    data = table(choices, "hanabi", {"legal_moves": HANABI})
+    moves = [dict(player="P1", move=HANABI[0]),
+             dict(player="P0", move={"action_type": "PLAY", "card_index": 4}, misfire=True),
+             dict(player="P0", move=HANABI[0]),
+             dict(player="P1", move=HANABI[0]),
+             dict(player="P0", move=HANABI[1])]
+    counts = b.history(data, "P1", moves)
+    assert counts == [{"kind": "REVEAL_RANK", "counts": {"PLAY": 1}, "n": 1, "misfires": 1}]
+    assert b.history(data, "P1", moves[:3]) == counts
+    assert b.history(dict(data, cursor=1), "P1", moves) == []
+    assert b.history(dict(data, benchmark="rhs"), "P1", moves) == []
+    assert "misfires=1" in b.render(dict(data, history=counts))
+
+
+def test_stale_filter_requires_verified_previous_action_and_current_legality():
+    choices = [*HANABI, dict(action_type="PLAY", card_index=1)]
+    rows = [dict(action=a, responses=[["DISCARD", 1, 0]]) for a in choices]
+    old = table(rows, "hanabi", {"legal_moves": choices})
+    rows[0] = dict(rows[0], responses=[])
+    e = dict(entry(), round=3, scheduled_check=True)
+    files = {b.SCRIPT: b"script"}
+    def validate(records, legal, prior=old, receipt=e):
+        raw = json.dumps(dict(round=3, version=digest(b"script"), rows=records)).encode()
+        return b.validate(raw, receipt, files, "hanabi", 5, {"legal_moves": legal}, prior=prior)
+    updated = validate(rows, choices[1:])
+    assert updated["expired"] == [HANABI[0]] and updated["unchanged"] == 2
+    assert updated["rows"] == old["rows"][1:]
+    for prior in (None, dict(old, version="older"), dict(old, cursor=5), dict(old, benchmark="ct")):
+        with pytest.raises(ValueError):
+            validate(rows, choices[1:], prior)
+    with pytest.raises(ValueError):
+        validate(rows, choices[1:], receipt=dict(e, scheduled_check=False))
+    with pytest.raises(ValueError):
+        validate(rows, choices[2:])
+    with pytest.raises(ValueError):
+        validate([dict(rows[0], action={"action_type": "INVALID"}), *rows[1:]], choices[1:])
+    with pytest.raises(ValueError):
+        validate([rows[0], dict(rows[1], responses=[["PLAY", -1, 1]]), rows[2]], choices[1:])
+
+
+def test_ct_previous_offer_becomes_incoming_and_cannot_still_get_a_reply():
+    rows = [*ROWS, dict(action={"action": "withdraw"}, responses=[["end", 1, -4]])]
+    previous = table(rows)
+    new = dict(CT, incoming_offer_for_me=OFFERS[0]["offer"], actions_elapsed=5)
+    raw = json.dumps(dict(round=3, version=digest(b"script"), rows=rows)).encode()
+    current = b.validate(raw, dict(entry(), round=3, scheduled_check=True), {b.SCRIPT: b"script"},
+                         "ct", 5, new, prior=previous)
+    assert current["expired"] == [OFFERS[0]]
+    moves = [dict(player="P0", action="propose"), dict(player="P1", action="propose"),
+             dict(player="P0", action="propose"), dict(player="P1", action="propose"),
+             dict(player="P0", action="propose")]
+    assert b.history(current, "P1", moves)[0]["counts"] == {"propose": 2}
+
+
+def test_manual_comparison_delivery_is_visible_even_without_stdout():
+    turn, agent, _ = player(["install", None, None], backend=Guest(), method=V45)
+    info = turn(1).audit["bash_summary"]
+    assert info["tool_status"] == "output_delivered" and info["task_computation_calls"] == 1
+    assert turn(2).audit["bash_summary"]["cross_turn_script_reuse"]
+
+
+def test_long_last_ordinary_receipt_changes_only_on_new_arm():
+    class Printer:
+        def run(self, command, files, inputs, lib):
+            return ShellExecResult(command, "L"*590 + "middle" + "R"*590, "", 0, False, False, 0), files
+    for arm in ("socialexec_v44", "socialexec_v45"):
+        ws = ShellWorkspace(episode="e", seat="P1", backend=Printer(), **workspace_options(arm))
+        ws.forecast_benchmark = "ct"
+        ws.begin_turn(context={"round": 1, "seat": "P1"}, history=[], events=[], public_moves=[], parameters=CT)
+        assert "middle" not in ws.dispatch("bash", {"command": "calculate"})
+        output = ws.dispatch("bash", {"command": "calculate"}, final_tool=True)
+        assert ("middle" in output) == (arm == "socialexec_v45")
+        assert len(output) <= unified.PREVIEW

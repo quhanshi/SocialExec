@@ -412,15 +412,17 @@ def summarize_bash_audit(audit_entries: list[dict[str, Any]], *, prior_written_f
         available.difference_update(changed, entry.get("deleted") or [])
         if entry.get("scheduled_check"):
             checks += 1
+            if entry.get("comparison") and entry.get("result_delivered") and "compare.py" in available:
+                reruns.add("compare.py")
             continue
         writes.update(changed)
-        if entry.get("timed_out") or entry.get("exit_code") != 0:
+        if entry.get("timed_out") or entry.get("exit_code") != 0 or entry.get("comparison_error"):
             classes.append("error_only")
             continue
         kind, scripts = _classify(entry.get("command") or "")
-        classes.append(kind)
+        classes.append("task_computation" if entry.get("comparison") else kind)
         reruns.update(scripts & available)
-        if (entry.get("stdout") or "").strip():
+        if (entry.get("stdout") or "").strip() or entry.get("comparison"):
             output = True
             delivered |= bool(entry.get("result_delivered"))
     errors = classes.count("error_only")
@@ -556,6 +558,9 @@ class SocialExecWorkspaceAgent:
             **workspace_options(method_id),
         )
         self.with_trials = self.workspace.with_trials
+        self._call_limit = self.workspace.max_calls
+        if self.workspace.compare_actions and budget_policy.max_tool_calls_per_turn is not None:
+            self._call_limit = min(self._call_limit, budget_policy.max_tool_calls_per_turn)
 
     def _dispatch_shell(
         self, name: str, args: dict[str, Any], *, phase: str,
@@ -569,7 +574,9 @@ class SocialExecWorkspaceAgent:
             started_waiting = monotonic() if permit is not None else None
             with permit if permit is not None else nullcontext():
                 wait_s = monotonic() - started_waiting if started_waiting is not None else 0.0
-                output = self.workspace.dispatch(name, args, scheduled=phase == "check")
+                final = self.workspace.compare_actions and self.workspace.calls + 1 >= self._call_limit
+                output = self.workspace.dispatch(name, args, scheduled=phase == "check",
+                                                 **({"final_tool": True} if final else {}))
         if len(self.workspace.audit) == before:
             return output, None
         entry = self.workspace.audit[before]
@@ -895,7 +902,7 @@ class SocialExecWorkspaceAgent:
             if self.direct and isinstance(args, dict) and type(args.get("submit")) is bool:
                 args = {k: v for k, v in args.items() if k != "submit"}
             out, entry = self._dispatch_shell(name, args, phase="bash")
-            rem = self.workspace.max_calls - self.workspace.calls
+            rem = self._call_limit - self.workspace.calls
             if rem <= 2:
                 out += f"\n{rem} Bash calls left this turn."
             if output_target:

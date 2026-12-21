@@ -1,4 +1,5 @@
 """V4.5. Validate private action comparisons without simulating or choosing any action."""
+from collections import Counter
 import json
 import math
 
@@ -27,8 +28,8 @@ def ready(files, audit):
 
 def instruction(benchmark, ws):
     if ready(ws.files, ws.audit):
-        return ("Your compare.py uses your own assumptions. Update via python -m w compare or rename to stop. "
-                "Use fresh evidence, check weak assumptions and submit your native action. "
+        return ("Check compare.py estimates against prior replies. Contexts can change. "
+                "Replace via python -m w compare, rename to stop, or submit your native action directly. "
                 "The separate w.test rule interface is optional.")
     choices = "/".join(map(str, feedback.TARGETS[benchmark][1]))
     detail = {
@@ -37,14 +38,14 @@ def instruction(benchmark, ws):
         "rhs": "Choices are simultaneous. Use the same opponent probabilities for both actions.",
     }[benchmark]
     return (
-        "When a response matters, compare 2-6 distinct native actions in one private Bash call. "
-        "Supply your estimates from w.c and w.moves. No file inspection needed.\n"
+        "For a comparison, use one Bash call and finish with w.branches. "
+        "Use w.c and w.moves directly. Refresh 2-6 distinct legal action dicts at each run.\n"
         "python -m w compare <<'PY'\nimport w\n"
-        "# Define actions (list of dicts) and outcomes(action) returning {reply: (probability, net_value)}.\n"
+        "# Define actions and outcomes(action) returning {reply: (probability, net_value)}.\n"
         "w.branches(actions, outcomes)\nPY\n"
         f"Replies {choices}. {detail} Probabilities sum to 1 per action. Higher value is better. "
-        "compare.py reruns on fresh data. You decide the native action. "
-        "For separate rules use python -m w with w.test({'a':f})."
+        "compare.py reruns next turn. Check your estimates against visible reply counts. "
+        "For one-off math use python - and print short rows. You decide the native action."
     )
 
 
@@ -109,7 +110,7 @@ def _row(benchmark, item, view):
                 terminal=terminal)
 
 
-def validate(raw, entry, files, benchmark, cursor, view):
+def validate(raw, entry, files, benchmark, cursor, view, *, prior=None):
     """Recompute summaries on the host from numeric data only. Never trust guest aggregates."""
     if not raw or len(raw) > 16384 or SCRIPT not in files or not unified._complete(entry):
         raise ValueError("Run a complete compare.py with one w.branches call")
@@ -120,16 +121,64 @@ def validate(raw, entry, files, benchmark, cursor, view):
         raise ValueError("Check compare.py version and turn")
     if not isinstance(obj["rows"], list) or not 2 <= len(obj["rows"]) <= LIMIT:
         raise ValueError("Compare 2-6 distinct legal actions")
-    rows = [_row(benchmark, item, view) for item in obj["rows"]]
-    if len({_key(r["action"]) for r in rows}) != len(rows):
+    if len({_key(r["action"]) for r in obj["rows"]}) != len(obj["rows"]):
         raise ValueError("Duplicate native actions")
+    # Dropping an action is safe only on an automatic rerun of the exact same program,
+    # and only if this was a validated legal action at its preceding decision.
+    previous = {}
+    if (entry.get("scheduled_check") and prior and prior["version"] == obj["version"]
+            and prior["benchmark"] == benchmark and prior["cursor"] < cursor):
+        previous = {_key(r["action"]): r for r in prior["rows"]}
+    rows, expired = [], []
+    for item in obj["rows"]:
+        key = _key(item["action"])
+        if key in previous and set(item) == {"action", "responses"}:
+            try:
+                _terminal(benchmark, item["action"], view)
+            except ValueError:
+                expired.append(item["action"])
+                continue
+        rows.append(_row(benchmark, item, view))
+    if len(rows) < 2:
+        raise ValueError("Fewer than two legal actions remain. Refresh candidates from w.c")
     distributions = {tuple(sorted((k, p) for k, p, _ in r["responses"] if p))
                      for r in rows if not r["terminal"]}
     if benchmark == "rhs" and len(distributions) != 1:
         raise ValueError("Simultaneous choices need identical opponent probabilities")
     n = sum(not r["terminal"] for r in rows)
-    return dict(benchmark=benchmark, version=obj["version"], cursor=cursor, rows=rows,
-                varies_by_action=len(distributions) > 1 if n > 1 else None)
+    table = dict(benchmark=benchmark, version=obj["version"], cursor=cursor, rows=rows,
+                 varies_by_action=len(distributions) > 1 if n > 1 else None)
+    if expired:
+        table["expired"] = expired
+    if previous:
+        table["unchanged"] = sum(previous.get(_key(r["action"]), {}).get("responses") == r["responses"]
+                                 for r in rows)
+    return table
+
+
+def history(table, seat, moves):
+    """Count immediate public responses to the same action type, at or before this decision."""
+    game = table["benchmark"]
+    if game == "rhs":  # The opposing choice is simultaneous.
+        return []
+    field = "action" if game == "ct" else "action_type"
+    kinds = {r["action"][field] for r in table["rows"] if not r["terminal"]}
+    past = moves[:table["cursor"]]
+    counts = {kind: Counter() for kind in sorted(kinds)}
+    misses = Counter()
+    for i, first in enumerate(past[:-1]):
+        if first["player"] != seat:
+            continue
+        action = first if game == "ct" else first["move"]
+        kind = action[field]
+        if kind not in counts:
+            continue
+        reply = feedback.revealed(game, past, i, seat)
+        if reply is not None and feedback._valid(game, reply):
+            counts[kind][reply] += 1
+            if game == "hanabi" and reply == "PLAY" and past[i+1].get("misfire"):
+                misses[kind] += 1
+    return [dict(kind=k, counts=dict(v), n=sum(v.values()), misfires=misses[k]) for k, v in counts.items() if v]
 
 
 def _name(action):
@@ -146,6 +195,16 @@ def render(table):
         lines.append(f"{_name(row['action'])} | {outcomes} | {row['expected']:.5g} [{row['low']:.5g},{row['high']:.5g}]")
     if table["varies_by_action"] is False and table["benchmark"] != "rhs":
         lines.append("Same reply probabilities for every nonterminal action.")
+    if table.get("expired"):
+        lines.append("No longer legal, skipped " + ", ".join(map(_name, table["expired"])))
+    if table.get("unchanged"):
+        lines.append(f"Unchanged assumptions for {table['unchanged']} repeated actions.")
+    if table.get("history"):
+        lines.append("Observed replies by prior action type (contexts may differ)")
+        for row in table["history"]:
+            counts = " ".join(f"{reply}={n}" for reply, n in row["counts"].items())
+            miss = f", misfires={row['misfires']}" if "PLAY" in row["counts"] else ""
+            lines.append(f"{row['kind']} n={row['n']} -> {counts}{miss}")
     return "\n".join(lines)
 
 
@@ -164,15 +223,21 @@ def receipt(ws, before, marker, scheduled, mixed):
         if (mixed or entry["deleted"] or set(entry["changed"]) - {SCRIPT}
                 or (scheduled and entry["changed"])):
             raise ValueError("Run compare.py separately without changing other files")
+        if scheduled:
+            entry["scheduled_check"] = True
+        prior = next((r["comparison"] for r in reversed(ws.audit[:-1]) if r["seat"] == ws.seat and
+                      r["round"] == ws.round - 1 and r.get("comparison") and r.get("result_delivered")), None)
         table = validate(marker, entry, ws.files, ws.forecast_benchmark, ws.move_count,
-                         json.loads(ws._inputs["context.json"]))
+                         json.loads(ws._inputs["context.json"]), prior=prior)
+        table["history"] = history(table, ws.seat, json.loads(ws._inputs["trials.json"])["moves"])
         message = render(table)
         if len(message) > 1230:
             raise ValueError("Shorten the comparison to fit the evidence preview")
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         ws.files = before
         entry.update(rolled_back={"changed": entry["changed"], "deleted": entry["deleted"]},
-                     changed={}, deleted=[], comparison_paused=bool(scheduled or rerun))
+                     changed={}, deleted=[], comparison_paused=bool(scheduled or rerun),
+                     comparison_error=str(exc)[:150])
         message = "Comparison rejected. " + str(exc)[:150]
         if entry["comparison_paused"]:
             message += " Paused. Repair via python -m w compare."

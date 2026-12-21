@@ -4,7 +4,7 @@
 
 [计划](PLAN.md) · [四个窗口](windows.csv) · [CT 逐手](b32/turns.csv) · [Hanabi 逐手](d06/turns.csv) · [六个候选](d06/comparisons.csv)
 
-V4.5 修订号 6 增加 `python -m w compare`。模型负责提出候选动作以及各回应的概率与净收益。工作区检查动作与分布，计算均值和范围，只对最终提交的匹配行记录反馈。沿用 V4.4 的 Bash、命名规则与预算。未预装任何程序。两个工作区各重新采样，V4.4 起始提示按哈希核对与相应历史批次相同。
+V4.5 修订号 6（本地提交 `5fd876e`）增加 `python -m w compare`。模型负责提出候选动作以及各回应的概率与净收益。工作区检查动作与分布，计算均值和范围，只对最终提交的匹配行记录反馈。沿用 V4.4 的 Bash、命名规则与预算。未预装任何程序。两个工作区各重新采样，V4.4 起始提示按哈希核对与相应历史批次相同。
 
 | 窗口 | 版本 | 原生结果 | 模型请求 | 工具执行 | 总 token | 缓存输入 | 输出 | 耗时（秒） |
 |---|---|---|---:|---:|---:|---:|---:|---:|
@@ -34,7 +34,7 @@ V4.5 对 6 个动作提供了不同的回应分布，选中模型估值最高的
 ```powershell
 python -m reports.SocialExec_20261220.p43.audit
 python -m reports.SocialExec_20261220.p43.diagnose
-python -m pytest -q reports/SocialExec_20261220/p43/test_reports.py
+python -m pytest -q reports/SocialExec_20261220/p43/test_p43.py
 ```
 
 前两条需要本地 `runs/prefix/socialexec_branches_p43_*`、原生历史和 HLE 镜像。冻结版源码按各自清单保存在对应的 `source/` 下。最后一条只读已发布的结果表。
