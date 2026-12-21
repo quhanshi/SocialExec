@@ -13,8 +13,8 @@ from socialrsi.adapters.benchmarks.craft.upstream import load_upstream_modules
 from socialrsi.agents.social_tom.methods import extract_json_object
 from socialrsi.core.models import Action, Event, SeatView
 
-PROTOCOL_MAIN = "craft_all3_fixed_perm_v1"
-PROTOCOL_UPSTREAM_RESAMPLE = "craft_upstream_resample_v1"
+PROTOCOL_MAIN = "craft_all3_fixed_perm_v3"
+PROTOCOL_UPSTREAM_RESAMPLE = "craft_upstream_resample_v3"
 MAX_ROUNDS = 20
 DIRECTORS = ("D1", "D2", "D3")
 
@@ -66,19 +66,22 @@ def _parse_builder_move_text(text: str) -> dict[str, Any]:
     s = (text or "").strip().strip("[]")
     if s.upper().startswith("CLARIFY:"):
         return {"action": "clarify", "clarification": s.split(":", 1)[1].strip()}
-    if s.upper().startswith("PLACE:"):
-        parts = s.split(":", 6)
-        if len(parts) >= 7 and parts[5].upper() == "CONFIRM":
-            return {"action": "place", "block": parts[1].strip(), "position": parts[2].strip(), "layer": int(parts[3]), "span_to": parts[4].strip(), "confirmation": parts[6].strip()}
-        if len(parts) >= 6 and parts[4].upper() == "CONFIRM":
-            return {"action": "place", "block": parts[1].strip(), "position": parts[2].strip(), "layer": int(parts[3]), "span_to": None, "confirmation": parts[5].strip()}
-    if s.upper().startswith("REMOVE:"):
-        parts = s.split(":", 5)
-        if len(parts) >= 6 and parts[4].upper() == "CONFIRM":
-            return {"action": "remove", "position": parts[1].strip(), "layer": int(parts[2]), "span_to": parts[3].strip(), "confirmation": parts[5].strip()}
-        parts5 = s.split(":", 4)
-        if len(parts5) >= 5 and parts5[3].upper() == "CONFIRM":
-            return {"action": "remove", "position": parts5[1].strip(), "layer": int(parts5[2]), "span_to": None, "confirmation": parts5[4].strip()}
+    if s.upper().startswith(("PLACE:", "REMOVE:")):
+        # Split only once. A natural-language confirmation can contain colons.
+        fields, reason = re.split(r":CONFIRM:", s, maxsplit=1, flags=re.IGNORECASE)
+        parts = [p.strip() for p in fields.split(":")]
+        kind = parts.pop(0).lower()
+        block = parts.pop(0) if kind == "place" else None
+        position, layer, *span = parts
+        if len(span) == 2 and span[0].lower() == "span_to":
+            span = span[1:]
+        if len(span) > 1 or (span and span[0].lower() in ("", "span_to")):
+            raise ValueError("Expected one span endpoint")
+        move = {"action": kind, "position": position, "layer": int(layer),
+                "span_to": span[0] if span else None, "confirmation": reason.strip()}
+        if block is not None:
+            move["block"] = block
+        return move
     obj = extract_json_object(text)
     if obj and obj.get("action") == "clarify" and isinstance(obj.get("clarification"), str):
         return {"action": "clarify", "clarification": obj["clarification"]}
@@ -260,7 +263,8 @@ class CraftAdapter:
         view = self.seat_view(state, "Builder")
         return {
             "oracle_candidates": view.extra_visible["oracle_moves"],
-            "formats": ["PLACE:block:pos:layer:CONFIRM:reason", "PLACE:block:pos:layer:span_to:CONFIRM:reason", "REMOVE:pos:layer:CONFIRM:reason", "CLARIFY:question"],
+            "formats": ["PLACE:block:pos:layer:CONFIRM:reason", "PLACE:block:pos:layer:end:CONFIRM:reason",
+                        "REMOVE:pos:layer:CONFIRM:reason", "REMOVE:pos:layer:end:CONFIRM:reason", "CLARIFY:question"],
         }
 
     def render_turn_prompt(self, state: CraftEpisodeState, seat_name: str) -> tuple[str, list[dict[str, str]]]:
@@ -295,8 +299,9 @@ class CraftAdapter:
             f"CANDIDATE MOVES (up to 5 valid candidates):\n{oracle_str}\n\n"
             f"DIRECTOR DISCUSSION (Round {ex['round_no']}):\n{ex['current_round_discussion']}\n\n"
             "Output format (exact single line):\n"
-            "PLACE:block:position:layer:CONFIRM:reason  OR  PLACE:block:position:layer:span_to:CONFIRM:reason  "
-            "OR  REMOVE:position:layer:CONFIRM:reason  OR  CLARIFY:question"
+            "PLACE:block:position:layer:CONFIRM:reason  OR  REMOVE:position:layer:CONFIRM:reason  OR  CLARIFY:question\n"
+            "Copy the block code exactly. For a spanning move insert the second (x,y) just before :CONFIRM:, "
+            "without a field name."
         )
         return system, [{"role": "user", "content": user}]
 
@@ -308,6 +313,12 @@ class CraftAdapter:
                 msg = _parse_director_message_text(raw_text)
                 return Action(kind="message", seat=seat_name, name="director_message", payload={"message": msg}), None, "ok"
             mv = _parse_builder_move_text(raw_text)
+            # Upstream validates normalized coordinates but executes the original
+            # strings as board keys. Normalize whitespace before either step.
+            for key in ("position", "span_to"):
+                coord = mv.get(key)
+                if isinstance(coord, str) and re.fullmatch(r"\s*\(\s*[0-2]\s*,\s*[0-2]\s*\)\s*", coord):
+                    mv[key] = re.sub(r"\s+", "", coord)
             return Action(kind="craft_build", seat="Builder", name=str(mv["action"]).lower(), payload=mv), None, "ok"
         except Exception as exc:
             return None, str(exc), "schema_error"

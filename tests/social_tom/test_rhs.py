@@ -12,8 +12,34 @@ from socialrsi.adapters.benchmarks.rhs import (
     score_fixed_history_probe,
     tomsup_env_ready,
 )
-from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import TOMSUP_PYTHON
+from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import TOMSUP_PYTHON, _worker_environment
 from socialrsi.core.models import Action
+
+
+def test_tomsup_limit_only_changes_child_processes(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+
+    from socialrsi.adapters.benchmarks.rhs import tomsup_bridge as bridge
+
+    python = tmp_path / "tom-python"
+    python.touch()
+    monkeypatch.setattr(bridge, "TOMSUP_PYTHON", python)
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "24")
+    monkeypatch.setenv("RHS_PARENT_SETTING", "preserved")
+    calls = []
+
+    def capture(*args, **kwargs):
+        calls.append(kwargs["env"])
+        return SimpleNamespace(returncode=0, stdout="1.4.1")
+
+    monkeypatch.setattr(bridge, "subprocess", SimpleNamespace(run=capture, Popen=capture, PIPE=-1))
+    assert bridge.tomsup_env_ready() == (True, "1.4.1")
+    bridge.TomSupSession(python_path=python).start()
+    assert len(calls) == 2 and os.environ["OPENBLAS_NUM_THREADS"] == "24"
+    for child in calls:
+        assert child["RHS_PARENT_SETTING"] == "preserved"
+        assert all(child[k] == "1" for k in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"))
 
 
 def test_rhs_tomsup_env_ready_and_disjoint_splits() -> None:
@@ -80,7 +106,10 @@ for my_act in {seq}:
     prev_eval = my_act
 print(json.dumps(out))
 """
-    raw = subprocess.check_output([str(TOMSUP_PYTHON), "-X", "utf8", "-c", script], text=True, timeout=15)
+    # The independent parity process imports the full TomSup stack. Give it
+    # the worker's thread settings and the same cold-start limit as preflight.
+    raw = subprocess.check_output([str(TOMSUP_PYTHON), "-X", "utf8", "-c", script],
+                                  text=True, env=_worker_environment(), timeout=60)
     expected = json.loads(raw.strip())
 
     adapter = RepeatedHideSeekAdapter()

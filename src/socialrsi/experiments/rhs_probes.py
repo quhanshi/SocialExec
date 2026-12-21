@@ -8,8 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from socialrsi.adapters.benchmarks.rhs import RepeatedHideSeekAdapter, score_fixed_history_probe
-from socialrsi.adapters.models.config import resolve_role_credentials
-from socialrsi.adapters.models.tool_chat import ToolChat
 from socialrsi.agents.social_tom import FOUR_METHODS, build_social_tom_agent
 from socialrsi.agents.social_tom.methods import extract_json_object
 from socialrsi.analysis.loader import load_episode_report, load_manifest
@@ -17,11 +15,10 @@ from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
 from socialrsi.core.models import Action
 from socialrsi.experiments.resources import ROOT
 from socialrsi.experiments.social_tom_suite import (
-    build_counterbalanced_episodes, build_frozen_manifest, load_gateway_credentials_checked,
+    ToolChat, build_counterbalanced_episodes, build_frozen_manifest, load_gateway_credentials_checked,
 )
 from socialrsi.runtime.accounting import load_prices
 from socialrsi.runtime.billing import load_billing
-from socialrsi.runtime.controller import execute_batch
 
 
 class ProbabilityProbe(RepeatedHideSeekAdapter):
@@ -131,11 +128,13 @@ def run_live_probes(args):
             raise RuntimeError("Missing SocialExec Docker image")
 
     def worker(task, scheduler):
-        _, creds = resolve_role_credentials(task.model, ROOT)
-        with ToolChat(creds) as chat:
+        with ToolChat(by_model[task.model]) as chat:
             return evaluate_probe(task, chat, scheduler.docker_semaphore)
 
     default, profiles = load_gateway_credentials_checked(episodes)
+    by_model = {c.model: c for c in profiles}
+    from socialrsi.runtime.controller import execute_batch
+
     batch = execute_batch(
         tasks=episodes, run_dir=out, frozen=manifest, prepare=prepare, worker=worker,
         prices=load_prices(ROOT), billing_provider=load_billing(ROOT, default, evaluated_credentials=tuple(profiles)),

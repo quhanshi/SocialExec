@@ -5,11 +5,15 @@ from typing import Any
 
 from socialrsi.agents.social_tom.methods import (
     METHOD_TEXT_BASE,
+    FORECAST_CUE,
+    FORECAST_METHODS,
+    TEXT_VARIANTS,
+    RESPONSE_CUE,
     SOCIAL_TOM_BUDGET_POLICY,
     TurnBudgetMeter,
     method_alias,
 )
-from socialrsi.agents.social_tom.turn_utils import TurnDecisionResult, parse_with_uniform_repair
+from socialrsi.agents.social_tom.turn_utils import PrivateForecast, TurnDecisionResult, parse_with_uniform_repair
 from socialrsi.core.models import BudgetPolicy
 
 
@@ -25,7 +29,10 @@ class TextBaseAgent:
         model: str,
         reasoning_effort: str = "low",
         budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY,
+        method_id: str = METHOD_TEXT_BASE,
     ) -> None:
+        self.method_id = method_id
+        self.forecast = PrivateForecast() if method_id in FORECAST_METHODS else None
         self.call_model = call_model
         self.model = model
         self.reasoning_effort = reasoning_effort
@@ -42,6 +49,11 @@ class TextBaseAgent:
     ) -> TurnDecisionResult:
         meter = TurnBudgetMeter(policy=self.budget_policy)
         system, messages = adapter.render_turn_prompt(state, seat_name)
+        if self.method_id in TEXT_VARIANTS:
+            system += "\n\n" + RESPONSE_CUE
+        if self.forecast:
+            system += "\n\n" + FORECAST_CUE
+            messages = self.forecast.begin(messages, seat_name)
         tag = f"{tag_prefix}/t{turn_idx}_text"
         max_tok = meter.next_max_tokens(system, messages)
         if max_tok is None:
@@ -57,7 +69,8 @@ class TextBaseAgent:
             _role="evaluated",
             tag=tag,
         )
-        meter.record_response(stage="text_action", raw_resp=resp, is_auxiliary=False, tag=tag)
+        record = meter.record_response(stage="text_action", raw_resp=resp, is_auxiliary=False, tag=tag)
+        record.update(requested_effort=self.reasoning_effort, requested_max_tokens=max_tok)
         initial_text = str(resp.get("text") or "")
         action, final_text, err, cat, repaired, used_fb = parse_with_uniform_repair(
             adapter=adapter,
@@ -71,6 +84,7 @@ class TextBaseAgent:
             reasoning_effort=self.reasoning_effort,
             meter=meter,
             tag_prefix=f"{tag_prefix}/t{turn_idx}",
+            forecast=self.forecast,
         )
         return TurnDecisionResult(
             method_id=self.method_id,
@@ -86,6 +100,7 @@ class TextBaseAgent:
             budget=meter.as_budget_dict(),
             call_records=meter.call_records,
             audit={
+                **(self.forecast.audit(meter.model_calls) if self.forecast else {}),
                 "explicit_judgment": "unknown",
                 "proposed_action": action.payload if action else None,
                 "submitted_action": {"name": action.name, "payload": action.payload} if action else None,

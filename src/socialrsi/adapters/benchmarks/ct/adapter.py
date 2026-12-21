@@ -10,7 +10,7 @@ from socialrsi.adapters.benchmarks.ct.upstream import COLOR_NAMES, GOAL_COORDS, 
 from socialrsi.agents.social_tom.methods import extract_json_object
 from socialrsi.core.models import Action, Event, SeatView
 
-PROTOCOL_VERSION = "ct_upstream_100turns_v1"
+PROTOCOL_VERSION = "ct_upstream_100turns_v2"
 MAX_ACTIONS = 100
 SEAT_NAMES = ("P0", "P1")
 
@@ -219,9 +219,14 @@ class ColoredTrailsAdapter:
 
         system = (
             "You are playing Colored Trails (5x5 board, 5 chip colors: White, Black, Magenta, Gray, Yellow). "
-            "You start at (2,2) (leaving start is free; stepping onto any other tile including your goal costs 1 chip of its color). "
-            "Utility = +100 per Manhattan step closer to goal, +500 if reaching goal, +50 per unused chip. "
+            "Start at (row 2, column 2), zero-based. Move one square orthogonally, paying one chip "
+            "of the entered color, including the goal. You may stop anywhere. Use the best reachable "
+            "utility (+100 per net Manhattan step closer, +500 at goal, +50 per unused chip). "
+            "Maximize your final utility minus initial utility and negotiation costs. "
             f"Each negotiation action costs -1 utility to BOTH players (max {MAX_ACTIONS} alternating actions). "
+            "Proposing your initial holdings means withdrawal, checked first. Matching the current "
+            "incoming holdings means acceptance. A counteroffer replaces the prior offer. "
+            "Withdrawal or timeout leaves both players with their initial chips. "
             "Respond with STRICT JSON only."
         )
         user = (
@@ -483,6 +488,13 @@ class ColoredTrailsAdapter:
                 "incoming_offer_for_me": ex["incoming_offer_for_me"],
                 "can_accept": ex["can_accept"],
                 "actions_elapsed": ex["actions_elapsed"],
+                "max_actions": MAX_ACTIONS,
+                "rules": {
+                    "start": [2, 2], "orthogonal_moves_only": True, "pay_entered_color": True,
+                    "net_step_points": 100, "goal_bonus": 500, "unused_chip_points": 50,
+                    "action_cost": 1, "offer_resolution_order": ["initial_withdraw", "incoming_accept", "counter"],
+                    "no_deal_keeps_initial": True,
+                },
             },
         }
 

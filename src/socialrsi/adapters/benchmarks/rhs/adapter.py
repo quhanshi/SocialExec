@@ -309,6 +309,9 @@ class RepeatedHideSeekAdapter:
     def feedback_cursor(self, state: RHSEpisodeState) -> int:
         return len(state.history)
 
+    def workspace_moves(self, state: RHSEpisodeState, seat_name: str) -> list[dict[str, Any]]:
+        return self.seat_view(state, seat_name).extra_visible["history"]
+
     def h_prediction_schema(self, state: Any = None) -> dict[str, Any]:
         return {
             "default_target_actor": "opponent",

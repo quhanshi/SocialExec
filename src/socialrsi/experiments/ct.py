@@ -26,6 +26,9 @@ from socialrsi.experiments.social_tom_suite import (
     preview_plan,
     run_live_or_offline_batch,
     scripted_workspace_probe,
+    scripted_policy_probe,
+    scripted_domain_probe,
+    selected_items,
 )
 
 EXPERIMENT_ID = "workspace/ct"
@@ -63,6 +66,7 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
         build_frozen_splits(DEFAULT_SPLITS_PATH)
     boards = list(load_ct_boards(split=split))
     limit = getattr(args, "limit", None)
+    boards = selected_items(boards, getattr(args, "items", None), limit, lambda b: b.board_id)
     if limit is not None:
         if limit < 1 or limit > len(boards):
             raise ValueError(f"--limit must be between 1 and {len(boards)} for split {split!r}")
@@ -192,16 +196,42 @@ def make_scripted_ct_model() -> Any:
             }
 
         if tools and "_bash" in t:
+            if any(tool["name"] == "policy" for tool in tools):
+                return scripted_policy_probe(usage, """if c['can_accept']:
+    return {'action': 'accept'}
+offer = [n // 2 for n in c['total_chip_pool']]
+return {'action': 'propose', 'offer': offer}""")
             base_key = t.rsplit("_bash", 1)[0]
             step = bash_state.get(base_key, 0)
             if step == 0 and not any(m.get("role") == "assistant" for m in messages):
                 bash_state[base_key] = 1
-                cmd = scripted_workspace_probe(system)
+                if any(tool["name"] == "domain" for tool in tools):
+                    return scripted_domain_probe(usage, tools)
+                if "submit" in tools[0]["input_schema"]["properties"]:
+                    # Exercise the one-call path with a decision computed in the guest.
+                    cmd = """if [ ! -f check.py ]; then
+cat >check.py <<'PY'
+import json
+from w.game import c
+offer = [n // 2 for n in c['total_chip_pool']]
+if c['can_accept']:
+    action = {'action': 'accept'}
+elif offer == c['own_initial_chips']:
+    action = {'action': 'withdraw'}
+else:
+    action = {'action': 'propose', 'offer': offer}
+print(json.dumps(action))
+PY
+fi
+python check.py"""
+                    args = {"command": cmd, "submit": True}
+                else:
+                    args = {"command": scripted_workspace_probe(system)}
                 return {
                     "text": "",
                     "usage": usage,
                     "cost_usd": 0.0,
-                    "tool_calls": [{"id": f"call_{step}", "name": "bash", "input": {"command": cmd}}],
+                    "tool_calls": [{"id": f"call_{step}", "name": "bash", "input": args}],
                     "finish_reason": "tool_calls",
                 }
 
@@ -244,6 +274,7 @@ def smoke(args: Any) -> dict[str, Any]:
     run_dir = Path(getattr(args, "run_dir", None) or (DEFAULT_SMOKE_DIR))
     smoke_args = argparse.Namespace(
         split=getattr(args, "split", "smoke"),
+        items=getattr(args, "items", None),
         limit=getattr(args, "limit", None),
         opponents=getattr(args, "opponents", None) or ["ToM0"],
         seats=getattr(args, "seats", None) or ["P0", "P1"],
@@ -280,6 +311,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c = sub.add_parser(name, help=f"{name.capitalize()} CT benchmark")
         c.add_argument("--split", choices=("smoke", "offline_dev", "screen", "holdout"), default="screen" if name != "smoke" else "smoke")
         c.add_argument("--limit", type=int, default=None)
+        c.add_argument("--items", nargs="+", help="Exact board IDs within this split for diagnostics")
         c.add_argument("--opponents", nargs="+", choices=ALL_OPPONENTS, default=None)
         c.add_argument("--seats", nargs="+", choices=SEATS, default=None)
         c.add_argument("--repeats", nargs="+", type=int, default=[0])

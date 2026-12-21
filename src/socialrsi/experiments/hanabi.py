@@ -9,6 +9,7 @@ from typing import Any
 
 from socialrsi.adapters.benchmarks.hanabi import (
     HLE_DOCKER_IMAGE,
+    PARTNER_POOLS,
     PARTNERS,
     PROTOCOL_VERSION,
     UPSTREAM_COMMIT,
@@ -29,12 +30,16 @@ from socialrsi.experiments.social_tom_suite import (
     preview_plan,
     run_live_or_offline_batch,
     scripted_workspace_probe,
+    scripted_policy_probe,
+    scripted_domain_probe,
+    selected_items,
 )
 
 EXPERIMENT_ID = "workspace/hanabi"
 DEFAULT_RUNS_ROOT = ROOT / "runs" / "hanabi"
-DEFAULT_SMOKE_DIR = ROOT / "runs" / "offline_verify" / "hanabi_smoke"
-SCREEN_PARTNERS = ("hle_simple", "conservative_safe")
+DEFAULT_SMOKE_DIR = ROOT / "runs" / "offline_verify" / "hanabi_smoke_rules_v1"
+SCREEN_PARTNERS = PARTNER_POOLS["screen"]
+RULE_SOURCES = DEFAULT_SPLITS_PATH.with_name("UPSTREAM.json")
 ALL_PARTNERS = tuple(PARTNERS.keys())
 SEATS = ("P0", "P1")
 
@@ -62,12 +67,19 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
         build_frozen_splits(DEFAULT_SPLITS_PATH)
     decks = list(load_hanabi_decks(split=split))
     limit = getattr(args, "limit", None)
+    decks = selected_items(decks, getattr(args, "items", None), limit, lambda d: d.deck_id)
     if limit is not None:
         if limit < 1 or limit > len(decks):
             raise ValueError(f"--limit must be between 1 and {len(decks)} for split {split!r}")
         decks = decks[:limit]
 
-    partners = tuple(getattr(args, "partners", None) or SCREEN_PARTNERS)
+    pool = getattr(args, "partner_pool", None)
+    explicit = getattr(args, "partners", None)
+    if pool and explicit:
+        raise ValueError("Select either --partner-pool or --partners")
+    partners = tuple(explicit or PARTNER_POOLS[pool or split])
+    if len(set(partners)) != len(partners):
+        raise ValueError("Duplicate Hanabi partners")
     for p in partners:
         if p not in ALL_PARTNERS:
             raise ValueError(f"Unsupported Hanabi partner {p!r}")
@@ -106,12 +118,16 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
 
 def build_manifest(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
     adapter = HanabiAdapter()
+    selected = list(dict.fromkeys(ep.other_roles for ep in episodes))
+    pool = next((p for p, names in PARTNER_POOLS.items() if tuple(selected) == names), "custom")
     source_files = [
         Path(__file__),
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "adapter.py",
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "hle_bridge.py",
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "partners.py",
+        ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "rule_partners.py",
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "splits.py",
+        RULE_SOURCES,
         DEFAULT_SPLITS_PATH,
     ]
     return build_frozen_manifest(
@@ -125,6 +141,12 @@ def build_manifest(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
             "hle_docker_image_id": hle_image_id(HLE_DOCKER_IMAGE),
         },
         episodes=episodes,
+        extra_meta={
+            "partner_pool_version": "hanabi_rules_v1",
+            "partner_pool": pool,
+            "partners": selected,
+            "rule_partners": json.loads(RULE_SOURCES.read_bytes())["rule_partners"],
+        },
         source_files=source_files,
         h_prediction_schema=adapter.h_prediction_schema(),
     )
@@ -222,15 +244,34 @@ def make_scripted_hanabi_model() -> Any:
                 "finish_reason": "stop",
             }
         if tools and "_bash" in t:
+            if any(tool["name"] == "policy" for tool in tools):
+                return scripted_policy_probe(usage, """order = ['REVEAL_COLOR', 'REVEAL_RANK', 'DISCARD', 'PLAY']
+return min(c['legal_moves'], key=lambda m: order.index(m['action_type']))""")
             base_key = t.rsplit("_bash", 1)[0]
             if bash_state.get(base_key, 0) == 0 and not any(m.get("role") == "assistant" for m in messages):
                 bash_state[base_key] = 1
-                cmd = scripted_workspace_probe(system)
+                if any(tool["name"] == "domain" for tool in tools):
+                    return scripted_domain_probe(usage, tools)
+                if "submit" in tools[0]["input_schema"]["properties"]:
+                    # Same deterministic choice as _pick_legal, computed in the
+                    # guest from fresh visible data. Scripted smoke only.
+                    cmd = """if [ ! -f check.py ]; then
+cat > check.py <<'PY'
+import json
+from w.game import c
+order = ['REVEAL_COLOR', 'REVEAL_RANK', 'DISCARD', 'PLAY']
+print(json.dumps(min(c['legal_moves'], key=lambda m: order.index(m['action_type']))))
+PY
+fi
+python check.py"""
+                    args = {"command": cmd, "submit": True}
+                else:
+                    args = {"command": scripted_workspace_probe(system)}
                 return {
                     "text": "",
                     "usage": usage,
                     "cost_usd": 0.0,
-                    "tool_calls": [{"id": "call_h0", "name": "bash", "input": {"command": cmd}}],
+                    "tool_calls": [{"id": "call_h0", "name": "bash", "input": args}],
                     "finish_reason": "tool_calls",
                 }
         mv = _pick_legal(messages)
@@ -243,8 +284,10 @@ def smoke(args: Any) -> dict[str, Any]:
     run_dir = Path(getattr(args, "run_dir", None) or (DEFAULT_SMOKE_DIR))
     smoke_args = argparse.Namespace(
         split=getattr(args, "split", "smoke"),
+        items=getattr(args, "items", None),
         limit=getattr(args, "limit", None),
-        partners=getattr(args, "partners", None) or ["hle_simple"],
+        partners=getattr(args, "partners", None),
+        partner_pool=getattr(args, "partner_pool", None),
         seats=getattr(args, "seats", None) or ["P0", "P1"],
         repeats=[0],
         arms=getattr(args, "arms", None) or list(HANABI_FIVE_METHODS),
@@ -278,7 +321,11 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c = sub.add_parser(name, help=f"{name.capitalize()} Hanabi benchmark")
         c.add_argument("--split", choices=("smoke", "offline_dev", "screen", "holdout"), default="screen" if name != "smoke" else "smoke")
         c.add_argument("--limit", type=int, default=None)
-        c.add_argument("--partners", nargs="+", choices=ALL_PARTNERS, default=None)
+        c.add_argument("--items", nargs="+", help="Exact deck IDs within this split for diagnostics")
+        selection = c.add_mutually_exclusive_group()
+        selection.add_argument("--partners", nargs="+", choices=ALL_PARTNERS, help="Explicit partner list")
+        selection.add_argument("--partner-pool", choices=tuple(PARTNER_POOLS),
+                               help="Defaults to the deck split. Select stress only for diagnostics.")
         c.add_argument("--seats", nargs="+", choices=SEATS, default=None)
         c.add_argument("--repeats", nargs="+", type=int, default=[0])
         c.add_argument("--arms", nargs="+", default=None)
@@ -314,7 +361,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if cmd == "preview":
         episodes = plan(args, run_mode="screen_live")
         manifest = build_manifest(episodes)
-        return preview_plan(
+        preview = preview_plan(
             manifest=manifest,
             episodes=episodes,
             est_calls_per_turn={
@@ -328,6 +375,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             availability={"ready": bool(hle_image_id()), "missing": [] if hle_image_id() else [HLE_DOCKER_IMAGE]},
             export_manifest=args.export_manifest,
         )
+        return {**preview, **manifest["extra"]}
     if cmd == "smoke":
         return smoke(args)
     if cmd == "run":

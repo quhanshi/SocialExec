@@ -345,6 +345,10 @@ class RuntimeMonitor:
                 role="",
                 requests=0,
                 tokens=0,
+                input_tokens=0,
+                reasoning_tokens=0,
+                missing_prices=0,
+                decision=None,
                 cost=0.0,
                 stack=[],
                 recent=deque(),
@@ -366,7 +370,12 @@ class RuntimeMonitor:
         with self.lock:
             s = self._state(key, now)
             s["last"] = now
-            if event == "request_start":
+            if event == "decision_start":
+                s["decision"] = dict(turn_idx=data["turn_idx"], round_no=data["round_no"],
+                                     requests=0, input_tokens=0, output_tokens=0)
+            elif event == "decision_end":
+                s["decision"] = None
+            elif event == "request_start":
                 s["role"] = data.get("role", "")
                 s["request_start"] = now
                 self._set_phase(s, "WAIT_CHUNK" if data.get("streaming") else "WAIT_REPLY")
@@ -383,6 +392,15 @@ class RuntimeMonitor:
                     self.completed_rates.append((now, tokens, latency))
                 s["requests"] += 1
                 s["tokens"] += tokens
+                usage = row.get("usage") or {}
+                inputs = usage.get("input_tokens") or 0
+                s["input_tokens"] += inputs
+                s["reasoning_tokens"] += usage.get("reasoning_tokens") or 0
+                s["missing_prices"] += int(row.get("cost_usd") is None)
+                if s["decision"] is not None:
+                    s["decision"]["requests"] += 1
+                    s["decision"]["input_tokens"] += inputs
+                    s["decision"]["output_tokens"] += tokens
                 s["cost"] += row.get("cost_usd") or 0
                 self._set_phase(s, "BACKOFF" if row.get("status_code") in (429, 503, 529) else "WORK")
                 s["recent"].append((now, tokens))
@@ -470,7 +488,10 @@ class RuntimeMonitor:
         now = time.monotonic()
         with self.lock:
             return {
-                key: {k: s[k] for k in ("phase", "role", "requests", "tokens", "cost")}
+                key: {k: s[k] for k in ("phase", "role", "requests", "tokens", "input_tokens", "reasoning_tokens")}
+                | {"output_tokens": s["tokens"], "cost": None if s["missing_prices"] else s["cost"],
+                   "accounted_usd": s["cost"], "unpriced_requests": s["missing_prices"]}
+                | ({"decision": dict(s["decision"])} if s["decision"] is not None else {})
                 | {"idle_s": round(now - s["last"], 1), "elapsed_s": round(now - s["start"], 1)}
                 for key in keys
                 for s in [self._state(key, now)]

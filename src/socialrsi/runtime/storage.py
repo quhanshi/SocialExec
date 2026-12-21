@@ -44,6 +44,17 @@ def _retry_transient_io(
     raise RuntimeError("Unreachable")
 
 
+class ResultWriteError(RuntimeError):
+    """A paid worker must not be retried when its result may already be durable."""
+    nonretryable = True
+    reason = "result_write_failed"
+
+
+class CheckpointWriteError(ResultWriteError):
+    """Interrupted work cannot be saved for reuse."""
+    reason = "checkpoint_save_failed"
+
+
 def append_jsonl_atomic(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(record, ensure_ascii=False, default=str) + "\n"

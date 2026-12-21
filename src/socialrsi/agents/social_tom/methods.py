@@ -1,4 +1,4 @@
-"""Method registry, persistent IDs, unified budgets, and adaptation notes for 5 Social-ToM arms."""
+"""Method registry, persistent IDs, unified budgets, and adaptation notes for Social-ToM."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -13,10 +13,80 @@ METHOD_TEXT_BASE = "text_base"
 METHOD_TOM_GUIDE = "tom_guide_adapted"
 METHOD_HYPOTHETICAL_MINDS = "hypothetical_minds_adapted"
 METHOD_SOCIALEXEC_BASH = "socialexec_bash_w"
+METHOD_SOCIALEXEC = "socialexec"
+METHOD_DOMAIN_TOOLS = "domain_tools"
+METHOD_SOCIALEXEC_DOMAIN = "socialexec_domain"
+SOCIALEXEC_CONTROLS = (METHOD_TEXT_BASE, METHOD_DOMAIN_TOOLS, METHOD_SOCIALEXEC, METHOD_SOCIALEXEC_DOMAIN)
+METHOD_SOCIALEXEC_V2 = "socialexec_v2"
+METHOD_SOCIALEXEC_V2_DOMAIN = "socialexec_v2_domain"
+V2_OPTIONS = {
+    METHOD_SOCIALEXEC_V2: dict(show_feedback=True, compact_receipts=True),
+    METHOD_SOCIALEXEC_V2_DOMAIN: dict(show_feedback=True, compact_receipts=True),
+    "socialexec_v2_feedback": dict(show_feedback=True, compact_receipts=False),
+    "socialexec_v2_compact": dict(show_feedback=False, compact_receipts=True),
+}
+METHOD_SOCIALEXEC_V3 = "socialexec_v3"
+METHOD_SOCIALEXEC_V3_DOMAIN = "socialexec_v3_domain"
+METHOD_SOCIALEXEC_V4 = "socialexec_v4"
+METHOD_SOCIALEXEC_V4_DOMAIN = "socialexec_v4_domain"
+METHOD_SOCIALEXEC_V42 = "socialexec_v42"
+METHOD_SOCIALEXEC_V43 = "socialexec_v43"
+METHOD_SOCIALEXEC_V44 = "socialexec_v44"
+LEAN_METHODS = (METHOD_SOCIALEXEC_V43, METHOD_SOCIALEXEC_V44)
+PARALLEL_METHODS = (METHOD_SOCIALEXEC_V42, *LEAN_METHODS)
+V4_METHODS = (METHOD_SOCIALEXEC_V4, METHOD_SOCIALEXEC_V4_DOMAIN, *PARALLEL_METHODS)
+FEEDBACK_OPTIONS = {
+    **V2_OPTIONS,
+    METHOD_SOCIALEXEC_V3: dict(show_feedback=True, compact_receipts=True, compare_forecasts=True),
+    METHOD_SOCIALEXEC_V3_DOMAIN: dict(show_feedback=True, compact_receipts=True, compare_forecasts=True),
+    **{m: dict(show_feedback=True, compact_receipts=True, compare_forecasts=True, bind_rules=True,
+               **({"parallel_rules": True} if m in PARALLEL_METHODS else {}),
+               **({"lean_rules": True} if m in LEAN_METHODS else {}),
+               **({"reuse_first": True} if m == METHOD_SOCIALEXEC_V44 else {}))
+       for m in V4_METHODS},
+}
+DOMAIN_METHODS = (METHOD_DOMAIN_TOOLS, METHOD_SOCIALEXEC_DOMAIN, METHOD_SOCIALEXEC_V2_DOMAIN,
+                  METHOD_SOCIALEXEC_V3_DOMAIN, METHOD_SOCIALEXEC_V4_DOMAIN)
+UNIFIED_METHODS = (METHOD_SOCIALEXEC, METHOD_SOCIALEXEC_DOMAIN, *FEEDBACK_OPTIONS)
+METHOD_COMPACT = "socialexec_compact"
+METHOD_WORK_STATE = "socialexec_work_state"
+METHOD_RESPONSE_TEXT = "response_text"
+METHOD_RESPONSE = "socialexec_response"
+METHOD_POLICY = "socialexec_policy"
+METHOD_TRIALS = "socialexec_trials"
+METHOD_TRIAL_POLICY = "socialexec_trial_policy"
+METHOD_REVIEW = "socialexec_review_policy"
+REVIEW_INTERVAL = 8
+METHOD_FORECAST_TEXT = "forecast_text"
+METHOD_FORECAST_POLICY = "socialexec_forecast_policy"
+FORECAST_METHODS = (METHOD_FORECAST_TEXT, METHOD_FORECAST_POLICY)
+TEXT_VARIANTS = (METHOD_RESPONSE_TEXT, METHOD_FORECAST_TEXT)
+TRIAL_METHODS = (METHOD_TRIALS, METHOD_TRIAL_POLICY, METHOD_FORECAST_POLICY, METHOD_REVIEW)
+POLICY_METHODS = (METHOD_POLICY, METHOD_TRIAL_POLICY, METHOD_FORECAST_POLICY, METHOD_REVIEW)
+RESPONSE_METHODS = (*TEXT_VARIANTS, METHOD_RESPONSE, METHOD_POLICY, *TRIAL_METHODS)
+COMPACT_METHODS = (METHOD_COMPACT, METHOD_WORK_STATE, METHOD_RESPONSE, METHOD_POLICY, *TRIAL_METHODS)
+RESPONSE_CUE = (
+    "Use the visible history to test a simple rule for how the other player acts. "
+    "Check the timing and look for counterexamples. Compare your likely outcome under that rule "
+    "with a safer alternative, including what you lose if the other player responds differently. "
+    "Keep using a reliable pattern while the evidence supports it."
+)
 METHOD_BASH_ONLY = "socialexec_bash_only"
 METHOD_CONTINUITY = "socialexec_continuity"
 METHOD_DECISION = "socialexec_decision"
-WORKSPACE_METHODS = (METHOD_BASH_ONLY, METHOD_SOCIALEXEC_BASH, METHOD_CONTINUITY, METHOD_DECISION)
+METHOD_EXECUTE = "socialexec_execute"
+METHOD_THINK_ONCE = "socialexec_think_once"
+METHOD_PREPARE = "socialexec_prepare"
+METHOD_BATCH = "socialexec_batch"
+METHOD_BATCH_8K = "socialexec_batch_8k"
+METHOD_BATCH_16K = "socialexec_batch_16k"
+METHOD_POOL = "socialexec_pool"
+METHOD_COMPUTED = "socialexec_computed"
+SOFT_OUTPUT_TARGETS = {METHOD_BATCH_8K: 8000, METHOD_BATCH_16K: 16000}
+BATCH_METHODS = (METHOD_BATCH, *SOFT_OUTPUT_TARGETS)
+EXECUTION_METHODS = (METHOD_EXECUTE, *BATCH_METHODS, METHOD_POOL, METHOD_COMPUTED, METHOD_THINK_ONCE)
+WORKSPACE_METHODS = (METHOD_BASH_ONLY, METHOD_SOCIALEXEC_BASH, *COMPACT_METHODS, METHOD_CONTINUITY, METHOD_DECISION,
+                     *EXECUTION_METHODS, METHOD_PREPARE, *UNIFIED_METHODS)
 METHOD_CAC_HANABI = "cac_hanabi"
 
 ALIAS_TO_METHOD: dict[str, str] = {
@@ -24,9 +94,41 @@ ALIAS_TO_METHOD: dict[str, str] = {
     "T": METHOD_TOM_GUIDE,
     "H": METHOD_HYPOTHETICAL_MINDS,
     "C": METHOD_SOCIALEXEC_BASH,
+    "SocialExec": METHOD_SOCIALEXEC,
+    "DomainTools": METHOD_DOMAIN_TOOLS,
+    "SocialExec+Domain": METHOD_SOCIALEXEC_DOMAIN,
+    "SocialExecV2": METHOD_SOCIALEXEC_V2,
+    "SocialExecV2+Domain": METHOD_SOCIALEXEC_V2_DOMAIN,
+    "SocialExecV3": METHOD_SOCIALEXEC_V3,
+    "SocialExecV3+Domain": METHOD_SOCIALEXEC_V3_DOMAIN,
+    "SocialExecV4": METHOD_SOCIALEXEC_V4,
+    "SocialExecV4+Domain": METHOD_SOCIALEXEC_V4_DOMAIN,
+    "SocialExecV4.2": METHOD_SOCIALEXEC_V42,
+    "SocialExecV4.3": METHOD_SOCIALEXEC_V43,
+    "SocialExecV4.4": METHOD_SOCIALEXEC_V44,
+    "SocialExec+Feedback": "socialexec_v2_feedback",
+    "SocialExec+Compact": "socialexec_v2_compact",
+    "C1": METHOD_COMPACT,
+    "C2": METHOD_WORK_STATE,
+    "S0": METHOD_RESPONSE_TEXT,
+    "S1": METHOD_RESPONSE,
+    "S2": METHOD_POLICY,
+    "S3": METHOD_TRIALS,
+    "S4": METHOD_TRIAL_POLICY,
+    "S5": METHOD_FORECAST_TEXT,
+    "S6": METHOD_FORECAST_POLICY,
+    "S8": METHOD_REVIEW,
     "B": METHOD_BASH_ONLY,
     "D": METHOD_CONTINUITY,
     "E": METHOD_DECISION,
+    "F": METHOD_EXECUTE,
+    "F1": METHOD_BATCH,
+    "F2": METHOD_BATCH_8K,
+    "F3": METHOD_BATCH_16K,
+    "F4": METHOD_POOL,
+    "F5": METHOD_COMPUTED,
+    "G": METHOD_THINK_ONCE,
+    "P": METHOD_PREPARE,
     "CAC": METHOD_CAC_HANABI,
 }
 
@@ -47,7 +149,8 @@ HANABI_FIVE_METHODS: tuple[str, ...] = (
     METHOD_CAC_HANABI,
 )
 
-ALL_METHODS: tuple[str, ...] = (*HANABI_FIVE_METHODS, METHOD_BASH_ONLY, METHOD_CONTINUITY, METHOD_DECISION)
+_OPTIONAL_METHODS = (*TEXT_VARIANTS, *(m for m in WORKSPACE_METHODS if m not in FOUR_METHODS), METHOD_DOMAIN_TOOLS)
+ALL_METHODS: tuple[str, ...] = (*HANABI_FIVE_METHODS, *_OPTIONAL_METHODS)
 
 # Up to 8 Bash calls and a closing reply. The plan freezes the configured output limit.
 MAX_BASH_CALLS_PER_TURN = 8
@@ -134,22 +237,93 @@ METHOD_ADAPTATION_NOTES: dict[str, dict[str, Any]] = {
 
 
 for _method, _label in (
+    (METHOD_RESPONSE, "C1 plus the shared response comparison cue"),
+    (METHOD_POLICY, "S1 plus voluntary delegation to a seat-local Python policy with abstention"),
+    (METHOD_TRIALS, "S1 with earlier seat inputs paired with subsequent public moves"),
+    (METHOD_TRIAL_POLICY, "S3 with an optional Python policy that can return evidence or act"),
+    (METHOD_FORECAST_POLICY, "S4 with a private, one-decision forecast in the final action response"),
+    (METHOD_REVIEW, f"S4 with a private review after {REVIEW_INTERVAL} consecutive automatic plays"),
+    (METHOD_COMPACT, "C with concise optional Bash instructions and visible context keys"),
+    (METHOD_WORK_STATE, "C1 with bounded private file, script and note reminders across decisions"),
     (METHOD_BASH_ONLY, "Bash + Python without w"),
     (METHOD_CONTINUITY, "C with typed public moves and cross-turn script hints"),
     (METHOD_DECISION, "D with optional action-by-scenario comparison"),
+    (METHOD_EXECUTE, "E with direct program submission and fresh-state script guidance"),
+    (METHOD_BATCH, "F with guidance to combine related computations into one program"),
+    (METHOD_BATCH_8K, "F1 with an advisory 8000 output tokens per decision"),
+    (METHOD_BATCH_16K, "F1 with an advisory 16000 output tokens per decision"),
+    (METHOD_POOL, "F plus bounded allocations and exact finite-pool marginals"),
+    (METHOD_COMPUTED, "F with guidance to submit the action selected by the computation"),
+    (METHOD_THINK_ONCE, "F with DeepSeek thinking disabled after the first tool request"),
+    (METHOD_PREPARE, "One non-thinking preparation batch with optional Bash, then one reasoning decision"),
 ):
     METHOD_ADAPTATION_NOTES[_method] = {
         "alias": METHOD_TO_ALIAS[_method], "label": _label,
-        "source": "SocialExec CT/Hanabi workspace ablation",
+        "source": ("SocialExec RHS/CT/Hanabi workspace ablation" if _method in COMPACT_METHODS
+                   else "SocialExec CT/Hanabi workspace ablation"),
         "preserved": ["Same visible state, native action, tool budget and per-seat persistence as C."],
         "adapted": [_label], "omitted": ["No built-in policy or domain solver."],
     }
 
+METHOD_ADAPTATION_NOTES[METHOD_SOCIALEXEC] = {
+    "alias": METHOD_TO_ALIAS[METHOD_SOCIALEXEC],
+    "label": "SocialExec",
+    "source": "Unified seat workspace, v1",
+    "preserved": ["Native action, seat visibility, private Docker sandbox and shared tool budget."],
+    "adapted": ["One Bash tool, typed history, private notes and optional pre-turn evidence from auto.py."],
+    "omitted": ["No action delegation, domain solver or response cue."],
+}
+
+for _method in DOMAIN_METHODS:
+    METHOD_ADAPTATION_NOTES[_method] = {
+        "alias": METHOD_TO_ALIAS[_method],
+        "label": "Domain Tools" if _method == METHOD_DOMAIN_TOOLS else "SocialExec + Domain",
+        "source": "Bounded queries over native seat projections",
+        "preserved": ["Same observation, shared tool budget, model submits the final action."],
+        "adapted": ["Domain queries only." if _method == METHOD_DOMAIN_TOOLS
+                    else "Same domain queries and unified Bash workspace."],
+        "omitted": ["No strategy, opponent type or automatic action."],
+    }
+
+for _method, _options in FEEDBACK_OPTIONS.items():
+    METHOD_ADAPTATION_NOTES[_method] = {
+        **METHOD_ADAPTATION_NOTES[METHOD_SOCIALEXEC_DOMAIN if _method in DOMAIN_METHODS else METHOD_SOCIALEXEC],
+        "alias": METHOD_TO_ALIAS[_method], "label": METHOD_TO_ALIAS[_method],
+        "source": ("SocialExec v4.4" if _method == METHOD_SOCIALEXEC_V44 else
+                   "SocialExec v4.3" if _method == METHOD_SOCIALEXEC_V43 else
+                   "SocialExec v4.2" if _method == METHOD_SOCIALEXEC_V42 else
+                   "SocialExec v4" if _method in V4_METHODS else
+                   "SocialExec v3" if _options.get("compare_forecasts") else "SocialExec v2"), **_options,
+    }
+
+METHOD_ADAPTATION_NOTES[METHOD_RESPONSE_TEXT] = {
+    **METHOD_ADAPTATION_NOTES[METHOD_TEXT_BASE], "alias": "S0", "label": "A plus response comparison",
+    "adapted": ["Shared response comparison cue, no tools or new observations."],
+}
+METHOD_ADAPTATION_NOTES[METHOD_FORECAST_TEXT] = {
+    **METHOD_ADAPTATION_NOTES[METHOD_RESPONSE_TEXT], "alias": "S5",
+    "label": "S0 with a private, one-decision forecast in the final action response",
+    "adapted": ["Shared response cue and one private forecast. No tools or new observations."],
+}
+FORECAST_LIMIT = 240
+FORECAST_CUE = (
+    'In your final action JSON, add a private "_next" string with one testable prediction of the '
+    'other player’s next observable move and what would contradict your rule. '
+    f'Up to {FORECAST_LIMIT} characters. This field is removed before play. Only you see it next turn. '
+    'Check it against what happened and revise if needed. No explanation.'
+)
+for _method in FORECAST_METHODS:
+    METHOD_ADAPTATION_NOTES[_method]["forecast_cue"] = FORECAST_CUE
+for _method in RESPONSE_METHODS:
+    METHOD_ADAPTATION_NOTES[_method]["response_cue"] = RESPONSE_CUE
+
 
 def resolve_method_id(name: str, *, benchmark: str | None = None) -> str:
-    """Resolve either an alias (A/T/H/C/CAC) or canonical method ID."""
+    """Resolve an arm alias or canonical method ID."""
     key = name.strip()
-    if key in ALIAS_TO_METHOD:
+    if key.lower() == METHOD_SOCIALEXEC:
+        resolved = METHOD_SOCIALEXEC
+    elif key in ALIAS_TO_METHOD:
         resolved = ALIAS_TO_METHOD[key]
     elif key.upper() in ALIAS_TO_METHOD:
         resolved = ALIAS_TO_METHOD[key.upper()]
@@ -160,7 +334,8 @@ def resolve_method_id(name: str, *, benchmark: str | None = None) -> str:
     if resolved == METHOD_CAC_HANABI and benchmark is not None and benchmark != "hanabi":
         raise ValueError(f"Method {resolved!r} (CAC) is only supported for benchmark='hanabi', not {benchmark!r}")
     if benchmark is not None and resolved not in allowed_methods_for_benchmark(benchmark):
-        raise ValueError(f"Method {resolved!r} is only supported for CT and Hanabi")
+        supported = "RHS, CT and Hanabi" if resolved in allowed_methods_for_benchmark("rhs") else "CT and Hanabi"
+        raise ValueError(f"Method {resolved!r} is only supported for {supported}")
     return resolved
 
 
@@ -173,7 +348,9 @@ def allowed_methods_for_benchmark(benchmark: str) -> tuple[str, ...]:
     if benchmark == "hanabi":
         return ALL_METHODS
     if benchmark == "ct":
-        return (*FOUR_METHODS, METHOD_BASH_ONLY, METHOD_CONTINUITY, METHOD_DECISION)
+        return (*FOUR_METHODS, *_OPTIONAL_METHODS)
+    if benchmark == "rhs":
+        return (*FOUR_METHODS, *UNIFIED_METHODS, *TEXT_VARIANTS, *COMPACT_METHODS, METHOD_DOMAIN_TOOLS)
     return FOUR_METHODS
 
 

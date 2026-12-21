@@ -99,7 +99,7 @@ class QuotaPoolState:
     max_concurrency: int
     min_concurrency: int = 2
     cooldown_until: float = 0.0
-    last_coalesced_429_at: float = 0.0
+    last_coalesced_429_at: float | None = None
     healthy_since_throttle: int = 0
     paused_fatal_reason: str | None = None
     rate_limit_events: list[dict[str, Any]] = field(default_factory=list)
@@ -119,6 +119,7 @@ class AdaptivePoolScheduler:
         coalesce_window_s: float = 2.5,
         recovery_success_threshold: int = 6,
         max_budget_usd: float = 100.0,
+        shared_slots: threading.BoundedSemaphore | None = None,
     ) -> None:
         self.initial_concurrency = max(1, initial_concurrency)
         self.max_concurrency = max(self.initial_concurrency, max_concurrency)
@@ -128,6 +129,7 @@ class AdaptivePoolScheduler:
         self.coalesce_window_s = coalesce_window_s
         self.recovery_success_threshold = recovery_success_threshold
         self.budget = BudgetTracker(max_budget_usd=max_budget_usd)
+        self.shared_slots = shared_slots
 
         self._lock = threading.Lock()
         self._pools: dict[str, QuotaPoolState] = {}
@@ -145,12 +147,26 @@ class AdaptivePoolScheduler:
                 )
             return self._pools[name]
 
+    def borrow_slots(self, pool_name: str, target: int, t_rel: float) -> None:
+        """Offer freed queue slots without overriding rate-limit recovery or a job cap."""
+        pool = self._get_pool(pool_name)
+        with self._lock:
+            target = min(target, pool.max_concurrency)
+            # Healthy ramp-ups also populate rate_limit_events. Only a real
+            # 429 requires this pool to rely on gradual recovery.
+            if pool.last_coalesced_429_at is not None or pool.paused_fatal_reason or target <= pool.target_concurrency:
+                return
+            self.timeline.append({"t_s": round(t_rel, 3), "pool": pool_name, "event": "borrow_slots",
+                                  "old_concurrency": pool.target_concurrency, "new_concurrency": target})
+            pool.target_concurrency = target
+
     def _on_rate_limit(self, pool_name: str, exc: BaseException, t_rel: float) -> float:
         retry_after = getattr(exc, "retry_after_s", None) or parse_retry_after_seconds(str(exc)) or 1.5
         now = time.monotonic()
         with self._lock:
             pool = self._pools[pool_name]
-            coalesced = (now - pool.last_coalesced_429_at) < self.coalesce_window_s
+            last = pool.last_coalesced_429_at
+            coalesced = last is not None and now - last < self.coalesce_window_s
             pool.healthy_since_throttle = 0
             pool.cooldown_until = max(pool.cooldown_until, now + retry_after)
             if not coalesced:
@@ -258,7 +274,13 @@ class AdaptivePoolScheduler:
                 if active_by_pool.get(pname, 0) >= pool.target_concurrency:
                     return False
             est = float(it.get("est_cost_usd") or 0.0)
-            return self.budget.try_reserve(est)
+            if self.shared_slots is not None and not self.shared_slots.acquire(blocking=False):
+                return False
+            if self.budget.try_reserve(est):
+                return True
+            if self.shared_slots is not None:
+                self.shared_slots.release()
+            return False
 
         with ThreadPoolExecutor(max_workers=self.max_concurrency) as executor:
             while pending or active:
@@ -276,7 +298,14 @@ class AdaptivePoolScheduler:
                         errors.append({"key": it["key"], "pool": pname, "error": f"PoolPaused: {pool.paused_fatal_reason}"})
                         continue
                     if len(active) < self.max_concurrency and _can_dispatch(it, now):
-                        fut = executor.submit(worker_fn, it)
+                        try:
+                            fut = executor.submit(worker_fn, it)
+                        except BaseException:
+                            if self.shared_slots is not None:
+                                self.shared_slots.release()
+                            raise
+                        if self.shared_slots is not None:
+                            fut.add_done_callback(lambda _: self.shared_slots.release())
                         active[fut] = it
                         active_by_pool[pname] = active_by_pool.get(pname, 0) + 1
                         cur_tot = len(active)

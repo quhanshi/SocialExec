@@ -1,14 +1,6 @@
 """Model configuration, response normalization, and client compatibility adapters."""
 from __future__ import annotations
 
-from socialrsi.adapters.models.clients import (
-    GatewayStirrupClient,
-    LLMCallResult,
-    LLMClient,
-    Phase9LLMClient,
-    parse_first_tool_call,
-    sanitize_headers,
-)
 from socialrsi.adapters.models.config import (
     ModelCredentials,
     ModelRoleSpec,
@@ -44,3 +36,18 @@ __all__ = [
     "sanitize_tool_args",
     "validate_tool_arguments",
 ]
+
+
+def __getattr__(name: str):
+    """Keep the shared model settings independent of legacy client dependencies."""
+    if name not in __all__:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from socialrsi.adapters.models import clients
+
+    value = getattr(clients, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

@@ -1,11 +1,23 @@
 """Frozen rule-based Hanabi partners operating strictly on their own SeatView/observation."""
 from __future__ import annotations
 
-from collections import Counter
+from functools import partial
 from typing import Any
 
+from .rule_partners import COPIES, RULES, RulePartner
+
 # Standard 2-player 5-color 5-rank deck multiplicity per rank index 0..4.
-RANK_MULTIPLICITY = {0: 3, 1: 2, 2: 2, 3: 2, 4: 1}
+RANK_MULTIPLICITY = dict(enumerate(COPIES))
+
+# Deck and partner selection are independent. By default use the pool with
+# the same name as the deck split. Stress cases are always opt-in.
+PARTNER_POOLS = {
+    "smoke": ("hle_simple", "legal_random"),
+    "offline_dev": ("conservative_safe", "iggi"),
+    "screen": ("iggi", "internal", "outer", "piers"),
+    "holdout": ("van_den_bergh", "rank_first_holdout"),
+    "stress": ("flawed", "hle_simple"),
+}
 
 
 def _is_card_playable(color: str, rank: int, fireworks: dict[str, int]) -> bool:
@@ -131,10 +143,13 @@ PARTNERS: dict[str, Any] = {
     "hle_simple": HLESimplePartner,
     "conservative_safe": ConservativeSafePartner,
     "rank_first_holdout": RankFirstHoldoutPartner,
+    **{name: partial(RulePartner, name) for name in RULES},
 }
 
 
-def build_hanabi_partner(name: str) -> Any:
+def build_hanabi_partner(name: str, *, seed: int = 0) -> Any:
     if name not in PARTNERS:
         raise ValueError(f"Unknown Hanabi partner {name!r}; expected one of {sorted(PARTNERS)}")
+    if name in RULES:
+        return PARTNERS[name](seed=seed)
     return PARTNERS[name]()

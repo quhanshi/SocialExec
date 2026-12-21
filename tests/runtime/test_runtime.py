@@ -78,6 +78,33 @@ def test_live_pause_resume_includes_cost_of_failed_attempt(tmp_path):
     assert query_progress(tmp_path)["remaining"] == 0
 
 
+@pytest.mark.parametrize(("file", "expected"), [
+    ("requests.jsonl", "request journal"),
+    ("balance.json", "balance ledger"),
+    ("episodes.jsonl", "Episode journal"),
+    ("frozen_manifest.json", "original frozen manifest"),
+])
+def test_resume_does_not_restart_a_partially_copied_run(tmp_path, file, expected):
+    task = SimpleNamespace(record_key="a", model="m", arm="a")
+    calls = []
+
+    def worker(t, scheduler):
+        calls.append(t.record_key)
+        record_request(model="m", role="evaluated", usage={"input_tokens":3, "output_tokens":5})
+        return {"record_key": t.record_key, "error": None}
+
+    opts = dict(tasks=[task], run_dir=tmp_path, frozen={"episodes": 1, "tasks": [{"record_key": "a"}]},
+                prepare=lambda _: None, worker=worker, prices={}, billing_provider=ConstantBalance(),
+                max_balance_drop=10, initial_concurrency=1, max_concurrency=1, show_progress=False)
+    assert execute_batch(**opts)["state"] == "completed"
+    (tmp_path / file).rename(tmp_path / "original")
+    if file == "episodes.jsonl":
+        assert query_progress(tmp_path)["state"] == "incomplete"
+    with pytest.raises(ValueError, match=expected):
+        execute_batch(**opts)
+    assert calls == ["a"]
+
+
 def test_failed_episode_request_still_accounted(tmp_path):
     task = SimpleNamespace(record_key="a",model="m",arm="a")
     attempts = []
@@ -93,6 +120,57 @@ def test_failed_episode_request_still_accounted(tmp_path):
     assert result["completed_now"] == 1
     assert result["usage"]["provider_reported_usd"] == pytest.approx(.2)
     assert len(list(read_jsonl(tmp_path/"attempt_errors.jsonl"))) == 1
+
+
+@pytest.mark.parametrize("stage", ["result_synced", "request_missing", "request_synced", "log_missing"])
+def test_durable_write_failure_never_retries_paid_decision(tmp_path, monkeypatch, stage):
+    from socialrsi.runtime import accounting, controller
+
+    calls = []
+    def worker(task, scheduler):
+        accounting.guard_paid_request()
+        calls.append(task.record_key)
+        record_request(model="m", role="evaluated", usage={"input_tokens":10,"output_tokens":5})
+        if stage == "log_missing":
+            raise RuntimeError("transient")
+        return {"record_key":task.record_key,"error":None}
+
+    tasks = [SimpleNamespace(record_key=str(i), model="m") for i in range(2)]
+    args = dict(tasks=tasks, run_dir=tmp_path, frozen={"episodes":2,"tasks":[{"record_key":t.record_key} for t in tasks]},
+                prepare=lambda _:None,worker=worker,prices={},billing_provider=ConstantBalance(),max_balance_drop=10,
+                initial_concurrency=1,max_concurrency=1,show_progress=False)
+    failed = False
+    name, reason = {
+        "result_synced": ("episodes.jsonl", "result_write_failed"),
+        "request_synced": ("requests.jsonl", "request_journal_write_failed"),
+        "request_missing": ("requests.jsonl", "request_journal_write_failed"),
+        "log_missing": ("attempt_errors.jsonl", "attempt_log_write_failed"),
+    }[stage]
+
+    def append(path, row):
+        nonlocal failed
+        if not failed and path.name == name:
+            failed = True
+            if stage.endswith("_synced"):
+                append_jsonl_atomic(path, row)
+            raise OSError("storage failed")
+        append_jsonl_atomic(path, row)
+
+    monkeypatch.setattr(accounting, "append_jsonl_atomic", append)
+    monkeypatch.setattr(controller, "append_jsonl_atomic", append)
+    result = execute_batch(**args)
+    assert result["state"] == "paused" and result["stop_reason"] == reason
+    assert calls == ["0"] and result["usage"]["requests"] == 1
+    if stage == "result_synced":
+        assert execute_batch(**args)["state"] == "completed"
+        assert calls == ["0", "1"]
+        assert [r["record_key"] for r in read_jsonl(tmp_path / name)] == calls
+    elif stage == "request_missing":
+        with pytest.raises(ValueError, match="Request journal behind durable progress"):
+            execute_batch(**args)
+        assert calls == ["0"]
+    elif stage == "request_synced":
+        assert len(list(read_jsonl(tmp_path / name))) == 1
 
 
 def test_token_budget_stops_further_dispatch_even_with_unknown_charge(tmp_path):

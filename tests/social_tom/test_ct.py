@@ -145,3 +145,7 @@ def test_ct_strict_no_leakage_on_opponent_goal_mutation() -> None:
     v2 = adapter.seat_view(state2, "P0")
     assert v1.extra_visible == v2.extra_visible
     assert adapter.render_turn_prompt(state1, "P0") == adapter.render_turn_prompt(state2, "P0")
+    assert adapter.shell_projection(state1, "P0", 1) == adapter.shell_projection(state2, "P0", 1)
+    assert "withdrawal, checked first" in adapter.render_turn_prompt(state1, "P0")[0]
+    params = adapter.shell_projection(state1, "P0", 1)["parameters"]
+    assert params["rules"]["start"] == [2, 2] and params["max_actions"] == 100

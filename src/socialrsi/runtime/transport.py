@@ -25,6 +25,11 @@ class FatalQuotaOrAuthError(RuntimeError):
     """Explicit credentials/balance failure. Never silently switch models."""
 
 
+def retry_stream_disconnect_enabled() -> bool:
+    """Allow at most one new request for an accepted stream with unknown usage."""
+    return os.environ.get("SOCIALEXEC_RETRY_STREAM_DISCONNECT") == "1"
+
+
 def retry_after_seconds(headers):
     if headers is None:
         return None
@@ -89,7 +94,7 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
     model = kwargs.get("model","unknown")
     # An accepted stream can already be billed. Only opt in to one fresh request
     # for a network disconnect, never for malformed or incomplete model output.
-    retry_disconnect = os.environ.get("SOCIALEXEC_RETRY_STREAM_DISCONNECT") == "1"
+    retry_disconnect = retry_stream_disconnect_enabled()
     for attempt in range(1, max_retries+2):
         guard_paid_request()
         t0 = time.perf_counter()

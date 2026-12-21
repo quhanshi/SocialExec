@@ -414,10 +414,15 @@ def run_private_chat_turn(
     bind_python_consult: Callable[[Callable[[dict[str, Any]], dict[str, Any]] | None], None] | None = None,
     closing_prompt: str = DEFAULT_CLOSING_PROMPT,
     before_turn: Callable[[TurnBudgetTracker], Iterable[dict[str, Any]]] | None = None,
+    on_tool_feedback: Callable[[], None] | None = None,
     on_step: Callable[[int, int], None] | None = None,
     on_tool_event: Callable[[dict[str, Any]], None] | None = None,
     on_subcall_event: Callable[[dict[str, Any]], None] | None = None,
     call_kwargs: dict[str, Any] | None = None,
+    submitted_text: Callable[[], str | None] | None = None,
+    prepare_once: bool = False,
+    closing_filter: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+    review_draft: Callable[[str], str | None] | None = None,
 ) -> ChatTurnOutcome:
     """Execute bounded private tool steps before emitting one public plain-text reply."""
     policy = budget_policy or BudgetPolicy(
@@ -471,27 +476,53 @@ def run_private_chat_turn(
         call_records=call_records,
     )
 
+    def finish(response, steps):
+        return ChatTurnOutcome(
+            response={**response, "cost_usd": tracker.cost_usd},
+            total_cost_usd=tracker.cost_usd,
+            steps_taken=steps,
+            step_limit_fallback=tracker.step_limit_fallback,
+            tool_events=events,
+            budget=tracker.to_dict(),
+            subcall_records=subcall_records,
+            turn_id=turn_id,
+            call_records=call_records,
+            consult_events=consult_events,
+        )
+
+    if before_turn is not None and submitted_text is not None and events:
+        # An explicitly scheduled program may already have produced a valid native action.
+        text = submitted_text()
+        if text is not None:
+            return finish({"text": text, "finish_reason": "scheduled_submission"}, tracker.private_steps)
     before_tools = list(convo)
+    scheduled_count = len(events)  # Already rendered into before_tools as private previews.
     loop_step = 0
     while True:
         if on_step is not None:
             on_step(loop_step, max_steps_display)
-        closing = (not all_tools) or (not tracker.can_continue_private_turn())
+        prepared = prepare_once and loop_step > 0
+        closing = prepared or (not all_tools) or (not tracker.can_continue_private_turn())
         if not closing:
             try:
                 opts, reserved = request_options(system, convo, all_tools, reserve=closing_reserve)
             except ToolBudgetExceededError:
                 closing = True
         if closing:
-            tracker.step_limit_fallback = bool(all_tools)
-            if loop_step > 0 and "deepseek" in model.lower():
-                convo = _text_closing_history(before_tools, events, closing_prompt)
+            tracker.step_limit_fallback = bool(all_tools) and not prepared
+            if prepared and not events:
+                convo = before_tools
+            elif loop_step > 0 and "deepseek" in model.lower():
+                manual = events[scheduled_count:]
+                convo = _text_closing_history(before_tools, closing_filter(manual) if closing_filter else manual,
+                                              closing_prompt)
             elif loop_step > 0:
                 convo.append({"role": "user", "content": closing_prompt})
             try:
                 opts, reserved = request_options(system, convo, None)
             except ToolBudgetExceededError:
-                if not loop_step:
+                # Pre-turn evidence can itself exhaust the closing allowance.
+                if not loop_step and not scheduled_count:
                     raise
                 convo = fallback_history
                 opts, reserved = request_options(system, convo, None)
@@ -501,22 +532,37 @@ def run_private_chat_turn(
             None if closing else all_tools,
             opts,
             reserved,
-            stage="public_closing" if closing else f"private_step_{loop_step}",
+            stage="public_closing" if closing else ("prepare" if prepare_once else f"private_step_{loop_step}"),
         )
+        # Normal tool messages, scheduled summaries and text-only closing
+        # history all carry previous receipts. The budget fallback drops them.
+        if events and convo is not fallback_history and on_tool_feedback is not None:
+            on_tool_feedback()
         calls = out.get("tool_calls")
+        # A valid draft may receive one private follow-up. Keep the original
+        # reply if there is no room for both tool use and a closing answer.
+        if (review_draft is not None and not calls and not closing and not prepare_once
+                and tracker.can_continue_private_turn() and out.get("finish_reason") != "length"):
+            draft = out.get("text") or ""
+            note = review_draft(draft)
+            review_draft = None
+            if note:
+                pending = [*convo, {"role": "assistant", "content": draft},
+                           {"role": "user", "content": note}]
+                try:
+                    opts, reserved = request_options(system, pending, all_tools, reserve=closing_reserve)
+                except ToolBudgetExceededError:
+                    return finish(out, loop_step)
+                convo = pending
+                out = invoke(system, convo, all_tools, opts, reserved, stage="draft_review")
+                calls = out.get("tool_calls")
         if not calls:
-            return ChatTurnOutcome(
-                response={**out, "cost_usd": tracker.cost_usd},
-                total_cost_usd=tracker.cost_usd,
-                steps_taken=loop_step,
-                step_limit_fallback=tracker.step_limit_fallback,
-                tool_events=events,
-                budget=tracker.to_dict(),
-                subcall_records=subcall_records,
-                turn_id=turn_id,
-                call_records=call_records,
-                consult_events=consult_events,
-            )
+            if prepare_once and not closing:
+                # SKIP is private. Only the next, tool-free request decides the action.
+                tracker.private_steps += 1
+                loop_step += 1
+                continue
+            return finish(out, loop_step)
         if closing:
             raise RuntimeError("Unexpected tool call on a text-only chat response")
 
@@ -738,6 +784,11 @@ def run_private_chat_turn(
 
         convo.append({"role": "tool_results", "results": results})
         loop_step += 1
+        if submitted_text is not None and len(calls) == 1:
+            text = submitted_text()
+            if text is not None:
+                # The originating tool request already paid for this decision.
+                return finish({"text": text, "finish_reason": "tool_submission"}, loop_step)
 
 
 def run_forced_first_chat_turn(

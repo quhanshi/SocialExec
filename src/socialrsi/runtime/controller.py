@@ -8,21 +8,74 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import ExitStack
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Callable
 import json
 import math
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 import traceback
 
 from tqdm import tqdm
 from socialrsi.runtime.monitor import RuntimeMonitor
-
-from socialrsi.runtime.accounting import UsageJournal, usage_report, ACTIVE_REQUEST
-from socialrsi.runtime.billing import BalanceBudget, BudgetStop
+from socialrsi.runtime.accounting import UsageJournal, usage_report, ACTIVE_REQUEST, RequestWriteError
+from socialrsi.runtime.billing import BalanceBudget, BudgetStop, budget_cause
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
-from socialrsi.runtime.storage import _is_transient_permission_error, append_jsonl_atomic, load_completed_keys, read_jsonl, run_lock, save_snapshot, repair_jsonl_tail
+from socialrsi.runtime.storage import (ResultWriteError, _is_transient_permission_error, append_jsonl_atomic,
+                                       load_completed_keys, read_jsonl, run_lock, save_snapshot, repair_jsonl_tail)
+
+
+@dataclass(frozen=True)
+class SharedBatchResources:
+    """Owned by the queue, borrowed by each experiment controller."""
+    balance: BalanceBudget
+    slots: threading.BoundedSemaphore
+    docker: threading.BoundedSemaphore
+    interrupted: threading.Event
+    manifests: dict[Path, dict]
+    slot_target: Callable[[Path, int], int]
+
+
+SHARED_BATCH: ContextVar[SharedBatchResources | None] = ContextVar("shared_batch", default=None)
+
+
+def check_balance_owner(run_dir: Path, shared_path: Path | None) -> None:
+    marker = run_dir / "shared_balance.json"
+    requests = run_dir / "requests.jsonl"
+    progress = run_dir / "progress.json"
+    prior = json.loads(progress.read_bytes()) if progress.is_file() else {}
+    seen_requests = (prior.get("usage") or {}).get("requests") or 0
+    if seen_requests and not requests.is_file():
+        raise ValueError("Missing previous request journal, restore the original run")
+    if seen_requests or (requests.is_file() and requests.stat().st_size):
+        if not (run_dir / "frozen_manifest.json").is_file():
+            raise ValueError("Missing original frozen manifest for recorded requests")
+        if not marker.is_file() and not (run_dir / "balance.json").is_file():
+            raise ValueError("Missing original balance ledger for recorded requests")
+    if marker.exists():
+        owner = Path(json.loads(marker.read_text(encoding="utf-8"))["path"])
+        if owner != shared_path or not owner.is_file():
+            raise ValueError(f"Resume {run_dir} with its original shared balance at {owner}")
+    if shared_path is not None and (run_dir / "balance.json").exists():
+        raise ValueError(f"Cannot replace an independent balance at {run_dir}")
+
+
+def frozen_with_transport(frozen: dict) -> dict:
+    from socialrsi.runtime.transport import retry_stream_disconnect_enabled
+
+    streaming = os.environ.get("SOCIALEXEC_STREAM", "1").lower() not in ("0","false","no","off")
+    result = {**frozen, "transport_streaming": streaming}
+    # Preserve the original manifest format for default runs. Enabling an
+    # extra, potentially billable retry must change the resume identity.
+    if streaming and retry_stream_disconnect_enabled():
+        result["transport_retry_stream_disconnect"] = True
+    else:
+        result.pop("transport_retry_stream_disconnect", None)
+    return result
 
 
 def query_progress(run_dir: Path) -> dict:
@@ -44,6 +97,8 @@ def query_progress(run_dir: Path) -> dict:
     state = live.get("state", "legacy_or_not_started")
     if total and len(completed) == total:
         state = "completed"
+    elif state == "completed" and total:
+        state = "incomplete"
     elif state in ("running","draining") and age is not None and age > 15:
         state = "stale_or_interrupted"
     failed = {str(r["record_key"]) for r in read_jsonl(run_dir / "episodes.jsonl")
@@ -122,9 +177,13 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
     if not 1 <= initial_concurrency <= max_concurrency or docker_concurrency < 1:
         raise ValueError("Invalid concurrency limits")
     run_dir = Path(run_dir)
-    streaming = os.environ.get("SOCIALEXEC_STREAM", "1").lower() not in ("0","false","no","off")
-    frozen = {**frozen,"transport_streaming":streaming}
+    shared = SHARED_BATCH.get()
+    frozen = frozen_with_transport(frozen)
+    streaming = frozen["transport_streaming"]
     with run_lock(run_dir), ExitStack() as stack:
+        check_balance_owner(run_dir, shared.balance.path if shared else None)
+        if shared and shared.manifests.get(run_dir.resolve()) != frozen:
+            raise ValueError(f"Experiment changed after queue preflight: {run_dir}")
         manifest = run_dir / "frozen_manifest.json"
         if manifest.exists():
             if json.loads(manifest.read_text(encoding="utf-8")) != json.loads(json.dumps(frozen, default=str)):
@@ -139,8 +198,32 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
         pending = [t for t in tasks if t.record_key not in completed]
         resumed = len(tasks)-len(pending)
         journal = UsageJournal(run_dir, prices, streaming=streaming)
-        balance = stack.enter_context(BalanceBudget(run_dir,billing_provider,max_balance_drop))
+        # The scheduler publishes counts only after the corresponding fsync.
+        # Older progress can lag the files, but cannot legitimately be ahead.
+        progress_path = run_dir / "progress.json"
+        if progress_path.is_file():
+            prior = json.loads(progress_path.read_bytes())
+            before = prior.get("usage") or {}
+            now = journal.snapshot()
+            if any(now[k] < (before.get(k) or 0) for k in ("requests", "input_tokens", "output_tokens")):
+                raise ValueError("Request journal behind durable progress, restore the original run")
+            if resumed < (prior.get("completed") or 0):
+                raise ValueError("Episode journal behind durable progress, restore the original run")
+        if shared:
+            balance = shared.balance
+            if (billing_provider.url != balance.provider.url or
+                    getattr(billing_provider, "api_key", None) != getattr(balance.provider, "api_key", None)):
+                raise ValueError("Shared batch requires a single billing account")
+            save_snapshot(run_dir / "shared_balance.json", {"path": str(balance.path)})
+        else:
+            balance = stack.enter_context(BalanceBudget(run_dir,billing_provider,max_balance_drop))
+        write_failure = None
+
         def hard_stop():
+            if journal.write_failed:
+                return RequestWriteError.reason
+            if write_failure:
+                return write_failure
             reason=balance.stop_reason()
             if reason:
                 return reason
@@ -151,7 +234,9 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
         journal.admission=hard_stop
         scheduler = scheduler_factory(initial_concurrency=initial_concurrency,
                      max_concurrency=max_concurrency, docker_max_concurrency=docker_concurrency,
-                     max_budget_usd=None)
+                     max_budget_usd=None, **({"shared_slots": shared.slots} if shared else {}))
+        if shared:
+            scheduler.docker_semaphore = shared.docker
         pause_reason = None
         monitor = RuntimeMonitor(run_dir.name,tasks,enabled=show_progress)
         journal.observer = monitor.event
@@ -163,7 +248,7 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
             nonlocal pause_reason
             if pause_reason:
                 return pause_reason
-            if monitor.interrupt_requested:
+            if monitor.interrupt_requested or (shared and shared.interrupted.is_set()):
                 pause_reason = "keyboard_interrupt"
             elif (run_dir / ".pause.request").exists():
                 pause_reason = "operator_pause"
@@ -190,6 +275,7 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                         raise
 
         def wrapped(item):
+            nonlocal write_failure
             task = item["task"]
             with journal.scope(record_key=item["key"], attempt=item["_attempts"]+1,
                                evaluated_model=getattr(task,"model","unknown")):
@@ -199,16 +285,28 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                         raise BudgetStop(ACTIVE_REQUEST.get().blocked_reason)
                     if rec.get("record_key") != item["key"] or rec.get("error") is not None:
                         raise ValueError("Worker did not return a completed record for this task")
-                    append_jsonl_atomic(out, rec)
+                    try:
+                        append_jsonl_atomic(out, rec)
+                    except (OSError, TypeError, ValueError) as error:
+                        raise ResultWriteError("Cannot confirm episode write. Check episodes.jsonl before resuming.") from error
                     return rec
                 except Exception as exc:
                     blocked=ACTIVE_REQUEST.get().blocked_reason
-                    if blocked or isinstance(exc,BudgetStop):
-                        raise BudgetStop(blocked or str(exc)) from exc
-                    record_attempt_error(run_dir, item, exc, secrets=secrets,
-                                         show_progress=False)
+                    stop = budget_cause(exc)
+                    failure = exc if isinstance(exc, ResultWriteError) else stop
+                    if isinstance(failure, (ResultWriteError, RequestWriteError)):
+                        write_failure = failure.reason
+                    elif blocked or stop:
+                        raise BudgetStop(blocked or str(stop)) from exc
+                    try:
+                        record_attempt_error(run_dir, item, failure or exc, secrets=secrets, show_progress=False)
+                    except OSError as error:
+                        write_failure = write_failure or "attempt_log_write_failed"
+                        raise BudgetStop(write_failure) from error
                     if show_progress:
                         monitor.log(f"{item['key']} failed: {type(exc).__name__}")
+                    if write_failure:
+                        raise BudgetStop(write_failure) from exc
                     raise
 
         initial = dict(completed=0, errors=0, active=0, pending=len(pending),
@@ -222,12 +320,18 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
             with monitor:
                 def update(snapshot):
                     stop_reason()
+                    if shared:
+                        demand = snapshot["active"] + (0 if pause_reason else snapshot["pending"])
+                        target = shared.slot_target(run_dir.resolve(), demand)
+                        if snapshot["pending"] and not pause_reason:
+                            scheduler.borrow_slots("shared_gateway", target, snapshot["elapsed_s"])
                     publish(snapshot)
                     monitor.update(snapshot, journal.snapshot(), resumed, pause_reason, balance=balance.snapshot(), token_limit=max_tokens)
                 result = scheduler.run_all(items, wrapped, on_progress=update,
                                            should_stop=stop_reason, account_result_cost=False)
             journal.observer = None
-            balance.close()
+            if not shared:
+                balance.close()
             stop_reason()
             def redact_record(value):
                 if isinstance(value, dict):
@@ -249,14 +353,15 @@ def execute_batch(*, tasks, run_dir, frozen, prepare, worker, prices,
                          pools=live.get("pools",{}), elapsed_s=time.time()-started)
             if not pause_reason and any(p.get('paused_fatal_reason') for p in result.get('pools', {}).values()):
                 pause_reason = 'gateway_auth_or_quota'
-            pause_reason = pause_reason or result.get("stop_reason")
+            pause_reason = (RequestWriteError.reason if journal.write_failed else write_failure) or pause_reason or result.get("stop_reason")
             state = "completed" if final["pending"] == 0 else ("paused" if pause_reason else "incomplete")
             publish(final, state=state, force=True)
             return {"completed_now": result["completed_count"], "error_count": result["error_count"],
                     "pending": final["pending"], "state": state, "stop_reason": pause_reason,
                     "run_dir": str(run_dir), "usage": journal.snapshot(), "balance": balance.snapshot(), "token_budget": max_tokens}
         except BaseException:
-            balance.close()
+            if not shared:
+                balance.close()
             # Completed episodes and billed requests are already durable.
             snapshot = {**initial, "completed": len(load_completed_keys(out))-resumed,
                         "active": 0, "active_keys": [], "elapsed_s": time.time()-started}

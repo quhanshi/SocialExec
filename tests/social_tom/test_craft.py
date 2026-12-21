@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import redirect_stdout
 import copy
+import io
 import json
+from types import SimpleNamespace
 
 from socialrsi.adapters.benchmarks.craft import (
     CraftAdapter,
@@ -13,6 +16,7 @@ from socialrsi.adapters.benchmarks.craft import (
 )
 from socialrsi.adapters.benchmarks.craft.upstream import load_structures_20, load_upstream_modules
 from socialrsi.core.models import Action
+from socialrsi.experiments.craft import CraftPartnerController, plan
 
 
 def test_craft_20_structures_distribution_and_disjoint_splits() -> None:
@@ -33,6 +37,109 @@ def test_craft_20_structures_distribution_and_disjoint_splits() -> None:
     for sp in ("offline_dev", "screen", "holdout"):
         comps = {s.complexity for s in specs if s.split == sp}
         assert comps == {"simple", "medium", "complex"}
+
+
+def test_craft_large_blocks_survive_gbk_output() -> None:
+    adapter = CraftAdapter()
+    for encoding in ("utf-8", "gbk"):
+        state = adapter.initialize("structure_008", seed=700)
+        with io.TextIOWrapper(io.BytesIO(), encoding=encoding) as stream, redirect_stdout(stream):
+            while adapter.current_actor(state) != "Builder":
+                seat = adapter.current_actor(state)
+                action, _, _ = adapter.parse_action(state, seat, "<message>Start.</message>")
+                adapter.execute_action(state, action)
+            moves = adapter.seat_view(state, "Builder").extra_visible["oracle_moves"]
+            large = next(m for m in moves if m.get("span_to"))
+            action, _, _ = adapter.parse_action(state, "Builder", json.dumps(large))
+            adapter.execute_action(state, action)
+            assert state.turn_records[-1]["ok"]
+        if encoding == "utf-8":
+            reference = moves
+        else:
+            assert moves == reference
+
+
+def test_craft_builder_span_formats_preserve_codes_and_confirmation() -> None:
+    adapter = CraftAdapter()
+    state = adapter.initialize("structure_008", seed=700)
+    for prefix in ("PLACE:rl:(1,0):2", "REMOVE:(1,0):2"):
+        for span in ("(2,0)", "span_to:(2,0)"):
+            raw = f"{prefix}:{span}:CONFIRM:Matches D1: top row."
+            action, err, _ = adapter.parse_action(state, "Builder", raw)
+            assert err is None
+            assert action.payload["span_to"] == "(2,0)"
+            assert action.payload["confirmation"] == "Matches D1: top row."
+        for bad in ("span_to", "span_to:", "typo:(2,0)", "(2,0):(0,0)"):
+            action, _, _ = adapter.parse_action(state, "Builder", f"{prefix}:{bad}:CONFIRM:x")
+            assert action is None
+    raw = "PLACE:gm:(1,0):0:span_to:(2,0):CONFIRM:x"
+    action, _, _ = adapter.parse_action(state, "Builder", raw)
+    assert action.payload["block"] == "gm"
+    assert not state.game_state.execute_move(action.payload)[0]
+
+
+def test_craft_builder_spaced_coordinates_execute_on_the_nine_cell_board() -> None:
+    adapter = CraftAdapter()
+    args = SimpleNamespace(split="screen", seats=["D1"], arms=["A"], limit=1)
+    episode = plan(args, run_mode="offline_scripted")[0]
+    start = adapter.initialize(episode.item_id, seed=episode.env_seed)
+    while adapter.current_actor(start) != "Builder":
+        seat = adapter.current_actor(start)
+        adapter.execute_action(start, adapter.parse_action(start, seat, "<message>Start.</message>")[0])
+
+    move = next(m for m in adapter.seat_view(start, "Builder").extra_visible["oracle_moves"] if m.get("span_to"))
+    reference = copy.deepcopy(start)
+    adapter.execute_action(reference, adapter.parse_action(reference, "Builder", json.dumps(move))[0])
+    assert reference.turn_records[-1]["ok"]
+
+    spaced = dict(move)
+    for key in ("position", "span_to"):
+        spaced[key] = move[key].replace(",", ", ")
+    for response in (
+        f"PLACE:{move['block']}:{spaced['position']}:{move['layer']}:span_to:{spaced['span_to']}:CONFIRM:D1: start.",
+        json.dumps(spaced),
+    ):
+        state = copy.deepcopy(start)
+        partner = CraftPartnerController(episode, lambda *args, **kwargs: {"text": response})
+        action = partner(state, "Builder")
+        assert action is not None and partner.usage_totals()["model_calls"] == 1
+        adapter.execute_action(state, action)
+        assert state.game_state.current_structure == reference.game_state.current_structure
+        assert state.game_state.current_spans == reference.game_state.current_spans
+        assert adapter.score(state)["primary_score"] == adapter.score(reference)["primary_score"]
+
+        while adapter.current_actor(state) != "Builder":
+            seat = adapter.current_actor(state)
+            adapter.execute_action(state, adapter.parse_action(state, seat, "<message>Undo.</message>")[0])
+        raw = f"REMOVE:{spaced['position']}:{move['layer']}:{spaced['span_to']}:CONFIRM:Undo."
+        adapter.execute_action(state, adapter.parse_action(state, "Builder", raw)[0])
+        assert state.turn_records[-1]["ok"]
+        assert state.game_state.current_structure == start.game_state.current_structure
+
+
+def test_craft_screen_opening_coordinates_match_canonical_moves() -> None:
+    adapter = CraftAdapter()
+    for spec in load_craft_structures(split="screen"):
+        state = adapter.initialize(spec, seed=spec.structure_index * 100)
+        moves = adapter.seat_view(state, "Builder").extra_visible["oracle_moves"]
+        assert 0 < len(moves) <= 5
+        for move in moves:
+            canonical = copy.deepcopy(state.game_state)
+            assert canonical.execute_move(dict(move))[0]
+            variants = [("position",)]
+            if move.get("span_to"):
+                variants.extend([("span_to",), ("position", "span_to")])
+            for keys in variants:
+                spaced = dict(move)
+                for key in keys:
+                    spaced[key] = move[key].replace(",", ", ")
+                action, err, _ = adapter.parse_action(state, "Builder", json.dumps(spaced))
+                assert action is not None, err
+                actual = copy.deepcopy(state.game_state)
+                assert actual.execute_move(action.payload)[0]
+                assert actual.current_structure == canonical.current_structure
+                assert actual.current_spans == canonical.current_spans
+                assert actual.progress_tracker.progress_history == canonical.progress_tracker.progress_history
 
 
 def test_craft_protocol_all3_vs_upstream_resample() -> None:

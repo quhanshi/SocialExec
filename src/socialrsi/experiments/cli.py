@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from importlib import import_module
 import json
 from pathlib import Path
 import subprocess
@@ -9,38 +10,29 @@ import sys
 import time
 from typing import Sequence
 
-from socialrsi.adapters.models.config import CI_MODELS, DEFAULT_MODEL
-from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
-from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
-from socialrsi.experiments import (
-    active_workspace,
-    avalon,
-    craft,
-    ct,
-    decision_replay,
-    enact,
-    external_baselines,
-    first_message,
-    fixed_opening,
-    hanabi,
-    hiddenbench,
-    ncp_exploretom,
-    perspective_study,
-    preliminary,
-    rhs,
-    social_interaction as si,
-)
 from socialrsi.experiments.registry import ROOT, list_experiments, lookup_experiment, resolve_experiment_run
-from socialrsi.runtime.accounting import load_prices, reprice_legacy, usage_report
-from socialrsi.runtime.controller import query_progress, query_task, request_pause
+
+_SOCIAL_TOM = frozenset({"ct", "hanabi", "craft", "rhs", "enact"})
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _parser(selected=None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m socialrsi",
         description="Unified SocialExec CLI for experiment catalog, preview, execution, offline summary, and runtime operations.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    if selected is not None:
+        selected.add_parser(commands)
+        return parser
+
+    from socialrsi.adapters.models.config import CI_MODELS, DEFAULT_MODEL
+    from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES
+    from socialrsi.experiments import (
+        active_workspace, avalon, craft, ct, decision_replay, enact, external_baselines,
+        first_message, fixed_opening, hanabi, hiddenbench, ncp_exploretom,
+        perspective_study, rhs, social_interaction as si,
+    )
+
     active_workspace.add_parser(commands)
     decision_replay.add_parser(commands)
     first_message.add_parser(commands)
@@ -155,6 +147,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def build_parser() -> argparse.ArgumentParser:
+    return _parser()
+
+
 def _resolve_dir(value: str) -> Path:
     p = Path(value)
     if p.is_dir():
@@ -190,13 +186,34 @@ def _preliminary_run(argv: list[str]) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
+    # A dedicated benchmark uses only its own argument definitions and dispatcher.
+    selected = (import_module(f"socialrsi.experiments.{argv[0]}")
+                if argv and argv[0] in _SOCIAL_TOM else None)
+    if selected is None:
+        from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
+        from socialrsi.experiments import (
+            active_workspace, avalon, craft, ct, decision_replay, enact, external_baselines,
+            first_message, fixed_opening, hanabi, hiddenbench, ncp_exploretom,
+            perspective_study, preliminary, rhs, social_interaction as si,
+        )
+        from socialrsi.runtime.accounting import load_prices, reprice_legacy, usage_report
+        from socialrsi.runtime.controller import query_progress, query_task, request_pause
+
+    parser = _parser(selected) if selected is not None else build_parser()
     if argv[:1] == ["run"] and "--" in argv:
         return _preliminary_run(argv[1:])
-    args = parser.parse_args(argv)
+    if selected is None:
+        args = parser.parse_args(argv)
+    else:
+        args, extra = parser.parse_known_args(argv)
+        if extra:
+            # argparse reports unknown options against the full root usage.
+            args = build_parser().parse_args(argv)
     try:
-        if args.command == "list":
+        if selected is not None:
+            result = selected.dispatch(args)
+        elif args.command == "list":
             result = [
                 {
                     "experiment_id": r.experiment_id,
@@ -213,16 +230,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = ncp_exploretom.dispatch(args)
         elif args.command == "avalon":
             result = avalon.dispatch(args)
-        elif args.command == "ct":
-            result = ct.dispatch(args)
-        elif args.command == "hanabi":
-            result = hanabi.dispatch(args)
-        elif args.command == "craft":
-            result = craft.dispatch(args)
-        elif args.command == "rhs":
-            result = rhs.dispatch(args)
-        elif args.command == "enact":
-            result = enact.dispatch(args)
         elif args.command == "first-message":
             result = first_message.dispatch(args)
         elif args.command == "decision-replay":
@@ -444,4 +451,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
 
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    if selected is not None and isinstance(result, dict):
+        batch = result.get("batch")
+        if isinstance(batch, dict) and batch.get("state") in ("incomplete", "paused", "interrupted"):
+            return 1
     return int(bool(isinstance(result, dict) and result.get("error_count")))

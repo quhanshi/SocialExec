@@ -14,15 +14,24 @@ TOMSUP_PYTHON = _VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/pytho
 TOMSUP_WORKER = Path(__file__).with_name("tomsup_worker.py")
 
 
+def _worker_environment() -> dict[str, str]:
+    # Each game already gets its own process. Per-core BLAS pools in every
+    # opponent can exhaust host commit space even with ample physical RAM.
+    return {**os.environ, "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
+
+
 def tomsup_env_ready() -> tuple[bool, str]:
     if not TOMSUP_PYTHON.is_file():
         return False, f"Missing isolated tomsup venv python at {TOMSUP_PYTHON}"
     try:
         res = subprocess.run(
             [str(TOMSUP_PYTHON), "-I", "-X", "utf8", "-c", "import tomsup; print(tomsup.__version__)"],
+            env=_worker_environment(),
             capture_output=True,
             text=True,
-            timeout=10,
+            # A cold isolated NumPy/SciPy import may exceed 10 s alongside
+            # live workers. This bounds preflight only, never a game round.
+            timeout=60,
         )
         ver = res.stdout.strip()
         if res.returncode == 0 and ver == "1.4.1":
@@ -47,6 +56,7 @@ class TomSupSession:
             raise RuntimeError(f"Missing isolated tomsup venv python at {self.python_path}")
         self._proc = subprocess.Popen(
             [str(self.python_path), "-I", "-X", "utf8", "-u", str(TOMSUP_WORKER)],
+            env=_worker_environment(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

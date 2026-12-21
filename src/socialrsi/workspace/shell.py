@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import unified
 from .errors import SandboxInfrastructureError, WorkspaceValidationError
 from .paths import check_files, digest, truncate_text
-from .shell_backend import MAX_COMMAND_BYTES, ShellBackend, ShellFiles, guest_path
+from .shell_backend import MAX_COMMAND_BYTES, ShellBackend, ShellExecResult, ShellFiles, guest_path
 
 PROTOCOL = "socialexec_shell_v6"
 MAX_CALLS = 8
@@ -28,10 +29,35 @@ BASH_TOOL = {
 PLAIN_BASH_TOOL = {**BASH_TOOL, "description": _COMMON + (
     """python -c 'import json; rows=list(map(json.loads,open("events.jsonl"))); print(rows[-1:])'"""
 )}
+COMPACT_BASH_TOOL = {**BASH_TOOL, "description": (
+    "Optional offline Bash in /work. Files persist for this seat and episode. "
+    "Python: from w import context as c. Print compact results (1600 chars)."
+)}
 GAME_BASH_TOOL = {**BASH_TOOL, "description": (
     "Optional offline Bash in /work. Files in /work and /tmp persist for this seat and game. "
     "Python: from w.game import c, moves, new_moves. Print compact results (1600 chars)."
 )}
+TRIAL_BASH_TOOL = {**COMPACT_BASH_TOOL, "description": (
+    "Optional offline Bash in /work. Files persist for this seat and game. "
+    "Python: from w.trials import c, moves, trials. Print compact results (1600 chars)."
+)}
+UNIFIED_BASH_TOOL = {**BASH_TOOL, "description": (
+    "Private offline /work persists this game. Save auto.py to run before future turns. "
+    "Rename to stop. First comment labels scripts. Print briefly."
+)}
+
+
+EXECUTE_BASH_TOOL = {
+    **GAME_BASH_TOOL,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string"},
+            "submit": {"type": "boolean", "description": "True commits the sole JSON action on stdout. Use one call."},
+        },
+        "required": ["command"], "additionalProperties": False,
+    },
+}
 
 
 def guest_files() -> dict[str, bytes]:
@@ -83,7 +109,11 @@ class ShellWorkspace:
     """Keep bounded file snapshots. Only the Docker backend interprets commands."""
 
     def __init__(self, *, episode: str, seat: str, backend=None, max_calls: int = MAX_CALLS,
-                 with_library: bool = True, game_mode: str | None = None):
+                 with_library: bool = True, game_mode: str | None = None, compact: bool = False,
+                 with_trials: bool = False, unified_mode: bool = False,
+                 show_feedback: bool = False, compact_receipts: bool = False,
+                 compare_forecasts: bool = False, bind_rules: bool = False, parallel_rules: bool = False,
+                 lean_rules: bool = False, reuse_first: bool = False):
         if not episode or not seat or max_calls < 1:
             raise ValueError("Provide episode, seat and positive per-turn call limit")
         self.episode, self.seat, self.max_calls = episode, seat, max_calls
@@ -94,14 +124,107 @@ class ShellWorkspace:
         self._hint = ""
         self._lib = guest_files() if with_library else {}
         self.tool = BASH_TOOL if with_library else PLAIN_BASH_TOOL
+        self.unified_mode = unified_mode
+        self.show_feedback = show_feedback
+        self.compact_receipts = compact_receipts
+        self.v2 = show_feedback or compact_receipts
+        self.compare_forecasts = compare_forecasts
+        self.bind_rules = bind_rules
+        self.parallel_rules = parallel_rules
+        self.lean_rules = lean_rules
+        self.reuse_first = reuse_first
+        if reuse_first and not lean_rules:
+            raise ValueError("Reuse prompts require compact evidence")
+        if lean_rules and not parallel_rules:
+            raise ValueError("Compact rule evidence requires parallel rules")
+        if parallel_rules and not bind_rules:
+            raise ValueError("Parallel trials require named rules")
+        if bind_rules and not compare_forecasts:
+            raise ValueError("Named rules require forecast comparisons")
+        self.review_due = False
+        if compare_forecasts and not show_feedback:
+            raise ValueError("Forecast comparisons require visible feedback")
+        self.forecast_benchmark = None
+        if self.v2 and not unified_mode:
+            raise ValueError("Feedback and receipt controls require the unified workspace")
+        if unified_mode:
+            compact = with_trials = True
+        self.compact = compact
+        if compact:
+            if not with_library or game_mode:
+                raise ValueError("Compact prompts require the standard w library")
+            self.tool = COMPACT_BASH_TOOL
+        self.with_trials = with_trials
+        if with_trials:
+            if not compact:
+                raise ValueError("Trial history requires the compact workspace")
+            self._lib["w/trials.py"] = (GUEST / "w/trials.py").read_bytes().replace(b"\r\n", b"\n")
+            self.tool = TRIAL_BASH_TOOL
+            self._views: list[tuple[dict, int]] = []
+            self._prior_moves = b"[]"
+        if unified_mode:
+            self.tool = UNIFIED_BASH_TOOL
+            self._lib = {k: v for k, v in self._lib.items() if k.startswith("w/")}
+            # Keep the old guest modules byte-identical behind one public interface.
+            self._lib["w/_records.py"] = self._lib.pop("w/__init__.py")
+            self._lib["w/_trials.py"] = self._lib.pop("w/trials.py")
+            for name in ("w/pool.py", "w/decision.py"):
+                self._lib[name] = (GUEST / name).read_bytes().replace(b"\r\n", b"\n")
+            self._lib["w/__init__.py"] = (GUEST / "w/session.py").read_bytes().replace(b"\r\n", b"\n")
+            self._lib["README.md"] = (GUEST / "session.md").read_bytes().replace(b"\r\n", b"\n")
+            if self.bind_rules:
+                self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/rules.py").read_bytes().replace(b"\r\n", b"\n")
+                self._lib["w/__main__.py"] = (GUEST / "w/__main__.py").read_bytes().replace(b"\r\n", b"\n")
+                self._lib["README.md"] += (
+                    b"\nSubmit Python on stdin to python -m w to save and run auto.py. "
+                    b"import w and call w.test({'a': f, 'b': g}, use='a') once. "
+                    b"Give 1-10 functions. Replacements are compared against the first test this turn. "
+                    b"RHS functions take (my, opp) choice lists. Others take one view dict. "
+                    b"Use only these inputs, return None if history is insufficient. "
+                    b"Optional checks=[('a', args_tuple, expected)] tests your own examples. "
+                    b"Fit uses up to 64 prior seat views. python -m w use NAME switches the primary "
+                    b"via a versioned header. A fresh submission resets that override.\n")
+                if parallel_rules:
+                    prelude = (GUEST / "w/trial.py").read_bytes().replace(b"\r\n", b"\n")
+                    self._lib["w/__main__.py"] = prelude + b"\n" + self._lib["w/__main__.py"]
+                    self._lib["README.md"] += (
+                        b"V4.2: Revisions to an active program run as trial.py. Only that script is saved. "
+                        b"Both run before a decision while budget permits. Keep the code self-contained. "
+                        b"Use python -m w promote alone to replace auto.py or rm trial.py to discard.\n")
+                if lean_rules:
+                    self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/order.py").read_bytes().replace(b"\r\n", b"\n")
+                    self._lib["README.md"] += (
+                        b"V4.3: Equal predictions across all tested inputs share a line. "
+                        b"Read _runs/rules.txt for this decision's comparison without rerunning scripts. "
+                        b"Online scores are separate from retrospective fit.\n")
+                if reuse_first:
+                    self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/reuse.py").read_bytes().replace(b"\r\n", b"\n")
+                    self._lib["README.md"] += (
+                        b"V4.4: w.n is c['round'], the current decision number. "
+                        b"Use len(w.moves) for past moves. Only a sole rule can omit use. "
+                        b"python -m w promote already reruns the trial.\n")
+            elif self.v2:
+                self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/predict.py").read_bytes().replace(b"\r\n", b"\n")
+                self._lib["README.md"] += (
+                    b"\nOptional w.predict(value) inside auto.py registers the next other-player action. "
+                    b"One final forecast per decision and version. Print your own evidence.\n"
+                    b"Read _runs/last.out or _runs/last.err for the previous Bash output.\n")
+                if compare_forecasts:
+                    self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/candidates.py").read_bytes().replace(b"\r\n", b"\n")
+                    self._lib["README.md"] += (
+                        b"w.predict(fn, candidates={'name': fn}) in auto.py. Up to 4 short ASCII names. "
+                        b"fn(view) returns a prediction or None to skip. Use only that view. "
+                        b"The primary must predict on the current view. A value also works in place of fn. "
+                        b"Fits use up to 64 previous seat views. Plain values register for future scoring only. "
+                        b"After a miss, compare fits separately from previously registered forecasts.\n")
         self.game_mode = game_mode
         if game_mode:
-            if not with_library or game_mode not in {"continuity", "decision"}:
-                raise ValueError("Game modes require w and either continuity or decision")
-            self.tool = GAME_BASH_TOOL
+            if not with_library or game_mode not in {"continuity", "decision", "execute", "pool"}:
+                raise ValueError("Unknown game mode or missing w")
+            self.tool = EXECUTE_BASH_TOOL if game_mode in {"execute", "pool"} else GAME_BASH_TOOL
             self._lib["w/game.py"] = (GUEST / "w/game.py").read_bytes()
             self._lib["README.md"] = (GUEST / "game.md").read_bytes()
-            if game_mode == "decision":
+            if game_mode in {"decision", "execute", "pool"}:
                 self._lib["w/decision.py"] = (GUEST / "w/decision.py").read_bytes()
                 self._lib["README.md"] += (
                     b"\nfrom w.decision import evaluate, regret\n"
@@ -109,23 +232,75 @@ class ShellWorkspace:
                     b"rows = evaluate(actions, {'low': 1, 'high': 3}, lambda a, x: a['gain'] - x*a['cost'])\n"
                     b"print(regret(rows))  # (action, worst gap to best), higher scores are better\n"
                 )
+            if game_mode in {"execute", "pool"}:
+                self._lib["README.md"] += (
+                    b"\nUse bash with submit=true for a single action computed from current data.\n"
+                    b"Save a reusable check.py and rerun it with python check.py. Example ending:\n"
+                    b"import json\nprint(json.dumps(chosen_action))\n"
+                )
+            if game_mode == "pool":
+                self._lib["w/pool.py"] = (GUEST / "w/pool.py").read_bytes()
+                self._lib["README.md"] += (GUEST / "pool.md").read_bytes()
         self._inputs: dict[str, bytes] = {}
         self.round = -1
         self.calls = 0
         self.audit: list[dict] = []
 
     def manifest(self):
-        return {"protocol": PROTOCOL if not self.game_mode else "socialexec_game_v1_" + self.game_mode,
+        protocol = PROTOCOL if not self.game_mode else "socialexec_game_v1_" + self.game_mode
+        if self.with_trials:
+            protocol = unified.PROTOCOL if self.unified_mode else "socialexec_trials_v1"
+        if self.v2:
+            protocol = "socialexec_workspace_v3" if self.compare_forecasts else "socialexec_workspace_v2"
+        if self.bind_rules:
+            protocol = "socialexec_workspace_v4"
+        revision = 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first)
+        return {"protocol": protocol,
+                **({"bind_rules": True, "revision": revision,
+                    "candidate_limit": 10} if self.bind_rules else {}),
+                **({"parallel_rules": True} if self.parallel_rules else {}),
+                **({"lean_rules": True} if self.lean_rules else {}),
+                **({"reuse_first": True} if self.reuse_first else {}),
+                **({"compare_forecasts": True} if self.compare_forecasts else {}),
+                **({"show_feedback": self.show_feedback, "compact_receipts": self.compact_receipts} if self.v2 else {}),
                 "max_calls": self.max_calls, "tool": self.tool,
                 "library_sha256": {path: digest(blob) for path, blob in self._lib.items()}}
 
-    def begin_turn(self, *, context, history, events, task="", parameters=None):
+    def begin_turn(self, *, context, history, events, task="", parameters=None, public_moves=None):
+        self.review_due = False
         if context["seat"] != self.seat or context["round"] <= self.round:
             raise ValueError("Fresh turn from the same seat required")
-        self._inputs = input_files(context, history, events, task=task, parameters=parameters)
+        inputs = input_files(context, history, events, task=task, parameters=parameters)
+        if self.with_trials:
+            # Only archive inputs already presented to this seat. The cursor
+            # excludes any moves preceding the first decision in this workspace.
+            if not isinstance(public_moves, list):
+                raise ValueError("Expected public move records")
+            if self._views and _json(public_moves[:self._views[-1][1]]) != self._prior_moves:
+                raise ValueError("Public move history changed before the prior decision")
+            current = json.loads(inputs["context.json"])
+            archive = (unified.archive(public_moves, self._views, current) if self.unified_mode
+                       else {"moves": public_moves, "views": self._views})
+            inputs["trials.json"] = _json(archive)
+            self._views.append((current, len(public_moves)))
+            self.move_count = len(public_moves)
+            self._prior_moves = _json(public_moves)
+        self._inputs = inputs
+        if self.unified_mode:
+            self._hint = "c keys: " + ", ".join(parameters or {})
+            self.round, self.calls = context["round"], 0
+            return
         self._previous = next((a for a in reversed(self.audit)
                                if a["round"] == self.round and a["exit_code"] == 0
                                and not a["warning"] and "_runs/" not in a["command"]), None)
+        if self.compact:
+            self._hint = "c keys: " + ", ".join(parameters or {})
+            if parameters and "round_history" in parameters:
+                self._hint += ". c['round_history'] is a list of dicts with round, my_choice, opponent_choice, my_payoff."
+            if self.with_trials:
+                self._hint += f" | {len(self._views) - 1} past trials. " + self._trial_fields(parameters or {})
+            self.round, self.calls = context["round"], 0
+            return
         if self.game_mode:
             self._hint = self._game_hint(parameters)
             self.round, self.calls = context["round"], 0
@@ -155,6 +330,21 @@ class ShellWorkspace:
         self._hint = "。".join(parts)
         self.round, self.calls = context["round"], 0
 
+    @staticmethod
+    def _trial_fields(parameters):
+        if "board" in parameters:
+            return ("c['board'][r][col] is an int 0..4 indexing the chip lists. c['own_goal'] is [row, col]. "
+                    "Move keys: player, action, offer_for_actor (actor's total holdings). Your move first in replies.")
+        if "partner_hand" in parameters:
+            return ("Each k in c['own_card_knowledge'] or c['partner_card_knowledge'] has k['color'], "
+                    "k['rank'] (None if unknown), k['plausible_colors'], k['plausible_ranks']. "
+                    "c['partner_hand'][i] has color and rank (0..4). Read moves[i]['move']['action_type']. "
+                    "Your move first in replies.")
+        if "round_history" in parameters:
+            return ("moves == c['round_history']. Read moves[i]['my_choice'] and moves[i]['opponent_choice']. "
+                    "Each replies list holds one simultaneous round.")
+        return ""
+
     def _game_hint(self, parameters):
         moves = parameters["moves"]
         start = parameters["new_from"]
@@ -171,7 +361,7 @@ class ShellWorkspace:
     def turn_hint(self):
         return self._hint
 
-    def dispatch(self, name: str, args: dict) -> str:
+    def dispatch(self, name: str, args: dict, *, scheduled: bool = False) -> str:
         """Compatible with run_private_chat_turn. Return short text to the seat."""
         if not self._inputs:
             raise RuntimeError("Call begin_turn with the current visible view first")
@@ -184,6 +374,11 @@ class ShellWorkspace:
             return "Expected bash(command) with one nonempty command up to 32 KiB."
         command = args["command"]
         snapshot = ShellFiles(self.files)
+        if self.lean_rules and not scheduled:
+            from . import lean
+            detail = lean.current_details(self)
+            if detail:
+                snapshot["_runs/rules.txt"] = detail.encode()
         if self._previous:
             snapshot["_runs/previous.sh"] = self._previous["command"].encode()
         if self.audit:
@@ -196,12 +391,17 @@ class ShellWorkspace:
         try:
             result, updated = self.backend.run(command, snapshot, dict(self._inputs), dict(self._lib))
         except WorkspaceValidationError as exc:
-            return f"Workspace rejected, no changes saved: {exc}"
+            if not (self.unified_mode and scheduled):
+                return f"Workspace rejected, no changes saved: {exc}"
+            # Persist the pause even when validation rejected the scheduled snapshot.
+            result = ShellExecResult(command, "", "", None, False, False, 0, snapshot_error=str(exc) or "rejected")
+            updated = self.files
         if result.sandbox_error:
             raise SandboxInfrastructureError(result.error_message or "Bash sandbox failed")
         run = {"sh": command, "out": result.stdout, "err": result.stderr}
         self._runs.append(run)
         before = self.files
+        marker = None
         warning = ""
         if result.timed_out:
             warning = "Timeout. Changes discarded."
@@ -209,6 +409,10 @@ class ShellWorkspace:
             warning = f"Private snapshot rejected, changes discarded: {result.snapshot_error[:320]}"
         else:
             changes = ShellFiles(updated)
+            if self.v2:
+                from .feedback import MARKER
+                marker = changes.pop(MARKER, None)
+                changes.executables.discard(MARKER)
             for name in list(changes):
                 if name.startswith("_runs/"):
                     del changes[name]
@@ -229,16 +433,75 @@ class ShellWorkspace:
             "changed": {guest_path(p): digest(v) for p, v in self.files.items() if before.get(p) != v},
             "deleted": sorted(map(guest_path, before.keys() - self.files.keys())),
         })
-        out, clipped = truncate_text(result.stdout, 1600)
-        err, err_clipped = truncate_text(result.stderr, 960)
-        note = (f"Preview. Omitted {max(0,len(result.stdout)-1600)} stdout and "
-                f"{max(0,len(result.stderr)-960)} stderr chars. See _runs/last.out and _runs/last.err."
-                if clipped or err_clipped else "")
-        if result.truncated:
-            note = "Output cap reached. Logs retain head and tail. Redirect large results to a file."
-        return "\n".join(x for x in (
-            f"exit={result.exit_code}", warning, out.strip(), err.strip(), note,
-        ) if x)
+        if self.unified_mode:
+            if self.bind_rules:
+                return self._rule_receipt(before, marker, scheduled)
+            notice = unified.track_check(self.files, self.audit, scheduled=scheduled)
+            if marker:
+                from .feedback import register
+                label = register(marker, self.audit[-1], self.files, self.forecast_benchmark, self.move_count,
+                                 trials=self._inputs["trials.json"] if self.compare_forecasts else None,
+                                 show_candidates=not scheduled or self.review_due)
+                notice = "\n".join(filter(None, (notice, label)))
+            return unified.receipt(self.audit[-1], notice, compact=self.compact_receipts)
+        return legacy_receipt(self.audit[-1])
+
+    def _rule_receipt(self, before, marker, scheduled):
+        from .feedback import register
+        e = self.audit[-1]
+        label = ""
+        sequence = reversed(self.audit[:-1]) if self.parallel_rules else self.audit[:-1]
+        prior = next((a["forecast"] for a in sequence if a["round"] == self.round
+                      and a["seat"] == self.seat and "forecast" in a), None)
+        if marker is not None:
+            label = register(marker, e, self.files, self.forecast_benchmark, self.move_count,
+                             trials=self._inputs["trials.json"], bind_rules=True, prior_rule=prior,
+                             lean_rules=self.lean_rules)
+        if self.parallel_rules:
+            from . import parallel
+            result = parallel.intercept(self, before, prior, scheduled, label)
+            if result is not None:
+                return result
+        changed = unified.AUTO in e["changed"] or unified.AUTO in e["deleted"]
+        invalid = marker is not None and "forecast" not in e
+        protect = (unified.AUTO in e["changed"] and marker is None
+                   and unified.check_ready(before, self.audit[:-1]))
+        if changed and (invalid or not unified._complete(e) or protect):
+            # A failed edit is atomic, including any helper files changed by the same command.
+            e["rolled_back"] = {"changed": e["changed"], "deleted": e["deleted"]}
+            e.update(changed={}, deleted=[])
+            self.files = before
+            label = "Edit rejected. Prior files restored. " + (
+                "Use w.test to replace a working rule." if protect and unified._complete(e) else label)
+        notice = unified.track_check(self.files, self.audit, scheduled=scheduled)
+        if self.lean_rules and e.get("forecast"):
+            from . import lean
+            return lean.receipt(e, e["forecast"], expanded=not scheduled or self.review_due)
+        if (invalid and not e.get("rolled_back")) or (unified.AUTO in e["changed"] and not e.get("forecast")):
+            e.pop("armed_sha256", None)
+            notice = "auto.py paused. Test with python auto.py."
+        message = "\n".join(filter(None, (notice, label)))
+        if e.get("forecast") and len(e["stdout"]) > 320:
+            # Preserve the entire stdout in the audit and _runs/last.out. Avoid replaying
+            # prints of nested histories when the verified comparison is already available.
+            e["preview_clipped"] = True
+            return unified.receipt({**e, "stdout":unified._excerpt(e["stdout"].strip(), 200, "out")},
+                                   message, compact=self.compact_receipts)
+        return unified.receipt(e, message, compact=self.compact_receipts)
+
+
+def legacy_receipt(entry):
+    """Original v6 preview, also usable for read-only comparisons on archived results."""
+    out, clipped = truncate_text(entry["stdout"], 1600)
+    err, err_clipped = truncate_text(entry["stderr"], 960)
+    note = (f"Preview. Omitted {max(0,len(entry['stdout'])-1600)} stdout and "
+            f"{max(0,len(entry['stderr'])-960)} stderr chars. See _runs/last.out and _runs/last.err."
+            if clipped or err_clipped else "")
+    if entry["truncated"]:
+        note = "Output cap reached. Logs retain head and tail. Redirect large results to a file."
+    return "\n".join(x for x in (
+        f"exit={entry['exit_code']}", entry["warning"], out.strip(), err.strip(), note,
+    ) if x)
 
 
 def smoke():

@@ -13,6 +13,12 @@ from socialrsi.agents.social_tom.methods import (
     METHOD_ADAPTATION_NOTES,
     METHOD_CAC_HANABI,
     METHOD_HYPOTHETICAL_MINDS,
+    METHOD_RESPONSE_TEXT,
+    TEXT_VARIANTS,
+    METHOD_SOCIALEXEC,
+    METHOD_DOMAIN_TOOLS,
+    METHOD_SOCIALEXEC_DOMAIN,
+    SOCIALEXEC_CONTROLS,
     METHOD_SOCIALEXEC_BASH,
     WORKSPACE_METHODS,
     METHOD_TEXT_BASE,
@@ -48,13 +54,13 @@ def build_social_tom_agent(
     """Instantiate an episode-scoped evaluated-seat agent for the requested method."""
     resolved = resolve_method_id(method_id, benchmark=benchmark)
     common = dict(call_model=call_model, model=model, reasoning_effort=reasoning_effort, budget_policy=budget_policy)
-    if resolved == METHOD_TEXT_BASE:
-        return TextBaseAgent(**common)
+    if resolved in (METHOD_TEXT_BASE, *TEXT_VARIANTS):
+        return TextBaseAgent(method_id=resolved, **common)
     if resolved == METHOD_TOM_GUIDE:
         return ToMGuideAgent(**common)
     if resolved == METHOD_HYPOTHETICAL_MINDS:
         return HypotheticalMindsAgent(**common)
-    if resolved in WORKSPACE_METHODS:
+    if resolved in WORKSPACE_METHODS or resolved == METHOD_DOMAIN_TOOLS:
         return SocialExecWorkspaceAgent(
             method_id=resolved,
             episode_key=episode_key,
@@ -79,6 +85,10 @@ __all__ = [
     "METHOD_ADAPTATION_NOTES",
     "METHOD_CAC_HANABI",
     "METHOD_HYPOTHETICAL_MINDS",
+    "METHOD_SOCIALEXEC",
+    "METHOD_DOMAIN_TOOLS",
+    "METHOD_SOCIALEXEC_DOMAIN",
+    "SOCIALEXEC_CONTROLS",
     "METHOD_SOCIALEXEC_BASH",
     "WORKSPACE_METHODS",
     "METHOD_TEXT_BASE",

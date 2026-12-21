@@ -28,6 +28,10 @@ class BudgetStop(RuntimeError):
     budget_stop = True
 
 
+class _TemporaryBalanceFailure(RuntimeError):
+    """A retryable failure of the read-only account query, with no credentials."""
+
+
 def number(value):
     if isinstance(value, bool) or value is None:
         raise ValueError("Missing or invalid numeric balance")
@@ -89,7 +93,10 @@ class BillingProvider:
                 body=response.json()
         except Exception as exc:
             status=getattr(getattr(exc,"response",None),"status_code",None)
-            raise RuntimeError(f"Balance query failed ({type(exc).__name__}, HTTP {status})") from None
+            temporary = (isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError))
+                         or status in (502, 503, 504))
+            error = _TemporaryBalanceFailure if temporary else RuntimeError
+            raise error(f"Balance query failed ({type(exc).__name__}, HTTP {status})") from None
         if not isinstance(body,dict) or lookup(body,self.extractor["error"]):
             raise ValueError("Balance endpoint returned an error or a non-object")
         remaining_path=self.extractor["remaining"]
@@ -151,6 +158,8 @@ class BalanceBudget:
         self.path=Path(run_dir)/"balance.json"
         self.provider=provider
         self.source_id=hashlib.sha256(provider.url.encode()).hexdigest()
+        key = getattr(provider, "api_key", None)
+        self.account_id = hashlib.sha256((self.source_id + "\0" + key).encode()).hexdigest() if key else None
         self.closed=False
         self.limit=number(limit)
         if self.limit<=0:
@@ -166,14 +175,18 @@ class BalanceBudget:
         self.mode=None
         self.quota=None
         self._baseline_persisted=False
+        self.query_retries=0
         if self.path.exists():
             old=json.loads(self.path.read_text(encoding="utf-8"))
             if old["source_id"] != self.source_id:
                 raise ValueError("Billing endpoint changed; use a new run ID")
+            if "account_id" in old and old["account_id"] != self.account_id:
+                raise ValueError("Billing credential changed. Resume with the original account key or a new run ID.")
             self.initial=number(old["initial"])
             self.low=number(old["lowest"])
             self.unit=old["unit"]
             self._baseline_persisted=True
+            self.query_retries=int(old.get("query_retries", 0))
 
     def snapshot(self):
         with self.lock:
@@ -184,11 +197,41 @@ class BalanceBudget:
                     "drawdown":str(used) if used is not None else None,"limit":str(self.limit),
                     "unit":self.unit,"quota":str(self.quota) if self.quota is not None else None,
                     "mode":self.mode,"updated_at":self.updated_at,"stop_reason":self.reason,
-                    "error":self.error}
+                    "error":self.error,"query_retries":self.query_retries}
 
     def refresh(self):
         try:
             reading=self.provider.read()
+        except _TemporaryBalanceFailure as exc:
+            # All paid admissions call stop_reason(). Block them during recovery,
+            # through validation of the new balance or publication of a stop reason.
+            with self.lock:
+                last = exc
+                for delay in (1, 3):
+                    if self.reason or self.closed or self.stop_event.wait(delay):
+                        break
+                    self.query_retries += 1
+                    try:
+                        reading = self.provider.read()
+                    except _TemporaryBalanceFailure as retry:
+                        last = retry
+                    except Exception as error:
+                        return self._query_failed(error)
+                    else:
+                        return self._apply_reading(reading)
+                return self._query_failed(last)
+        except Exception as exc:
+            return self._query_failed(exc)
+        self._apply_reading(reading)
+
+    def _query_failed(self, exc):
+        with self.lock:
+            self.error=str(exc)[:300]
+            self.reason=self.reason or "balance_query_failed"
+        logging.getLogger(__name__).warning("Balance query failed (paused): %s", exc)
+
+    def _apply_reading(self, reading):
+        try:
             with self.lock:
                 if self.unit is not None and reading.unit!=self.unit:
                     raise ValueError("Account balance unit changed")
@@ -207,14 +250,9 @@ class BalanceBudget:
                     self.reason=self.reason or "account_balance_exhausted"
                 snap=self.snapshot()
         except Exception as exc:
-            # Pause before admitting further charges against an unverified balance.
-            with self.lock:
-                self.error=str(exc)[:300]
-                self.reason=self.reason or "balance_query_failed"
-            logging.getLogger(__name__).warning("Balance query failed (paused): %s", exc)
-            return
+            return self._query_failed(exc)
         try:
-            save_snapshot(self.path,snap)
+            save_snapshot(self.path,{**snap, "account_id":self.account_id})
             self._baseline_persisted=True
             append_jsonl_atomic(self.path.with_name("balance_history.jsonl"),snap)
         except OSError as exc:

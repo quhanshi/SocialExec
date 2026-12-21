@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 import hashlib
 import json
+import logging
 import subprocess
 import sys
 import types
@@ -46,6 +47,13 @@ def load_upstream_modules() -> dict[str, Any]:
     from task_progress_tracker import TaskProgressTracker
     from agents.environment import EnhancedGameState, get_oracle_moves
     from agents.oracle import enumerate_correct_actions
+
+    # CRAFT catches print failures inside move validation. A GBK pipe cannot
+    # print the span arrow, so valid large blocks disappear from the shortlist.
+    # Route just the pinned simulator modules' diagnostics away from stdout.
+    for obj in (EnhancedGameState, TaskProgressTracker, enumerate_correct_actions):
+        module = sys.modules[obj.__module__]
+        module.print = logging.getLogger(f"{__name__}.{module.__name__}").debug
 
     return {
         "EnhancedGameState": EnhancedGameState,

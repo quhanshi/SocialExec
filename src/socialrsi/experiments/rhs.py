@@ -17,7 +17,7 @@ from socialrsi.adapters.benchmarks.rhs import (
 )
 from socialrsi.adapters.benchmarks.rhs.splits import DEFAULT_SPLITS_PATH
 from socialrsi.adapters.models.config import DEFAULT_MODEL
-from socialrsi.agents.social_tom import FOUR_METHODS, resolve_method_id
+from socialrsi.agents.social_tom import FOUR_METHODS, WORKSPACE_METHODS, resolve_method_id
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
 from socialrsi.experiments.resources import ROOT
 from socialrsi.experiments.rhs_probes import run_live_probes, run_offline_diagnostic_on_run
@@ -27,6 +27,8 @@ from socialrsi.experiments.social_tom_suite import (
     build_frozen_manifest,
     preview_plan,
     run_live_or_offline_batch,
+    scripted_policy_probe,
+    scripted_domain_probe,
 )
 
 EXPERIMENT_ID = "workspace/rhs"
@@ -188,10 +190,31 @@ def make_scripted_rhs_model() -> Any:
                 "finish_reason": "stop",
             }
         if tools and "_bash" in t:
-            base_key = t.split("_bash")[0]
+            if any(tool["name"] == "policy" for tool in tools):
+                return scripted_policy_probe(usage, "return {'action': c['round_no'] % 2}")
+            base_key = t.rsplit("_bash", 1)[0]
             if bash_state.get(base_key, 0) == 0 and not any(m.get("role") == "assistant" for m in messages):
                 bash_state[base_key] = 1
-                cmd = "python3 -c \"from w import context; print('rhs_round', context.get('round'))\""
+                if any(tool["name"] == "domain" for tool in tools):
+                    return scripted_domain_probe(usage, tools)
+                # Reuse the same script to verify that inputs refresh between decisions.
+                cmd = """cat >probe.py <<'PY'
+from w import context as c
+rows = c['round_history']
+assert len(rows) == c['round_no'] - 1
+assert sum(r['my_payoff'] for r in rows) == c['cumulative_payoff']
+print('rhs_round', c['round_no'])
+PY
+python probe.py""" if "Current round: 1 /" in last_user else "python probe.py"
+                if "w.new_moves" in system:
+                    cmd = cmd.replace("from w import context as c", "from w import c")
+                if "from w.trials import" in system:
+                    cmd = """python - <<'PY'
+from w.trials import c, moves, trials
+assert moves == c['round_history']
+assert [row for _, replies in trials for row in replies] == moves
+print("rhs_round", c['round_no'])
+PY"""
                 return {
                     "text": "",
                     "usage": usage,
@@ -300,7 +323,7 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                 "text_base": 1.05,
                 "tom_guide_adapted": 2.05,
                 "hypothetical_minds_adapted": 3.2,
-                "socialexec_bash_w": 2.2,
+                **dict.fromkeys(WORKSPACE_METHODS, 5.5),
             },
             est_turns_per_episode=50.0,
             export_manifest=args.export_manifest,

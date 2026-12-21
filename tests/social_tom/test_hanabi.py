@@ -1,6 +1,9 @@
 """Tests for Hanabi Cross-Play HLE Docker parity, partners, and CARD_KNOWLEDGE isolation."""
 from __future__ import annotations
 
+import hashlib
+import json
+
 import pytest
 
 from socialrsi.adapters.benchmarks.hanabi import (
@@ -20,6 +23,35 @@ pytestmark = pytest.mark.skipif(
 
 def _partner_step_cb(state, pid: int, p_obs: dict) -> dict:
     return state.partner_agent.act(p_obs, session=state.session, player_id=pid)
+
+
+def test_rule_partners_reproduce_reference_actions_on_smoke_deck():
+    # Generated separately by the original Experiments/Rulebased agents at
+    # dde3edbf on raw HLE observations, with one Random(deck_seed) per seat.
+    reference = [
+        ("iggi", "internal", 80, 9, "720d75067ca3a441d11b897cca2605b5cecc56b361930d9890be28db6d18c884"),
+        ("outer", "piers", 73, 12, "2df143ce87b02dc399374ef395557c6a0eaee5a8246b8b37b1899bb1b8231bcc"),
+        ("piers", "van_den_bergh", 74, 13, "569f6904f9f080083a77ee64d74eca44e9947af884f3acefe8e429337889b861"),
+        ("flawed", "legal_random", 3, 0, "a139fd3fae542cd5aefb6ce4cf1ffe8fad3f293bf51e4ee8861131e398deaeca"),
+    ]
+    seed = load_hanabi_decks("smoke")[0].deck_seed
+    session = HLEDockerSession()
+    try:
+        for left, right, length, score, expected in reference:
+            snap = session.reset({"seed": seed})
+            agents = [build_hanabi_partner(name, seed=seed) for name in (left, right)]
+            moves = []
+            while not snap["offline_truth"]["done"]:
+                pid = snap["offline_truth"]["cur_player"]
+                view = snap["player_views"][str(pid)]
+                move = agents[pid].act(view)
+                assert move in view["legal_moves"]
+                moves.append(move)
+                snap = session.step(move)
+            digest = hashlib.sha256(json.dumps(moves, sort_keys=True).encode()).hexdigest()
+            assert (len(moves), snap["offline_truth"]["score"], digest) == (length, score, expected), (left, right)
+    finally:
+        session.close()
 
 
 def test_hanabi_adapter_matches_direct_hle_docker_step_for_step() -> None:
@@ -170,7 +202,6 @@ def test_hanabi_three_partners_differ_on_same_obs_and_finish_both_seats() -> Non
 
 def test_all_arms_receive_full_public_history_and_discards():
     from socialrsi.workspace.shell import input_files
-    import json
 
     adapter = HanabiAdapter()
     state = adapter.initialize({"item_id": load_hanabi_decks(split="smoke")[0].deck_id,
@@ -184,6 +215,8 @@ def test_all_arms_receive_full_public_history_and_discards():
             adapter.execute_action(state, Action(kind="hanabi", seat=seat, name=move["action_type"], payload=move))
         text = adapter.render_turn_prompt(state, "P0")[1][0]["content"]
         files = input_files(**adapter.shell_projection(state, "P0", 15))
+        assert json.loads(files["context.json"])["rank_copies"] == [3, 2, 2, 2, 1]
+        assert "[3, 2, 2, 2, 1]" in adapter.render_turn_prompt(state, "P0")[0]
         cards = json.loads(files["context.json"])["discard_pile"]
         assert len(json.loads(files["history.json"])) == text.count("- Turn ") == 28
         assert len(cards) == 14 and str(cards) in text

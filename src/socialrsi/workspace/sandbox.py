@@ -229,6 +229,7 @@ class IsolatedDockerSandbox:
         cmd = [
             "docker",
             "run",
+            *(["--pull=never"] if self.image.startswith("sha256:") else []),
             "-d",
             "--name",
             self.container_name,
@@ -285,6 +286,7 @@ class IsolatedDockerSandbox:
             "container_name": self.container_name,
             "container_id": self.container_id[:12],
             "image": cfg.get("Image"),
+            "image_id": info.get("Image"),
             "user": cfg.get("User"),
             "network_mode": hc.get("NetworkMode"),
             "cap_drop": hc.get("CapDrop"),

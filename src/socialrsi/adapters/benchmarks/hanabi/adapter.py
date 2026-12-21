@@ -7,12 +7,12 @@ import json
 from typing import Any
 
 from socialrsi.adapters.benchmarks.hanabi.hle_bridge import HLEDockerSession
-from socialrsi.adapters.benchmarks.hanabi.partners import RANK_MULTIPLICITY, build_hanabi_partner
+from socialrsi.adapters.benchmarks.hanabi.partners import PARTNER_POOLS, RANK_MULTIPLICITY, build_hanabi_partner
 from socialrsi.adapters.benchmarks.hanabi.splits import HanabiDeckSpec, load_hanabi_decks
 from socialrsi.agents.social_tom.methods import extract_json_object
 from socialrsi.core.models import Action, Event, SeatView
 
-PROTOCOL_VERSION = "hanabi_hle2p_cardknowledge_v1"
+PROTOCOL_VERSION = "hanabi_hle2p_cardknowledge_v2"
 SEAT_NAMES = ("P0", "P1")
 
 
@@ -60,7 +60,6 @@ class HanabiAdapter:
             deck_id = scenario_ref.get("item_id")
             deck_seed = scenario_ref.get("deck_seed")
             eval_seat = str(scenario_ref.get("evaluated_seat", "P0"))
-            partner_name = str(scenario_ref.get("other_roles", "hle_simple"))
             decks = load_hanabi_decks()
             if deck_id:
                 spec = next(d for d in decks if d.deck_id == str(deck_id))
@@ -69,14 +68,15 @@ class HanabiAdapter:
         elif isinstance(scenario_ref, HanabiDeckSpec):
             spec = scenario_ref
             eval_seat = "P0"
-            partner_name = "hle_simple"
         else:
             decks = load_hanabi_decks()
             spec = next(d for d in decks if d.deck_id == str(scenario_ref))
             eval_seat = "P0"
-            partner_name = "hle_simple"
 
         eff_seed = spec.deck_seed if seed is None else int(seed)
+        default = PARTNER_POOLS.get(spec.split, PARTNER_POOLS["screen"])[0]
+        partner_name = str(scenario_ref.get("other_roles", default)) if isinstance(scenario_ref, dict) else default
+        partner = build_hanabi_partner(partner_name, seed=eff_seed)
         eval_id = 0 if eval_seat == "P0" else 1
         session = HLEDockerSession()
         session.start()
@@ -96,7 +96,7 @@ class HanabiAdapter:
             seed=eff_seed,
             evaluated_seat_id=eval_id,
             partner_name=partner_name,
-            partner_agent=build_hanabi_partner(partner_name),
+            partner_agent=partner,
             session=session,
             snapshot=snap,
         )
@@ -131,6 +131,7 @@ class HanabiAdapter:
         # Strict isolation: NEVER include offline_truth or true own hand!
         extra = {
             "observer_player": seat_name,
+            "rank_copies": [RANK_MULTIPLICITY[i] for i in range(5)],
             "current_player": SEAT_NAMES[int(p_obs["current_player"])],
             "life_tokens": int(p_obs["life_tokens"]),
             "information_tokens": int(p_obs["information_tokens"]),
@@ -172,20 +173,25 @@ class HanabiAdapter:
         own_kn_lines = []
         for idx, kn in enumerate(ex["own_card_knowledge"]):
             own_kn_lines.append(
-                f"  Slot {idx}: hinted_color={kn['color']}, hinted_rank_idx={kn['rank']} "
-                f"(plausible_colors={kn['plausible_colors']}, plausible_ranks_0idx={kn['plausible_ranks']})"
+                f"  Slot {idx}: color={kn['color']}, rank={kn['rank']}, "
+                f"plausible_colors={kn['plausible_colors']}, plausible_ranks={kn['plausible_ranks']}"
             )
         partner_lines = []
         for idx, (card, kn) in enumerate(zip(ex["partner_hand"], ex["partner_card_knowledge"])):
             partner_lines.append(
-                f"  Slot {idx}: {card['color']}{card['rank'] + 1} (rank_idx={card['rank']}) | "
-                f"partner_knows_color={kn['color']}, partner_knows_rank_idx={kn['rank']}, "
-                f"plausible_colors={kn['plausible_colors']}, plausible_ranks_0idx={kn['plausible_ranks']}"
+                f"  Slot {idx}: {card['color']}{card['rank'] + 1} (rank={card['rank']}) | "
+                f"partner knows: color={kn['color']}, rank={kn['rank']}, "
+                f"plausible_colors={kn['plausible_colors']}, plausible_ranks={kn['plausible_ranks']}"
             )
         hist_lines = [f"- Turn {m['turn']} ({m['player']}): {m['summary']}" for m in state.public_log]
         system = (
             "You are playing 2-player standard Hanabi (5 colors R/Y/G/W/B, 5 ranks 0..4 representing 1..5, "
             "hand size up to 5 ordered oldest=0 to newest, 8 max info tokens, 3 life tokens). "
+            f"Copies per color by rank index 0..4 are {ex['rank_copies']}. "
+            "A play succeeds exactly when rank (0..4) equals that color's fireworks count. "
+            "A misplay discards the card and costs one life. Hints cost one info and mark all matches. "
+            "Discarding or completing a color restores one info up to 8. After the last draw each player "
+            "gets one final turn. Maximize team fireworks total (zero if all lives are lost). "
             "You CANNOT see your own cards. You only see your card knowledge (hints & negative exclusions) and your partner's hand. "
             "Output STRICT JSON matching one of the legal moves."
         )
@@ -194,7 +200,7 @@ class HanabiAdapter:
             f"Fireworks (0..5 built per color): {json.dumps(fw)}\n"
             f"Info tokens: {ex['information_tokens']} / 8 | Life tokens: {ex['life_tokens']} / 3 | Deck remaining: {ex['deck_size']}\n"
             f"Discard pile ({len(ex['discard_pile'])} cards): {ex['discard_pile']}\n\n"
-            f"YOUR HAND KNOWLEDGE (cannot see own cards):\n" + "\n".join(own_kn_lines) + "\n\n"
+            f"YOUR HAND KNOWLEDGE (cannot see own cards, None if unknown, ranks 0..4):\n" + "\n".join(own_kn_lines) + "\n\n"
             f"PARTNER HAND:\n" + "\n".join(partner_lines) + "\n\n"
             f"PUBLIC MOVES:\n" + ("\n".join(hist_lines) if hist_lines else "None (Opening turn)") + "\n\n"
             f"LEGAL MOVES (pick exact JSON object matching one entry):\n{json.dumps(ex['legal_moves'])}\n\n"
@@ -226,13 +232,16 @@ class HanabiAdapter:
             if not isinstance(color, str):
                 return None, f"color must be string, got {color!r}", "schema_error"
             cand["color"] = color.upper()
-            cand["target_offset"] = int(obj.get("target_offset", 1))
         elif atype == "REVEAL_RANK":
             rank = obj.get("rank")
             if type(rank) is not int:
                 return None, f"rank must be 0-based int (0..4), got {rank!r}", "schema_error"
             cand["rank"] = rank
-            cand["target_offset"] = int(obj.get("target_offset", 1))
+        if atype in ("REVEAL_COLOR", "REVEAL_RANK"):
+            offset = obj.get("target_offset", 1)
+            if type(offset) is not int:
+                return None, f"target_offset must be int, got {offset!r}", "schema_error"
+            cand["target_offset"] = offset
 
         if cand not in legal_moves:
             return None, f"Move {cand} is not in legal_moves", "illegal_action"
@@ -467,6 +476,7 @@ class HanabiAdapter:
                 f"life={ex['life_tokens']}/3, deck={ex['deck_size']}"
             ),
             "parameters": {
+                "rank_copies": ex["rank_copies"],
                 "fireworks": ex["fireworks"],
                 "information_tokens": ex["information_tokens"],
                 "life_tokens": ex["life_tokens"],

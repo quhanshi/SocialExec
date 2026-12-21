@@ -276,7 +276,7 @@ def save_episode(study, task, *, malformed=False):
 
 
 def run_synthetic_batch(study, attempted, *, malformed):
-    provider = Mock(url="mock", poll_seconds=60)
+    provider = Mock(url="mock", poll_seconds=60, api_key=None)
     provider.read.return_value = BalanceReading(Decimal(100), "test")
 
     def worker(task, scheduler):

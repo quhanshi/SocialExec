@@ -7,6 +7,7 @@ import io
 import json
 import math
 import re
+import secrets
 import subprocess
 import tarfile
 import threading
@@ -18,7 +19,7 @@ from socialrsi.workspace.paths import MAX_BYTES, MAX_FILE, MAX_FILES, check_file
 from socialrsi.workspace.sandbox import BashExecResult, IsolatedDockerSandbox, inject_raw_tar
 
 
-INPUT_FILES = frozenset({"history.json", "events.jsonl", "context.json", "task.md", "transcript.txt"})
+INPUT_FILES = frozenset({"history.json", "events.jsonl", "context.json", "task.md", "transcript.txt", "trials.json"})
 MAX_COMMAND_BYTES = 32 * 1024
 _COMMAND_FILE = ".socialexec-command"
 # Archive-only namespace. Never expose this staging directory to Bash.
@@ -28,6 +29,7 @@ _STDOUT_LIMIT = 64 * 1024
 _STDERR_LIMIT = 16 * 1024
 _RESULT_LIMIT = 512 * 1024
 _ARCHIVE_LIMIT = MAX_BYTES + 2 * 1024 * 1024
+_EXPORT_TIMEOUT = 15
 _INVALID_SNAPSHOT = 65
 
 
@@ -41,8 +43,10 @@ def guest_path(path: str) -> str:
 _RUN_COMMAND = """
 import json, os, selectors, signal, subprocess, sys
 
-command_path, stdout_limit, stderr_limit, tmp_dir, *inputs = sys.argv[1:]
+command_path, stdout_limit, stderr_limit, tmp_dir, count, *args = sys.argv[1:]
+inputs, exporter = args[:int(count)], args[int(count):]
 with open(command_path, 'rb') as source:
+    frame_prefix = source.read(32).decode('ascii')
     command = source.read().decode('utf-8')
 os.unlink(command_path)
 # The validated archive arrived under /work. Restore /tmp on its own noexec mount.
@@ -105,12 +109,15 @@ for buffer, limit in zip(buffers, limits):
     utf8 = buffer.decode('utf-8', 'replace').encode('utf-8')
     truncated |= len(utf8) > limit
     decoded.append(utf8[:limit].decode('utf-8', 'ignore'))
-print(json.dumps({
+print(frame_prefix + json.dumps({
     'exit_code': exit_code if exit_code >= 0 else 128 - exit_code,
     'stdout': decoded[0],
     'stderr': decoded[1],
     'truncated': truncated,
-}))
+}), flush=True)
+# A fresh isolated interpreter exports files only after the child has been reaped.
+os.chdir('/')
+os.execv(sys.executable, [sys.executable, '-I', '-S', '-B', '-c', *exporter])
 """
 
 
@@ -220,22 +227,33 @@ class _Captured:
     stdout: bytes
     stderr: bytes
     truncated: bool
+    command_json: bytes | None = None
 
 
-def _capture(args: list[str], *, timeout: float, stdout_limit: int) -> _Captured:
+def _capture(args: list[str], *, timeout: float, stdout_limit: int, marker: bytes | None = None) -> _Captured:
     """Drain both Docker streams concurrently while bounding allocations."""
     failures: list[OSError] = []
     outputs = [bytearray(), bytearray()]
     overflow = [False, False]
+    command_json = None
+    ready = threading.Event()
+    export_timeout = False
 
     def read(stream: BinaryIO, index: int, limit: int) -> None:
+        nonlocal command_json
         try:
+            if index == 0 and marker is not None:
+                line = stream.readline(len(marker) + _RESULT_LIMIT)
+                if line.startswith(marker) and line.endswith(b"\n"):
+                    command_json = line[len(marker):]
+                ready.set()
             while chunk := stream.read1(32768):
                 remaining = limit - len(outputs[index])
                 outputs[index].extend(chunk[:remaining])
                 overflow[index] |= len(chunk) > remaining
         except OSError as exc:
             failures.append(exc)
+            ready.set()
 
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         assert proc.stdout is not None and proc.stderr is not None
@@ -246,7 +264,21 @@ def _capture(args: list[str], *, timeout: float, stdout_limit: int) -> _Captured
         for thread in readers:
             thread.start()
         try:
-            exit_code = proc.wait(timeout=timeout)
+            if marker is None:
+                exit_code = proc.wait(timeout=timeout)
+            else:
+                if not ready.wait(timeout):
+                    raise subprocess.TimeoutExpired(args, timeout)
+                if command_json is None:
+                    proc.kill()
+                    exit_code = -1
+                else:
+                    try:
+                        exit_code = proc.wait(timeout=_EXPORT_TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        export_timeout = True
+                        exit_code = -1
         except subprocess.TimeoutExpired:
             proc.kill()
             raise
@@ -255,7 +287,11 @@ def _capture(args: list[str], *, timeout: float, stdout_limit: int) -> _Captured
                 thread.join()
     if failures:
         raise DockerSandboxUnavailableError("Could not read the Docker process output") from failures[0]
-    return _Captured(exit_code, bytes(outputs[0]), bytes(outputs[1]), any(overflow))
+    if marker is not None and command_json is None:
+        detail = outputs[1].decode("utf-8", "replace").strip()
+        raise DockerSandboxUnavailableError(f"Docker command execution failed: {detail or 'invalid command frame'}")
+    stderr = b"Workspace export timed out" if export_timeout else bytes(outputs[1])
+    return _Captured(exit_code, bytes(outputs[0]), stderr, any(overflow), command_json)
 
 
 def _validate_files(files: dict[str, bytes]) -> None:
@@ -321,6 +357,25 @@ class ShellBackend:
             raise ValueError("The shell timeout must be positive and finite")
         self.image = image
         self.timeout_s = timeout_s
+        # Frozen experiment manifests already carry the local content ID.
+        self._image_id = image if re.fullmatch(r"sha256:[0-9a-f]{64}", image) else None
+        self._image_lock = threading.Lock()
+
+    def _local_image_id(self) -> str:
+        """Pin the first local image for this backend. Never cache a container."""
+        with self._image_lock:
+            if self._image_id is None:
+                image = _capture(
+                    ["docker", "image", "inspect", "--format", "{{.Id}}", "--", self.image],
+                    timeout=10,
+                    stdout_limit=256,
+                )
+                _require_success(image, "Could not find the local shell image")
+                image_id = image.stdout.decode("ascii").strip()
+                if re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None:
+                    raise DockerSandboxUnavailableError("Docker did not return a valid local image ID")
+                self._image_id = image_id
+            return self._image_id
 
     def run(
         self,
@@ -348,20 +403,12 @@ class ShellBackend:
                     or inputs.keys() - INPUT_FILES):
                 raise WorkspaceValidationError("Invalid use of a reserved shell input path")
 
-            # Starting by local ID avoids implicitly pulling a missing tag.
-            image = _capture(
-                ["docker", "image", "inspect", "--format", "{{.Id}}", "--", self.image],
-                timeout=10,
-                stdout_limit=256,
-            )
-            _require_success(image, "Could not find the local shell image")
-            image_id = image.stdout.decode("ascii").strip()
-            if re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None:
-                raise DockerSandboxUnavailableError("Docker did not return a valid local image ID")
+            image_id = self._local_image_id()
             sandbox = IsolatedDockerSandbox(image=image_id, name_prefix="socialexec_shell")
             posture = sandbox.start()
             if (
-                posture.get("network_mode") != "none"
+                posture.get("image_id") != image_id
+                or posture.get("network_mode") != "none"
                 or posture.get("user") != "1000:1000"
                 or not posture.get("readonly_rootfs")
                 or posture.get("binds")
@@ -371,11 +418,14 @@ class ShellBackend:
             ):
                 raise DockerSandboxUnavailableError("Docker shell isolation could not be verified")
 
+            # The supervisor reads and unlinks this file before launching Bash.
+            # Keep the one-use frame marker out of its argv and environment.
+            marker = secrets.token_hex(16).encode("ascii")
             inject_raw_tar(
                 sandbox,
                 {
                     **inputs,
-                    _COMMAND_FILE: command_data,
+                    _COMMAND_FILE: marker + command_data,
                     **files,
                     **{f"lib/{path}": data for path, data in library.items()},
                 },
@@ -383,24 +433,26 @@ class ShellBackend:
                 executables=frozenset(getattr(files, "executables", ())),
             )
             try:
-                captured = _capture(
+                archive = _capture(
                     [
                         "docker", "exec", "-u", "1000:1000", "-w", "/work",
                         "-e", "PYTHONPATH=/work/lib:/work",
                         "-e", "PYTHONDONTWRITEBYTECODE=1",
                         sandbox.container_name, "/usr/local/bin/python", "-I", "-S", "-B", "-c",
                         _RUN_COMMAND, f"/work/{_COMMAND_FILE}", str(_STDOUT_LIMIT), str(_STDERR_LIMIT),
-                        _TMP_DIR, *sorted(inputs),
+                        _TMP_DIR, str(len(inputs)), *sorted(inputs),
+                        _EXPORT_FILES, str(MAX_FILES), str(MAX_BYTES), str(MAX_FILE),
+                        str(_INVALID_SNAPSHOT), _TMP_DIR, *sorted(_RESERVED),
                     ],
                     timeout=self.timeout_s,
-                    stdout_limit=_RESULT_LIMIT,
+                    stdout_limit=_ARCHIVE_LIMIT,
+                    marker=marker,
                 )
             except subprocess.TimeoutExpired:
                 result.timed_out = True
                 result.stderr = f"Command exceeded {self.timeout_s:g}s timeout and was terminated."
             else:
-                _require_success(captured, "Docker command execution failed")
-                payload = json.loads(captured.stdout)
+                payload = json.loads(archive.command_json or b"")
                 if (
                     not isinstance(payload, dict)
                     or type(payload.get("exit_code")) is not int
@@ -415,16 +467,6 @@ class ShellBackend:
                 result = replace(
                     result, exit_code=payload["exit_code"], stdout=payload["stdout"],
                     stderr=payload["stderr"], truncated=payload["truncated"],
-                )
-                archive = _capture(
-                    [
-                        "docker", "exec", "-u", "1000:1000", "-w", "/", sandbox.container_name,
-                        "/usr/local/bin/python", "-I", "-S", "-B", "-c", _EXPORT_FILES,
-                        str(MAX_FILES), str(MAX_BYTES), str(MAX_FILE), str(_INVALID_SNAPSHOT),
-                        _TMP_DIR, *sorted(_RESERVED),
-                    ],
-                    timeout=15,
-                    stdout_limit=_ARCHIVE_LIMIT,
                 )
                 if archive.exit_code == _INVALID_SNAPSHOT and not archive.truncated:
                     result.snapshot_error = archive.stderr.decode("utf-8", "replace").strip() or "Invalid snapshot"
