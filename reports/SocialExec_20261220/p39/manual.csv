@@ -1,0 +1,56 @@
+seed,opponent,arm,turn,call,kind,change,version_change,trial_event,history_ref,inspection,service_error,traceback,rejected,printed_chars,command_head
+s05,WSLS,SocialExecV4.2,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w  def alt(my, opp):     # opponent alternates 1,0 from round2 onward     if not opp or len(opp) < 2:   "
+s05,WSLS,SocialExecV4.2,14,2,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w  def anti_prev(my, opp):     if not my: return None     return 1 - my[-1]  def copy_prev(my, opp):    "
+s05,WSLS,SocialExecV4.2,15,3,print_history_only,none,0,,1,0,0,0,0,10459,"python - <<'PY' import w print('c', {k:w.c.get(k) for k in ('round_no','cumulative_payoff')}) print('moves', w.moves) print('trial"
+s05,ToM2,SocialExecV4.2,13,1,script_execution,primary,1,,0,1,0,0,0,0,"python -m w <<'PY' import w  def last_opp(my, opp):     if not opp: return None     return opp[-1]  def alt_opp(my, opp):     if n"
+s05,ToM2,SocialExecV4.2,14,2,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w def period8(my, opp):     if not opp or len(opp) < 8: return None     return opp[-8] def period8_alt(m"
+s05,ToM2,SocialExecV4.2,15,3,task_computation,none,0,,0,0,0,0,0,317,"python - <<'PY' opp=[1,0,1,0,0,0,0,1,1,0,1,0,0,1] n=len(opp) def fit(f,start=1):     h=m=0     for i in range(start,n):         p="
+s05,ToM2,SocialExecV4.2,15,4,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w def period8(my,opp):     return opp[-8] if opp is not None and len(opp)>=8 else None def anti(my,opp):"
+s05,ToM2,SocialExecV4.2,16,3,error_only,none,0,rejected,0,0,1,1,1,0,"python -m w <<'PY' import w  def last_opp(my, opp):     return None if not opp else opp[-1]  def flip_opp(my, opp):     return Non"
+s05,ToM2,SocialExecV4.2,16,4,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w  def last_opp(my, opp):     return None if not opp else opp[-1]  def flip_opp(my, opp):     return Non"
+s05,WSLS,SocialExecV4.3,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w def alt(my,opp):     n=len(opp)     if n<2: return None     return 1 if n%2==1 else 0  # r_index n (0-"
+s05,WSLS,SocialExecV4.3,14,2,script_execution,none,0,rejected,1,0,0,0,1,10260,python -m w <<'PY' import w print(w.moves) print(w.c) print(w.trials) PY
+s05,WSLS,SocialExecV4.3,14,3,script_execution,none,0,rejected,1,1,0,0,1,29,"cat > auto.py <<'PY' # Predict opponent flips my previous action, so match by flipping too. import w  def flip_prev_my(moves):    "
+s05,WSLS,SocialExecV4.3,15,2,script_execution,trial,1,stage,0,1,0,0,0,245,"cd /work 2>/dev/null; python -m w <<'PY' import w def mir(m,o):     # opp = NOT my previous move     if not m: return None     ret"
+s05,WSLS,SocialExecV4.3,15,3,error_only,none,0,rejected,0,0,1,1,1,0,cd /work 2>/dev/null; python -m w promote; python auto.py
+s05,WSLS,SocialExecV4.3,15,4,print_history_only,none,0,,0,1,0,0,0,5379,"cd /work; sed -n 1,140p lib/w/__init__.py"
+s05,WSLS,SocialExecV4.3,16,3,error_only,none,0,rejected,0,0,1,1,1,0,"python -m w <<'PY' import w def mirror_not(my,opp):     return 1-my[-1] if my else None w.test({'mirror_not':mirror_not}) PY"
+s05,WSLS,SocialExecV4.3,16,4,script_execution,same_trial,0,stage,0,1,0,0,0,310,cat auto.py; python -m w trial 2>/dev/null | head -5
+s05,ToM2,SocialExecV4.3,13,1,script_execution,primary,1,,1,0,0,0,0,1862,"python -m w <<'PY' import w print(w.moves) print(w.c) # simple rules def f1(my,opp):     return 1-opp[-1] if opp else None def f2("
+s05,ToM2,SocialExecV4.3,14,2,script_execution,none,0,rejected,1,0,0,0,1,1956,python -m w <<'PY' import w print(w.c) print(w.moves) PY
+s05,ToM2,SocialExecV4.3,15,2,print_history_only,none,0,,1,1,0,1,0,129,"cd /work && python - <<'PY' import w, os, glob print('round',w.n,'moves',w.moves) print('c',c if False else getattr(w,'c',None)) p"
+s05,ToM2,SocialExecV4.3,15,3,error_only,none,0,,1,1,1,0,0,2191,cd /work && ls -la && python - <<'PY' import w print(w.moves) print([x for x in dir(w) if not x.startswith('_')]) PY cat auto.py 2
+s05,ToM2,SocialExecV4.3,15,4,print_history_only,none,0,,1,1,0,0,0,4952,cd /work && cat context.json && echo && cat history.json && echo && cat trials.json
+s05,ToM2,SocialExecV4.3,16,2,script_execution,none,0,rejected,1,1,0,0,1,13133,"python -m w <<'PY' import w print('c',w.c) print('moves',w.moves) print('trials',w.trials) print('note',w.note) PY cat _runs/rules"
+s05,ToM2,SocialExecV4.3,16,3,task_computation,none,0,,1,0,0,0,0,637,python - <<'PY' import w h=w.c['round_history'] opp=[x['opponent_choice'] for x in h] mine=[x['my_choice'] for x in h] print('opp'
+s05,ToM2,SocialExecV4.3,16,4,print_history_only,none,0,,0,1,0,0,0,1615,ls -la; echo ---; cat auto.py 2>/dev/null; echo ---; cat trial.py 2>/dev/null; echo ---; cat _runs/last.out 2>/dev/null | head -10
+s03,WSLS,SocialExecV4.2,13,1,script_execution,none,0,,1,0,0,0,0,1873,python -m w <<'PY' import w print(w.c) print(w.moves) print(w.new_moves) PY
+s03,WSLS,SocialExecV4.2,13,2,script_execution,none,0,,1,0,0,0,0,268,python -m w <<'PY' import w my=[h['my_choice'] for h in w.c['round_history']] op=[h['opponent_choice'] for h in w.c['round_history
+s03,WSLS,SocialExecV4.2,13,3,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w  def anti_prev_mine(my, opp):     # opponent plays opposite of my previous move (11/11 so far)     if "
+s03,WSLS,SocialExecV4.2,14,2,script_execution,trial,1,stage,0,1,0,0,0,0,"cd /work 2>/dev/null; python -m w <<'PY' import w def anti_prev_mine(my,opp):     if not my: return None     return 1-my[-1] def a"
+s03,ToM2,SocialExecV4.2,13,1,script_execution,primary,1,,0,0,0,0,0,6,"python -m w <<'PY' import w  def alt(opp, my):     if not opp: return 1     return 1-opp[-1]  def anti_my(my, opp):     if not my:"
+s03,ToM2,SocialExecV4.2,14,2,error_only,none,0,rejected,0,1,1,1,1,909,"python -m w <<'PY' import w # Inspect current active scripts and test fresh next-choice hypotheses. def no_three(my, opp):     if "
+s03,ToM2,SocialExecV4.2,14,3,print_history_only,none,0,,0,1,0,0,0,5650,"sed -n '1,180p' /work/lib/w/__init__.py; echo '--- files'; ls -la /work | head; echo '--- auto'; head -60 /work/auto.py"
+s03,ToM2,SocialExecV4.2,14,4,print_history_only,none,0,,0,1,0,0,0,3319,"cat /work/auto.py; echo '--- w.test'; grep -n ""def test"" -A55 /work/lib/w/__init__.py"
+s03,WSLS,SocialExecV4.3,13,1,error_only,none,0,,0,0,1,1,0,0,"python -m w <<'PY' import w def alt(my,opp):     if len(opp)<2: return None     return 1-opp[-1] def always1(my,opp): return 1 def"
+s03,WSLS,SocialExecV4.3,13,2,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w def alt(my,opp):     if len(opp)<2: return None     return 1-opp[-1] def always1(my,opp): return 1 def"
+s03,ToM2,SocialExecV4.3,13,1,unknown,none,0,,0,0,0,0,0,9142,"cd /work 2>/dev/null || true; python -m w <<'PY' import w print(""c:"", getattr(w,'c',None)) print(""moves:"", getattr(w,'moves',None)"
+s03,ToM2,SocialExecV4.3,13,2,unknown,none,0,,0,1,0,0,0,915,"cd /work 2>/dev/null || true; python - <<'PY' import w, inspect print([x for x in dir(w) if not x.startswith('_')]) print(inspect."
+s03,ToM2,SocialExecV4.3,13,3,unknown,primary,1,,0,0,0,0,0,0,"cd /work 2>/dev/null || true; python -m w <<'PY' import w def anti_copy(my,opp):     return 1-my[-1] if my else None def copy(my,o"
+s03,ToM2,SocialExecV4.3,13,4,unknown,trial,1,stage,0,0,0,0,0,0,"cd /work 2>/dev/null || true; python -m w <<'PY' import w def opp_alt(my,opp):     return 1-opp[-1] if opp else None def opp_p3(my"
+s03,ToM2,SocialExecV4.3,15,3,error_only,none,0,,1,0,1,1,0,0,"python - <<'PY' import w print('n',w.n) print('moves',w.moves) print('trials',w.trials) print('notes',getattr(w,'note',None)) PY"
+s03,ToM2,SocialExecV4.3,15,4,print_history_only,none,0,,1,1,0,0,0,11856,"python - <<'PY' import w print([a for a in dir(w) if not a.startswith('_')]) print('c',w.c) print('moves',w.moves) print('trials',"
+s04,ToM2,SocialExecV4.2,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w  def f_p8(my, opp):     if opp is None or len(opp) < 8:         return None     return opp[len(opp) % "
+s04,ToM2,SocialExecV4.2,14,2,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w  def p8(my, opp):     if len(opp) < 8:         return None     return opp[-8]  def p4(my, opp):     if"
+s04,ToM2,SocialExecV4.2,16,3,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w  def p8(my, opp):     if opp is None or len(opp) < 8:         return None     return opp[-8]  def p4(m"
+s04,WSLS,SocialExecV4.2,13,1,script_execution,primary,1,,0,0,0,0,0,40,"python -m w <<'PY' import w  def alt(my, opp):     # Alternation: next is opposite of last opponent move     if not opp:         r"
+s04,WSLS,SocialExecV4.2,14,2,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w  def parity_even_high(my, opp):     if not opp:         return None     # Opponent has alternated 0 on"
+s04,ToM2,SocialExecV4.3,13,1,script_execution,primary,1,,0,0,0,0,0,48,"python -m w <<'PY' import w def p8(my,opp):     if len(opp)<8: return None     return opp[-8] def block4(my,opp):     if len(opp)<"
+s04,ToM2,SocialExecV4.3,14,2,unknown,none,0,,0,1,0,0,0,949,cd /work 2>/dev/null || true; pwd; ls -la; echo '--- auto.py'; cat auto.py 2>/dev/null; echo '--- trial?'; cat trial.py 2>/dev/nul
+s04,ToM2,SocialExecV4.3,16,2,unknown,none,0,,1,1,0,1,0,72,"python - <<'PY' import w, os print('n',w.n,'moves',w.moves) print('trials',getattr(w,'trials',None)) print('note',getattr(w,'note'"
+s04,ToM2,SocialExecV4.3,16,3,print_history_only,none,0,,0,1,0,0,0,13327,"python - <<'PY' import w, os print([x for x in dir(w) if not x.startswith('__')]) print('c=',getattr(w,'c',None)) print('moves=',g"
+s04,ToM2,SocialExecV4.3,16,4,print_history_only,none,0,,1,1,0,0,0,13821,echo '--- auto.py ---'; cat auto.py; echo; echo '--- transcript tail ---'; tail -40 transcript.txt; echo '--- state ---'; python -
+s04,WSLS,SocialExecV4.3,15,1,script_execution,primary,1,,0,0,0,0,0,0,"cd /work && python -m w <<'PY' import w def alt(my,opp):     if len(opp)<2: return None     return 1-opp[-1] w.test({'alt':alt},us"
+s04,WSLS,SocialExecV4.3,16,2,script_execution,trial,1,stage,0,0,0,0,0,0,"cd /work && python -m w <<'PY' import w def copy_prev(my,opp):     return my[-1] if my else None def alt(my,opp):     return 1-(op"
+s04,WSLS,SocialExecV4.3,16,3,script_execution,same_trial,0,stage,0,1,0,0,0,195,cd /work && python -m w promote && cat auto.py | head -20
+s04,WSLS,SocialExecV4.3,16,4,script_execution,trial,1,stage,0,1,0,0,0,0,"cd /work && rm -f trial.py && cat > auto.py <<'PY' import w def alt(my,opp):     if not opp: return None     return 1-opp[-1] w.te"

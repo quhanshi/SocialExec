@@ -1,0 +1,226 @@
+--- a/src/socialrsi/workspace/feedback.py
++++ b/src/socialrsi/workspace/feedback.py
+@@ -44,9 +44,9 @@
+             for (before, start), end in zip(views, ends)]
+ 
+ 
+-def _candidates(rows, trials, benchmark, seat):
++def _candidates(rows, trials, benchmark, seat, *, limit=4):
+     """Treat retrospective predictions as in-sample fits, never as earlier registrations."""
+-    if not isinstance(rows, dict) or not 1 <= len(rows) <= 4:
++    if not isinstance(rows, dict) or not 1 <= len(rows) <= limit:
+         return None
+     actual = [v for _, v in trial_truth(trials, benchmark, seat)]
+     result = {}
+@@ -77,12 +77,14 @@
+     return "Candidates (fit on past views): " + ", ".join(parts)
+ 
+ 
+-def register(raw, entry, files, benchmark, cursor, *, trials=None, show_candidates=False, bind_rules=False):
++def register(raw, entry, files, benchmark, cursor, *, trials=None, show_candidates=False, bind_rules=False,
++             prior_rule=None):
+     """The marker is untrusted. Only bind a valid value to the current file and observation."""
+     if not raw:
+         return ""
+     try:
+-        obj = json.loads(raw) if len(raw) <= (8192 if trials is not None else 256) else None
++        max_bytes = 16384 if bind_rules else (8192 if trials is not None else 256)
++        obj = json.loads(raw) if len(raw) <= max_bytes else None
+     except (ValueError, RecursionError):
+         obj = None
+     if trials is not None:
+@@ -94,12 +96,12 @@
+         return "Forecast rejected. Check the action type and auto.py version."
+     rows = None
+     if trials is not None and "candidates" in obj:
+-        rows = _candidates(obj["candidates"], trials, benchmark, entry["seat"])
++        rows = _candidates(obj["candidates"], trials, benchmark, entry["seat"], limit=10 if bind_rules else 4)
+         if not rows:
+             return "Forecast rejected. Check candidate names, types and past views."
+     if bind_rules:
+         from . import rules
+-        return rules.bind(obj, rows, entry, benchmark, cursor, trials)
++        return rules.bind(obj, rows, entry, benchmark, cursor, trials, prior_rule)
+     entry["forecast"] = dict(version=obj["version"], value=obj["value"], cursor=cursor, benchmark=benchmark)
+     entry["script"] = AUTO
+     msg = f"Forecast t{entry['round']}={obj['value']}"
+--- a/src/socialrsi/workspace/rules.py
++++ b/src/socialrsi/workspace/rules.py
+@@ -10,18 +10,36 @@
+     args = ("f(my,opp) gets two prior choice lists, oldest first. " if benchmark == "rhs"
+             else "f(view) gets one seat context dict. ")
+     return (
+-        f" Test your own hypotheses for the next {name} ({'/'.join(map(str, options))}). "
+-        "One Bash call saves, runs and replays your Python before future decisions:\n"
++        f" For a recurring decision, test plausible competing hypotheses about the next {name} "
++        f"({'/'.join(map(str, options))}) early. One Bash call saves and tests your Python:\n"
+         "python -m w <<'PY'\nimport w\n# define your functions here\n"
+         "w.test({'a': f, 'b': g}, use='a')\nPY\n"
+         + args + "Use only function arguments. Return None for insufficient history. "
+-        "Register 1-4 functions once, naming the rule you rely on. "
+-        "Fit is retrospective. Check exceptions and disagreements. Keep, replace, "
+-        "switch with python -m w use NAME, or rename auto.py to stop. You decide the action."
++        "Use one w.test with 1-10 functions. Name the rule you rely on. No data dumps or print needed. "
++        "The saved program reruns automatically. Fit is retrospective, rules can be correlated. "
++        "Before reversing a forecast, check fixes AND new errors on shared views. "
++        "Keep, replace, switch with python -m w use NAME, or rename auto.py to stop. You decide the action."
+     )
+ 
+ 
+-def bind(obj, rows, entry, benchmark, cursor, trials):
++def compare_past(truth, past, main):
++    """Only score common, observable replies. Use the same denominator in both directions."""
++    gains = losses = overlap = 0
++    last_gain = last_loss = None
++    for (turn, actual), guess, base in zip(truth, past, main, strict=True):
++        if actual is None or guess is None or base is None:
++            continue
++        overlap += 1
++        if guess == actual and base != actual:
++            gains += 1
++            last_gain = turn
++        if guess != actual and base == actual:
++            losses += 1
++            last_loss = turn
++    return dict(overlap=overlap, gains=gains, losses=losses, last_gain=last_gain, last_loss=last_loss)
++
++
++def bind(obj, rows, entry, benchmark, cursor, trials, prior_rule=None):
+     """Require one explicit primary whose value is exactly that candidate's evaluation."""
+     primary = obj.get("primary")
+     if not (rows and isinstance(primary, str) and primary in rows
+@@ -36,19 +54,19 @@
+             distribution[str(row["value"])] += 1
+         past = obj["candidates"][name]["past"]
+         misses = []
+-        gains = losses = overlap = 0
+-        for (turn, actual), guess, base in zip(truth, past, main, strict=True):
++        for (turn, actual), guess in zip(truth, past, strict=True):
+             if actual is None or guess is None:
+                 continue
+             if guess != actual:
+                 misses.append({"turn": turn, "prediction": guess, "observed": actual})
+-            if base is not None:
+-                overlap += 1
+-                gains += int(guess == actual and base != actual)
+-                losses += int(guess != actual and base == actual)
+-        row.update(exceptions=misses[-2:], overlap=overlap, gains=gains, losses=losses)
++        row.update(exceptions=misses[-2:], **compare_past(truth, past, main))
+     forecast = dict(version=obj["version"], value=obj["value"], cursor=cursor, benchmark=benchmark,
+-                    primary=primary, candidates=rows, primary_function=True, distribution=dict(distribution))
++                    primary=primary, candidates=rows, primary_function=True, distribution=dict(distribution),
++                    primary_fit=main)
++    if (prior_rule and prior_rule["cursor"] == cursor and prior_rule["benchmark"] == benchmark
++            and prior_rule.get("primary_fit") is not None):
++        forecast["revision"] = dict(previous=prior_rule["primary"], value=prior_rule["value"],
++                                    **compare_past(truth, main, prior_rule["primary_fit"]))
+     entry.update(script=AUTO, forecast=forecast, candidate_preview=True)
+     return comparison(forecast, entry["round"])
+ 
+@@ -57,18 +75,30 @@
+     """Show marginal corrections and regressions only on jointly covered observations."""
+     primary = f["primary"]
+     count = " ".join(f"{k}={v}" for k, v in f["distribution"].items())
+-    lines = [f"t{turn} primary {primary} predicts {f['value']} | counts {count}",
+-             "Rule now | fit (past) | +fix/-break vs primary on shared views"]
+-    for name, row in f["candidates"].items():
++    lines = [f"t{turn} primary {primary} predicts {f['value']} | counts {count}"]
++    if rev := f.get("revision"):
++        lines.append(f"Change vs first test {rev['previous']}={rev['value']}: "
++                     f"would fix {rev['gains']}, break {rev['losses']} on {rev['overlap']} shared past views.")
++    lines.append("Rule now | fit (past) | +fix/-break vs primary on shared views")
++    rows = f["candidates"]
++    for name in [primary, *(k for k in rows if k != primary)]:
++        row = rows[name]
+         value = row["value"] if row["value"] is not None else "skip"
+         s = f"{name} {value} | {row['fit_correct']}/{row['fit_total']}"
+         if name != primary:
+             s += f" | +{row['gains']}/-{row['losses']} on {row['overlap']}"
++            if row["gains"] and not row["losses"]:
++                s += f" (fix t{row['last_gain']})"
+         lines.append(s)
+     misses = f["candidates"][primary]["exceptions"]
+     if misses:
+         lines.append("Primary fit misses (predicted->observed): " + " ".join(
+             f"t{r['turn']} {r['prediction']}->{r['observed']}" for r in misses))
++    if len("\n".join(lines)) > 680:
++        # Keep every rule and its shared denominator within the normal Bash preview.
++        lines = [s.split(" (fix t")[0].replace(" | ", "|").replace(" on ", "/") for s in lines]
++        if len("\n".join(lines)) > 720:
++            lines = [s for s in lines if not s.startswith("Primary fit misses")]
+     return "\n".join(lines)
+ 
+ 
+--- a/src/socialrsi/workspace/shell.py
++++ b/src/socialrsi/workspace/shell.py
+@@ -168,6 +168,7 @@
+                 self._lib["README.md"] += (
+                     b"\nSubmit Python on stdin to python -m w to save and run auto.py. "
+                     b"import w and call w.test({'a': f, 'b': g}, use='a') once. "
++                    b"Give 1-10 functions. Replacements are compared against the first test this turn. "
+                     b"RHS functions take (my, opp) choice lists. Others take one view dict. "
+                     b"Use only these inputs, return None if history is insufficient. "
+                     b"Optional checks=[('a', args_tuple, expected)] tests your own examples. "
+@@ -225,7 +226,7 @@
+         if self.bind_rules:
+             protocol = "socialexec_workspace_v4"
+         return {"protocol": protocol,
+-                **({"bind_rules": True} if self.bind_rules else {}),
++                **({"bind_rules": True, "revision": 2, "candidate_limit": 10} if self.bind_rules else {}),
+                 **({"compare_forecasts": True} if self.compare_forecasts else {}),
+                 **({"show_feedback": self.show_feedback, "compact_receipts": self.compact_receipts} if self.v2 else {}),
+                 "max_calls": self.max_calls, "tool": self.tool,
+@@ -411,21 +412,33 @@
+         e = self.audit[-1]
+         label = ""
+         if marker is not None:
++            prior = next((a["forecast"] for a in self.audit[:-1] if a["round"] == self.round
++                          and a["seat"] == self.seat and "forecast" in a), None)
+             label = register(marker, e, self.files, self.forecast_benchmark, self.move_count,
+-                             trials=self._inputs["trials.json"], bind_rules=True)
++                             trials=self._inputs["trials.json"], bind_rules=True, prior_rule=prior)
+         changed = unified.AUTO in e["changed"] or unified.AUTO in e["deleted"]
+         invalid = marker is not None and "forecast" not in e
+-        if changed and (invalid or not unified._complete(e)):
++        protect = (unified.AUTO in e["changed"] and marker is None
++                   and unified.check_ready(before, self.audit[:-1]))
++        if changed and (invalid or not unified._complete(e) or protect):
+             # A failed edit is atomic, including any helper files changed by the same command.
+             e["rolled_back"] = {"changed": e["changed"], "deleted": e["deleted"]}
+             e.update(changed={}, deleted=[])
+             self.files = before
+-            label = "Edit rejected. Prior files restored. " + label
++            label = "Edit rejected. Prior files restored. " + (
++                "Use w.test to replace a working rule." if protect and unified._complete(e) else label)
+         notice = unified.track_check(self.files, self.audit, scheduled=scheduled)
+         if (invalid and not e.get("rolled_back")) or (unified.AUTO in e["changed"] and not e.get("forecast")):
+             e.pop("armed_sha256", None)
+             notice = "auto.py paused. Test with python auto.py."
+-        return unified.receipt(e, "\n".join(filter(None, (notice, label))), compact=self.compact_receipts)
++        message = "\n".join(filter(None, (notice, label)))
++        if e.get("forecast") and len(e["stdout"]) > 320:
++            # Preserve the entire stdout in the audit and _runs/last.out. Avoid replaying
++            # prints of nested histories when the verified comparison is already available.
++            e["preview_clipped"] = True
++            return unified.receipt({**e, "stdout":unified._excerpt(e["stdout"].strip(), 200, "out")},
++                                   message, compact=self.compact_receipts)
++        return unified.receipt(e, message, compact=self.compact_receipts)
+ 
+ 
+ def legacy_receipt(entry):
+--- a/src/socialrsi/workspace/shell_lib/w/rules.py
++++ b/src/socialrsi/workspace/shell_lib/w/rules.py
+@@ -16,11 +16,11 @@
+     if marker.exists():
+         marker.unlink()
+         raise ValueError("Call w.test once with all rules and one use=name")
+-    if not isinstance(rules, dict) or not 1 <= len(rules) <= 4 or not all(
++    if not isinstance(rules, dict) or not 1 <= len(rules) <= 10 or not all(
+         isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", k) and callable(v)
+         for k, v in rules.items()
+     ):
+-        raise ValueError("Give 1-4 functions with short names (1-16 letters, digits, _ or -)")
++        raise ValueError("Give 1-10 functions with short names (1-16 letters, digits, _ or -)")
+     if len({id(fn) for fn in rules.values()}) != len(rules):
+         raise ValueError("Give each function a single name")
+     source = path.read_bytes()

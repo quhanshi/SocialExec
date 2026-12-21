@@ -1,0 +1,34 @@
+seed,opponent,arm,turn,call,kind,change,version_change,trial_event,history_ref,inspection,service_error,traceback,rejected,printed_chars,command_head
+s05,WSLS,SocialExecV4.3,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w def alt(my,opp):     n=len(opp)     if n<2: return None     return 1 if n%2==1 else 0  # r_index n (0-"
+s05,WSLS,SocialExecV4.3,14,2,script_execution,none,0,rejected,1,0,0,0,1,10260,python -m w <<'PY' import w print(w.moves) print(w.c) print(w.trials) PY
+s05,WSLS,SocialExecV4.3,14,3,script_execution,none,0,rejected,1,1,0,0,1,29,"cat > auto.py <<'PY' # Predict opponent flips my previous action, so match by flipping too. import w  def flip_prev_my(moves):    "
+s05,WSLS,SocialExecV4.3,15,2,script_execution,trial,1,stage,0,1,0,0,0,245,"cd /work 2>/dev/null; python -m w <<'PY' import w def mir(m,o):     # opp = NOT my previous move     if not m: return None     ret"
+s05,WSLS,SocialExecV4.3,15,3,error_only,none,0,rejected,0,0,1,1,1,0,cd /work 2>/dev/null; python -m w promote; python auto.py
+s05,WSLS,SocialExecV4.3,15,4,print_history_only,none,0,,0,1,0,0,0,5379,"cd /work; sed -n 1,140p lib/w/__init__.py"
+s05,WSLS,SocialExecV4.3,16,3,error_only,none,0,rejected,0,0,1,1,1,0,"python -m w <<'PY' import w def mirror_not(my,opp):     return 1-my[-1] if my else None w.test({'mirror_not':mirror_not}) PY"
+s05,WSLS,SocialExecV4.3,16,4,script_execution,same_trial,0,stage,0,1,0,0,0,310,cat auto.py; python -m w trial 2>/dev/null | head -5
+s05,ToM2,SocialExecV4.3,13,1,script_execution,primary,1,,1,0,0,0,0,1862,"python -m w <<'PY' import w print(w.moves) print(w.c) # simple rules def f1(my,opp):     return 1-opp[-1] if opp else None def f2("
+s05,ToM2,SocialExecV4.3,14,2,script_execution,none,0,rejected,1,0,0,0,1,1956,python -m w <<'PY' import w print(w.c) print(w.moves) PY
+s05,ToM2,SocialExecV4.3,15,2,print_history_only,none,0,,1,1,0,1,0,129,"cd /work && python - <<'PY' import w, os, glob print('round',w.n,'moves',w.moves) print('c',c if False else getattr(w,'c',None)) p"
+s05,ToM2,SocialExecV4.3,15,3,error_only,none,0,,1,1,1,0,0,2191,cd /work && ls -la && python - <<'PY' import w print(w.moves) print([x for x in dir(w) if not x.startswith('_')]) PY cat auto.py 2
+s05,ToM2,SocialExecV4.3,15,4,print_history_only,none,0,,1,1,0,0,0,4952,cd /work && cat context.json && echo && cat history.json && echo && cat trials.json
+s05,ToM2,SocialExecV4.3,16,2,script_execution,none,0,rejected,1,1,0,0,1,13133,"python -m w <<'PY' import w print('c',w.c) print('moves',w.moves) print('trials',w.trials) print('note',w.note) PY cat _runs/rules"
+s05,ToM2,SocialExecV4.3,16,3,task_computation,none,0,,1,0,0,0,0,637,python - <<'PY' import w h=w.c['round_history'] opp=[x['opponent_choice'] for x in h] mine=[x['my_choice'] for x in h] print('opp'
+s05,ToM2,SocialExecV4.3,16,4,print_history_only,none,0,,0,1,0,0,0,1615,ls -la; echo ---; cat auto.py 2>/dev/null; echo ---; cat trial.py 2>/dev/null; echo ---; cat _runs/last.out 2>/dev/null | head -10
+s05,WSLS,SocialExecV4.4,14,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w # Candidate predictors for opponent's next action, using prior lists oldest first. def alt(my, opp):  "
+s05,ToM2,SocialExecV4.4,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w def last(opp,my):     return opp[-1] if opp else None def alt(opp,my):     return 1-opp[-1] if opp els"
+s05,ToM2,SocialExecV4.4,13,2,script_execution,trial,1,stage,0,0,0,0,0,0,"python -m w <<'PY' import w def notmylast(a,b):     return 1-b[-1] if b else None w.test({'notmylast':notmylast},use='notmylast') "
+s05,ToM2,SocialExecV4.4,14,3,unknown,none,0,,0,1,0,0,0,1266,"ls -la /work && sed -n '1,220p' /work/auto.py 2>/dev/null || true && echo '---' && sed -n '1,220p' /work/trial.py 2>/dev/null || t"
+s05,ToM2,SocialExecV4.4,14,4,print_history_only,none,0,,1,1,0,0,0,1520,cat /work/auto.py; echo '---'; cat /work/trial.py; echo '---'; cat /work/context.json
+s05,ToM2,SocialExecV4.4,15,3,script_execution,adopt,1,promote,0,0,0,0,0,0,python -m w promote
+s04,ToM2,SocialExecV4.3,13,1,script_execution,primary,1,,0,0,0,0,0,48,"python -m w <<'PY' import w def p8(my,opp):     if len(opp)<8: return None     return opp[-8] def block4(my,opp):     if len(opp)<"
+s04,ToM2,SocialExecV4.3,14,2,unknown,none,0,,0,1,0,0,0,949,cd /work 2>/dev/null || true; pwd; ls -la; echo '--- auto.py'; cat auto.py 2>/dev/null; echo '--- trial?'; cat trial.py 2>/dev/nul
+s04,ToM2,SocialExecV4.3,16,2,unknown,none,0,,1,1,0,1,0,72,"python - <<'PY' import w, os print('n',w.n,'moves',w.moves) print('trials',getattr(w,'trials',None)) print('note',getattr(w,'note'"
+s04,ToM2,SocialExecV4.3,16,3,print_history_only,none,0,,0,1,0,0,0,13327,"python - <<'PY' import w, os print([x for x in dir(w) if not x.startswith('__')]) print('c=',getattr(w,'c',None)) print('moves=',g"
+s04,ToM2,SocialExecV4.3,16,4,print_history_only,none,0,,1,1,0,0,0,13821,echo '--- auto.py ---'; cat auto.py; echo; echo '--- transcript tail ---'; tail -40 transcript.txt; echo '--- state ---'; python -
+s04,WSLS,SocialExecV4.3,15,1,script_execution,primary,1,,0,0,0,0,0,0,"cd /work && python -m w <<'PY' import w def alt(my,opp):     if len(opp)<2: return None     return 1-opp[-1] w.test({'alt':alt},us"
+s04,WSLS,SocialExecV4.3,16,2,script_execution,trial,1,stage,0,0,0,0,0,0,"cd /work && python -m w <<'PY' import w def copy_prev(my,opp):     return my[-1] if my else None def alt(my,opp):     return 1-(op"
+s04,WSLS,SocialExecV4.3,16,3,script_execution,same_trial,0,stage,0,1,0,0,0,195,cd /work && python -m w promote && cat auto.py | head -20
+s04,WSLS,SocialExecV4.3,16,4,script_execution,trial,1,stage,0,1,0,0,0,0,"cd /work && rm -f trial.py && cat > auto.py <<'PY' import w def alt(my,opp):     if not opp: return None     return 1-opp[-1] w.te"
+s04,ToM2,SocialExecV4.4,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w def lag8(my, opp):     return opp[-8] if len(opp) >= 8 else None def lag4(my, opp):     return opp[-4]"
+s04,WSLS,SocialExecV4.4,13,1,script_execution,primary,1,,0,0,0,0,0,0,"python -m w <<'PY' import w def alt(my,opp):     return 1-opp[-1] if opp else 0 def alt1(my,opp):     return opp[-2] if len(opp)>="

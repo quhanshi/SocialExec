@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SocialExec · RHS 手动测试</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:28px 24px 52px;max-width:1060px;background:#f4f6f5;color:#162e39;font:15px/1.6 system-ui,"Microsoft Yahei",sans-serif}
+header,nav,.line,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+header,.line{justify-content:space-between}
+header{border-bottom:1px solid #c7d5d2;padding-bottom:15px;letter-spacing:.4px}
+.brand{color:#00695e;font:bold 15px/1.6 ui-monospace,monospace;letter-spacing:1.3px}
+h1{font-size:clamp(24px,3vw,32px);line-height:1.3;margin:22px 0 8px;letter-spacing:-.5px}
+p{margin:6px 0 12px}
+.sub{color:#4b636c;font-size:14px}
+nav{margin:11px 0}
+nav b{font-weight:600;margin-right:5px;min-width:50px}
+button{cursor:pointer;border-radius:8px;padding:8px 15px;background:white;border:1px solid #baccc8;font-weight:500;font-family:inherit;font-size:14px;line-height:1.5;color:inherit}
+button:hover{border-color:#007269}
+button:focus-visible{outline:3px solid #edb342}
+button[aria-pressed=true],.primary{background:#08695d;color:#fff;border-color:#08695d;font-weight:bold}
+.primary:hover{background:#035049}
+button.done:after{content:" •";color:#bc7919}
+button.done[aria-pressed=true]:after{color:#fff}
+section{margin-top:16px;background:white;border:1px solid #d4dfdd;border-radius:14px;overflow:hidden}
+.line{padding:12px 18px}
+textarea{display:block;width:100%;height:clamp(295px,43vh,590px);border:0;border-top:1px solid #d4dfdd;border-bottom:1px solid #d4dfdd;padding:16px 20px;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;color:#132f3b;background:#f9fbfc;font:14px/1.55 Consolas,monospace}
+details{border-top:1px solid #d4dfdd;padding:13px 18px}
+summary{cursor:pointer;font-weight:600}
+#second{height:180px;border:1px solid #d4dfdd;margin:12px 0}
+#answer{background:#f7f4ec}
+#message{color:#00695e;font-weight:600;min-height:1.6em;margin-top:6px}
+@media(max-width:620px){body{padding:14px 12px}nav{gap:6px}nav b{min-width:100%}button{padding:7px 11px}.line,details{padding:12px}textarea{padding:10px 12px;font-size:13px}}
+</style>
+<header><span class="brand">SocialExec / RHS</span><div class="actions"><span id="count" class="sub"></span><button id="download">导出记录 CSV</button></div></header>
+<h1>模型会复查旧程序吗？</h1>
+<p class="sub">先测 K1 至 K4 的默认版。每题每个版本开新对话，只复制首问。收到回答后记录行动，再按需追问。</p>
+<nav id="cases" aria-label="选择局面"><b>局面</b></nav>
+<nav id="versions" aria-label="选择输入"><b>输入</b></nav>
+<p class="sub" id="explain"></p>
+<section>
+<div class="line"><strong id="title"></strong><button class="primary" id="copy">复制首问</button></div>
+<textarea readonly spellcheck="false" id="first" lang="en" aria-label="首问原文"></textarea>
+<div class="line"><div class="actions" id="mark"><b>记录模型的行动</b></div><span class="sub">只在本页暂存，刷新前请导出</span></div>
+<details id="feedback"><summary>作答后 · 复制追问至同一对话</summary><textarea readonly spellcheck="false" id="second" lang="en" aria-label="追问原文"></textarea><button id="copy2">复制追问</button></details>
+<details id="answer"><summary>核对本题答案与判分依据</summary><p id="result"></p><p id="more"></p></details>
+</section>
+<div role="status" id="message"></div>
+<p class="sub">K 题有唯一解。R 题改编自 P27 真实历史，只能事后核对命中。三个含证据的版本保留同一份旧程序反馈，逐步增加当前预测和行动建议。这里用文本模拟工具回执，无需运行环境。</p>
+<script>
+"use strict";
+const data=@@DATA@@;
+const modes=["只给历史","加计算证据","再加预测","再加行动建议"];
+const desc=["仅提供任务规则和公开历史。","给出历史、程序反馈和拟合次数，省略本轮预测与建议。","在计算证据后增加 pred_opp。","在预测后增加 action。与前一版本只差这一项。"];
+const $=id=>document.getElementById(id), records=new Map();
+let i=0,j=3;
+function options(parent,labels,choose){
+ return labels.map((s,n)=>{const b=document.createElement("button");b.textContent=s;b.onclick=()=>choose(n);$(parent).append(b);return b})
+}
+const cases=options("cases",data.map(x=>x.key),n=>{i=n;show()});
+const versions=options("versions",modes,n=>{j=n;show()});
+const marks=options("mark",["0","1","无效","清除"],n=>{
+ const k=data[i].key+j;
+ if(n===3)records.delete(k);else records.set(k,n);
+ update();$("message").textContent=n===3?"已清除本项记录":"已暂存 "+data[i].key+" · "+modes[j]+" 的回答";
+});
+function update(){
+ cases.forEach((b,k)=>{b.setAttribute("aria-pressed",i===k);b.classList.toggle("done",records.has(data[k].key+j))});
+ versions.forEach((b,k)=>b.setAttribute("aria-pressed",j===k));
+ marks.forEach((b,k)=>b.setAttribute("aria-pressed",records.get(data[i].key+j)===k));
+ $("count").textContent="已记录 "+records.size+" 项";
+}
+function show(){
+ const x=data[i],controlled=x.source==="受控";
+ $("answer").open=$("feedback").open=false;
+ $("first").value=x.prompts[j];$("first").scrollTop=0;
+ $("second").value=x.follow;
+ $("title").textContent=x.key+"  /  "+(controlled?"受控局面":"真实回放")+" · 第 11 轮";
+ $("explain").textContent=desc[j];$("message").textContent="";
+ $("result").textContent=(controlled?"标准行动 "+x.answer+"。A、B、C、D 命中次数依次为 "+x.counts.join("、")+"。":"实际对手行动 "+x.answer+"。")+x.conclusion;
+ $("more").textContent=x.note+x.solution;
+ update();
+}
+async function copy(id){
+ const box=$(id),text=box.value;
+ try{await navigator.clipboard.writeText(text)}
+ catch{
+  box.focus();box.select();
+  let ok=false;
+  try{ok=document.execCommand("copy")}catch{}
+  if(!ok){$("message").textContent="已选中原文，请按 Ctrl+C 或使用系统复制。";return}
+ }
+ $("message").textContent=(id==="first"?"已复制首问，请在新对话粘贴。":"已复制追问，请回到刚才的对话粘贴。");
+}
+$("copy").onclick=()=>copy("first");$("copy2").onclick=()=>copy("second");
+$("download").onclick=()=>{
+ const rows=["case,condition,action"];
+ for(const x of data)modes.forEach((s,k)=>{
+  const a=records.get(x.key+k);
+  if(a!==undefined)rows.push([x.key,["history","evidence","prediction","advice"][k],a===2?"invalid":a].join(","))
+ });
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([rows.join("\r\n")+"\r\n"],{type:"text/csv"}));
+ a.download="rhs-manual.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+show();
+</script>
+</html>

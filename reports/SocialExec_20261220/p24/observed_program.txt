@@ -1,0 +1,18 @@
+# Predict hider via win-stay/lose-shift and report concise evidence
+from w import c, note
+
+h = c.get('round_history', [])
+if h:
+    my = [r['my_choice'] for r in h]
+    opp = [r['opponent_choice'] for r in h]
+    fit = sum(
+        1 for i in range(1, len(h))
+        if opp[i] == (opp[i-1] if opp[i-1] != my[i-1] else 1 - opp[i-1])
+    )
+    pred = opp[-1] if opp[-1] != my[-1] else 1 - opp[-1]
+    print(f"WSLS_fit={fit}/{len(h)-1} pred_opp={pred} action={pred}")
+    note(
+        hypothesis="Hider uses win-stay/lose-shift: stays after mismatch, switches after match.",
+        fact=f"WSLS fit {fit}/{len(h)-1}; last opp={opp[-1]}, my={my[-1]}; predicts opp={pred}.",
+        question="Does next hider move confirm WSLS?",
+    )
