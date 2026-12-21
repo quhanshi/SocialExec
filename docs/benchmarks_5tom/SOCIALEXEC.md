@@ -80,6 +80,38 @@ V4.4 中 `w.n` 等于当前决策序号 `w.c["round"]`，已发生的公开行�
 [P41 Hanabi 与 CT 配对小测](../../reports/SocialExec_20261220/p41/README.md) ·
 [P42 CT 单次输出上限诊断](../../reports/SocialExec_20261220/p42/README.md)
 
+## V4.5 按候选行动比较回应
+
+在 CT、Hanabi、RHS 中用 `--arms SocialExecV4.4 SocialExecV4.5` 做配对。V4.5 使用
+`socialexec_v45`、修订号 6 和 `compare_actions=true`。它保留 V4.4 的 `w.test` 和规则试跑，
+独立提供 `compare.py`。模型可以跳过计算，自行编写假设，或提交比较表外的合法动作。
+
+一次调用 `python -m w compare` 会保存并运行 Python。下面用虚构的两种 RHS 情形说明格式。
+实验不会向模型提供这些数字或这段程序。
+
+```bash
+python -m w compare <<'PY'
+import w
+def outcomes(action):
+    return {0: (0.4, 1), 1: (0.6, -1)} if action["action"] == 0 else {0: (0.4, -1), 1: (0.6, 1)}
+w.branches([{"action": 0}, {"action": 1}], outcomes)
+PY
+```
+
+- `w.branches(actions, outcomes)` 接收 2 到 6 个不重复的原生动作字典。函数对每个动作返回
+  `{回应: (概率, 本方估计净收益)}`。分布须归一化。回执依次给出各回应、概率、收益、加权均值
+  和范围。范围包括显式列出的零概率情景。数值均来自模型假设，工作区不估计对手策略或调用环境。
+- CT 的回应为 `accept`、`withdraw`、`propose`。若自身动作直接终局，用单个 `end`。
+  保留初始筹码和照收来价要写作 `withdraw` 和 `accept`。Hanabi 从 `w.c["legal_moves"]`
+  选择动作，回应为搭档原生动作类型。RHS 用整数 0、1，同时行动下两行的对方分布须相同。
+- 自动运行在下一次推理前读取最新本座数据，占一个工具名额。重交同一命令可替换程序，
+  改名可停用。错误的替换会回退，失败的自动执行会暂停。程序只写比较结果，不要在同一调用修改其他文件。
+- 最终提交与最后送达的有效表逐字段匹配。只有匹配行且即时回应已公开，才展示上手预测对实际回应分配的概率。
+  未选分支、缺失回应、自动替代或无效提交不记命中或失败。程序不自动执行表中任何行动。
+
+[P43 开发小测计划](../../reports/SocialExec_20261220/p43/PLAN.md) ·
+[P43 实测与原生复演](../../reports/SocialExec_20261220/p43/README.md)
+
 ## V3 在反例出现后复查候选假设
 
 CT、Hanabi、RHS 可以用 `--arms SocialExecV2 SocialExecV3` 比较新旧工作区。需要领域查询时使用

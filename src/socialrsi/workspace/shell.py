@@ -113,7 +113,7 @@ class ShellWorkspace:
                  with_trials: bool = False, unified_mode: bool = False,
                  show_feedback: bool = False, compact_receipts: bool = False,
                  compare_forecasts: bool = False, bind_rules: bool = False, parallel_rules: bool = False,
-                 lean_rules: bool = False, reuse_first: bool = False):
+                 lean_rules: bool = False, reuse_first: bool = False, compare_actions: bool = False):
         if not episode or not seat or max_calls < 1:
             raise ValueError("Provide episode, seat and positive per-turn call limit")
         self.episode, self.seat, self.max_calls = episode, seat, max_calls
@@ -133,6 +133,9 @@ class ShellWorkspace:
         self.parallel_rules = parallel_rules
         self.lean_rules = lean_rules
         self.reuse_first = reuse_first
+        self.compare_actions = compare_actions
+        if compare_actions and not reuse_first:
+            raise ValueError("Action comparisons require the V4.4 workspace")
         if reuse_first and not lean_rules:
             raise ValueError("Reuse prompts require compact evidence")
         if lean_rules and not parallel_rules:
@@ -203,6 +206,19 @@ class ShellWorkspace:
                         b"V4.4: w.n is c['round'], the current decision number. "
                         b"Use len(w.moves) for past moves. Only a sole rule can omit use. "
                         b"python -m w promote already reruns the trial.\n")
+                if compare_actions:
+                    self._lib["w/branches.py"] = (GUEST / "w/branches.py").read_bytes().replace(b"\r\n", b"\n")
+                    self._lib["w/__init__.py"] += b"\nfrom .branches import branches\n__all__.append('branches')\n"
+                    self._lib["w/__main__.py"] = (
+                        b"import sys\nif sys.argv[1:] == ['compare']:\n"
+                        b"    from .branches import install\n    install()\n" + self._lib["w/__main__.py"])
+                    self._lib["README.md"] += (
+                        b"V4.5: python -m w compare saves and runs compare.py. "
+                        b"Call w.branches(actions, outcomes) once with 2-6 distinct native dicts. "
+                        b"outcomes(action) returns {reply: (probability, own_value)}. "
+                        b"Include one distribution per action, higher values better. "
+                        b"Range includes zero probability stress cases. Only played actions get feedback. "
+                        b"Recompute from w.c on every run. Rename compare.py to stop.\n")
             elif self.v2:
                 self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/predict.py").read_bytes().replace(b"\r\n", b"\n")
                 self._lib["README.md"] += (
@@ -254,13 +270,14 @@ class ShellWorkspace:
             protocol = "socialexec_workspace_v3" if self.compare_forecasts else "socialexec_workspace_v2"
         if self.bind_rules:
             protocol = "socialexec_workspace_v4"
-        revision = 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first)
+        revision = 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first) + int(self.compare_actions)
         return {"protocol": protocol,
                 **({"bind_rules": True, "revision": revision,
                     "candidate_limit": 10} if self.bind_rules else {}),
                 **({"parallel_rules": True} if self.parallel_rules else {}),
                 **({"lean_rules": True} if self.lean_rules else {}),
                 **({"reuse_first": True} if self.reuse_first else {}),
+                **({"compare_actions": True} if self.compare_actions else {}),
                 **({"compare_forecasts": True} if self.compare_forecasts else {}),
                 **({"show_feedback": self.show_feedback, "compact_receipts": self.compact_receipts} if self.v2 else {}),
                 "max_calls": self.max_calls, "tool": self.tool,
@@ -402,6 +419,7 @@ class ShellWorkspace:
         self._runs.append(run)
         before = self.files
         marker = None
+        comparison = None
         warning = ""
         if result.timed_out:
             warning = "Timeout. Changes discarded."
@@ -413,6 +431,10 @@ class ShellWorkspace:
                 from .feedback import MARKER
                 marker = changes.pop(MARKER, None)
                 changes.executables.discard(MARKER)
+                if self.compare_actions:
+                    from . import branches
+                    comparison = changes.pop(branches.MARKER, None)
+                    changes.executables.discard(branches.MARKER)
             for name in list(changes):
                 if name.startswith("_runs/"):
                     del changes[name]
@@ -434,6 +456,11 @@ class ShellWorkspace:
             "deleted": sorted(map(guest_path, before.keys() - self.files.keys())),
         })
         if self.unified_mode:
+            if self.compare_actions:
+                from . import branches
+                evidence = branches.receipt(self, before, comparison, scheduled, marker is not None)
+                if evidence is not None:
+                    return evidence
             if self.bind_rules:
                 return self._rule_receipt(before, marker, scheduled)
             notice = unified.track_check(self.files, self.audit, scheduled=scheduled)

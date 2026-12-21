@@ -32,7 +32,9 @@ METHOD_SOCIALEXEC_V4_DOMAIN = "socialexec_v4_domain"
 METHOD_SOCIALEXEC_V42 = "socialexec_v42"
 METHOD_SOCIALEXEC_V43 = "socialexec_v43"
 METHOD_SOCIALEXEC_V44 = "socialexec_v44"
-LEAN_METHODS = (METHOD_SOCIALEXEC_V43, METHOD_SOCIALEXEC_V44)
+METHOD_SOCIALEXEC_V45 = "socialexec_v45"
+REUSE_METHODS = (METHOD_SOCIALEXEC_V44, METHOD_SOCIALEXEC_V45)
+LEAN_METHODS = (METHOD_SOCIALEXEC_V43, *REUSE_METHODS)
 PARALLEL_METHODS = (METHOD_SOCIALEXEC_V42, *LEAN_METHODS)
 V4_METHODS = (METHOD_SOCIALEXEC_V4, METHOD_SOCIALEXEC_V4_DOMAIN, *PARALLEL_METHODS)
 FEEDBACK_OPTIONS = {
@@ -42,7 +44,8 @@ FEEDBACK_OPTIONS = {
     **{m: dict(show_feedback=True, compact_receipts=True, compare_forecasts=True, bind_rules=True,
                **({"parallel_rules": True} if m in PARALLEL_METHODS else {}),
                **({"lean_rules": True} if m in LEAN_METHODS else {}),
-               **({"reuse_first": True} if m == METHOD_SOCIALEXEC_V44 else {}))
+               **({"reuse_first": True} if m in REUSE_METHODS else {}),
+               **({"compare_actions": True} if m == METHOD_SOCIALEXEC_V45 else {}))
        for m in V4_METHODS},
 }
 DOMAIN_METHODS = (METHOD_DOMAIN_TOOLS, METHOD_SOCIALEXEC_DOMAIN, METHOD_SOCIALEXEC_V2_DOMAIN,
@@ -106,6 +109,7 @@ ALIAS_TO_METHOD: dict[str, str] = {
     "SocialExecV4.2": METHOD_SOCIALEXEC_V42,
     "SocialExecV4.3": METHOD_SOCIALEXEC_V43,
     "SocialExecV4.4": METHOD_SOCIALEXEC_V44,
+    "SocialExecV4.5": METHOD_SOCIALEXEC_V45,
     "SocialExec+Feedback": "socialexec_v2_feedback",
     "SocialExec+Compact": "socialexec_v2_compact",
     "C1": METHOD_COMPACT,
@@ -289,7 +293,8 @@ for _method, _options in FEEDBACK_OPTIONS.items():
     METHOD_ADAPTATION_NOTES[_method] = {
         **METHOD_ADAPTATION_NOTES[METHOD_SOCIALEXEC_DOMAIN if _method in DOMAIN_METHODS else METHOD_SOCIALEXEC],
         "alias": METHOD_TO_ALIAS[_method], "label": METHOD_TO_ALIAS[_method],
-        "source": ("SocialExec v4.4" if _method == METHOD_SOCIALEXEC_V44 else
+        "source": ("SocialExec v4.5" if _method == METHOD_SOCIALEXEC_V45 else
+                   "SocialExec v4.4" if _method == METHOD_SOCIALEXEC_V44 else
                    "SocialExec v4.3" if _method == METHOD_SOCIALEXEC_V43 else
                    "SocialExec v4.2" if _method == METHOD_SOCIALEXEC_V42 else
                    "SocialExec v4" if _method in V4_METHODS else

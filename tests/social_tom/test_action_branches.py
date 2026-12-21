@@ -1,0 +1,250 @@
+"""V4.5 optional, seat-visible comparisons with feedback only for the submitted action."""
+from copy import deepcopy
+from types import SimpleNamespace
+import json
+
+import pytest
+
+from socialrsi.agents.social_tom.workspace_c import workspace_options
+from socialrsi.experiments import ct, hanabi, rhs, social_tom_suite as suite
+from socialrsi.workspace import branches as b, unified
+from socialrsi.workspace.paths import digest
+from socialrsi.workspace.shell import ShellWorkspace
+from socialrsi.workspace.shell_backend import ShellBackend, ShellExecResult
+from tests.social_tom.test_parallel_rules import player
+
+V45 = "SocialExecV4.5"
+CT = dict(can_accept=True, total_chip_pool=[2, 3, 1, 0, 2], own_initial_chips=[2, 1, 1, 0, 0],
+          incoming_offer_for_me=[1, 1, 1, 0, 0], actions_elapsed=3, max_actions=100)
+OFFERS = [{"action": "propose", "offer": [1, i, 1, 0, 1]} for i in range(2)]
+ROWS = [dict(action=act, responses=[["accept", p, gain], ["withdraw", 1-p, -5]])
+        for act, p, gain in zip(OFFERS, (.8, .3), (595, 645))]
+HANABI = [dict(action_type="REVEAL_RANK", rank=0, target_offset=1),
+          dict(action_type="DISCARD", card_index=0)]
+
+
+def entry():
+    return dict(round=2, seat="P1", call=1, result_delivered=True, exit_code=0, changed={}, deleted=[],
+                warning="", timed_out=False, truncated=False)
+
+
+def table(rows, benchmark="ct", view=CT):
+    raw = json.dumps(dict(rows=rows, round=2, version=digest(b"script"))).encode()
+    return b.validate(raw, entry(), {b.SCRIPT: b"script"}, benchmark, 3, view)
+
+
+@pytest.mark.parametrize("experiment", [rhs, ct, hanabi])
+def test_isolated_opt_in_and_source_hashes(experiment, monkeypatch):
+    monkeypatch.setattr(suite, "_docker_image_id", lambda _: "offline")
+    monkeypatch.setattr(hanabi, "hle_image_id", lambda _: "offline")
+    args = SimpleNamespace(split="smoke", limit=1, seats=["P0"], roles=["seeker"],
+                           opponents=["WSLS" if experiment is rhs else "ToM0"], partners=["hle_simple"],
+                           arms=["SocialExecV4.4", V45])
+    m = experiment.build_manifest(experiment.plan(args))
+    old, new = [m["shell_workspaces"][v] for v in ("socialexec_v44", "socialexec_v45")]
+    assert old["revision"] == 5 and "compare_actions" not in old and "w/branches.py" not in old["library_sha256"]
+    assert new["revision"] == 6 and new["compare_actions"] and new["reuse_first"]
+    assert "w/branches.py" in new["library_sha256"] and not m.get("domain_tools")
+    assert {"src/socialrsi/workspace/" + x for x in ("branches.py", "shell_lib/w/branches.py",
+                                                       "shell_lib/w/reuse.py")} <= m["hashes"].keys()
+
+
+def test_means_stress_cases_and_duplicate_distributions():
+    t = table(ROWS)
+    assert t["varies_by_action"] and t["rows"][0]["expected"] == pytest.approx(475)
+    assert t["rows"][1]["expected"] == pytest.approx(190)
+    assert len(b.render(t)) < 500
+    constant = table([dict(action=a, responses=[["withdraw", 1, -5], ["accept", 0, gain]])
+                      for a, gain in zip(OFFERS, [595, 645])])
+    assert not constant["varies_by_action"] and "Same reply" in b.render(constant)
+    assert constant["rows"][1]["expected"] == -5 and constant["rows"][1]["high"] == 645
+    end = dict(action={"action": "accept"}, responses=[["end", 1, -4]])
+    assert table([end, ROWS[0]])["varies_by_action"] is None
+
+
+@pytest.mark.parametrize("bad", [True, -.1, 1.5, "0.8", float("nan"), float("inf"), {}, None])
+def test_untrusted_weights_and_utilities(bad):
+    rows = deepcopy(ROWS)
+    rows[0]["responses"][0][1] = bad
+    with pytest.raises((TypeError, ValueError)):
+        table(rows)
+    if bad in (-.1, 1.5):
+        return
+    rows = deepcopy(ROWS)
+    rows[0]["responses"][0][2] = bad
+    with pytest.raises((TypeError, ValueError)):
+        table(rows)
+
+
+@pytest.mark.parametrize("action", [
+    dict(action="accept"), dict(action="propose", offer=CT["own_initial_chips"]),
+    dict(action="propose", offer=CT["incoming_offer_for_me"]), dict(action="propose", offer=[1]*5),
+    dict(action="propose", offer=[True, 1, 1, 0, 1]), dict(action="propose", offer=[1, 1, 1, 0]),
+    dict(action="invalid"), dict(action="withdraw"), OFFERS[1]])
+def test_ct_rejects_aliases_duplicates_and_fictional_replies(action):
+    with pytest.raises(ValueError):
+        table([dict(ROWS[0], action=action), ROWS[1]])
+    with pytest.raises(ValueError):
+        table(ROWS, view=dict(CT, actions_elapsed=99))
+
+
+def test_hanabi_only_legal_moves_and_exact_slot():
+    v = {"legal_moves": HANABI}
+    rows = [dict(action=a, responses=[["PLAY", .5, -1], ["REVEAL_RANK", .5, 0]]) for a in HANABI]
+    assert not table(rows, "hanabi", v)["varies_by_action"]
+    for illegal in [dict(HANABI[1], card_index=False), dict(HANABI[1], card_index=2), dict(HANABI[0], rank=2)]:
+        with pytest.raises(ValueError):
+            table([rows[0], dict(rows[1], action=illegal)], "hanabi", v)
+    e = dict(entry(), comparison=table(rows, "hanabi", v))
+    files = {b.SCRIPT: b"script"}
+    assert b.commit([e], files, {"payload": HANABI[1]})["selected"] == 1
+    moves = [{}, {}, {}, {"player": "P1", "move": HANABI[1]}, {"player": "P0", "move": HANABI[0]}]
+    assert b.resolve(e, "hanabi", "P1", moves)["observed"] == "REVEAL_RANK"
+    moves[3]["move"] = dict(HANABI[1], card_index=1)
+    assert b.resolve(e, "hanabi", "P1", moves) is None
+
+
+def test_commit_and_immediate_feedback_only():
+    e = dict(entry(), comparison=table(ROWS))
+    files = {b.SCRIPT: b"script"}
+    other = {"payload": {"action": "accept"}}
+    chosen = {"payload": OFFERS[0]}
+    assert b.commit([e], files, other)["selected"] is None
+    assert "comparison_committed" not in e
+    assert b.commit([dict(e, result_delivered=False)], files, chosen) is None
+    assert b.commit([e], {b.SCRIPT: b"changed"}, chosen) is None
+    assert b.commit([e, dict(e, comparison_paused=True)], files, chosen) is None
+    assert b.commit([e], files, chosen)["selected"] == 0
+    moves = [{}, {}, {}, dict(player="P1", action="propose", offer_for_actor=OFFERS[0]["offer"])]
+    assert not b.resolve(e, "ct", "P1", moves)
+    moves.append(dict(player="P0", action="propose"))
+    assert b.resolve(e, "ct", "P1", moves)["probability"] == 0
+    assert not b.resolve(e, "ct", "P0", moves)
+    moves[3]["offer_for_actor"] = OFFERS[1]["offer"]
+    assert not b.resolve(e, "ct", "P1", moves)
+    moves[3]["offer_for_actor"] = OFFERS[0]["offer"]
+    moves.insert(4, dict(player="P1", action="withdraw"))
+    assert not b.resolve(e, "ct", "P1", moves)
+
+
+def test_simultaneous_responses_cannot_depend_on_new_action():
+    rows = [dict(action={"action": i}, responses=[[i, 1, 1]]) for i in (0, 1)]
+    with pytest.raises(ValueError, match="Simultaneous"):
+        table(rows, "rhs", {})
+    with pytest.raises(ValueError):
+        table([dict(ROWS[0], responses=[["accept", .3, -1]]), ROWS[1]])
+    with pytest.raises(ValueError):
+        table([dict(ROWS[0], responses=[["accept", .5, 1], ["accept", .5, -1]]), ROWS[1]])
+
+
+class Guest:
+    """Replace only the sandbox call, retain the host program validation and turn loop."""
+    def run(self, command, files, inputs, lib):
+        assert b.MARKER not in files
+        if command == "pause":
+            files.pop(b.SCRIPT)
+        else:
+            if command != b.RUN:
+                files[b.SCRIPT] = command.encode()
+            n = json.loads(inputs["context.json"])["round"]
+            rows = [dict(action={"action": i}, responses=[[0, .2, 1-2*i], [1, .8, 2*i-1]]) for i in (0, 1)]
+            if command == "bad":
+                rows[0]["responses"][0][1] = 4
+            if command == "mixed":
+                files["auto.py"] = b"unexpected"
+            marker = dict(round=n, rows=rows, version=digest(files[b.SCRIPT]))
+            files[b.MARKER] = json.dumps(marker).encode()
+        return ShellExecResult(command, "", "", 0, False, False, .01), files
+
+
+def test_scheduled_decision_and_feedback_survive_audit_serialization():
+    turn, agent, msgs = player(["install", None, None, "pause", None, None], backend=Guest(), method=V45)
+    t = turn(1)
+    assert t.action.payload == {"action": 0} and t.audit["action_comparison"]["selected"] == 0
+    assert not t.audit["program_submitted"] and not t.audit["comparison_feedback"]
+    agent.workspace.audit = json.loads(json.dumps(agent.workspace.audit))
+    t = turn(2)
+    assert t.budget["model_calls"] == t.budget["tool_calls"] == 1
+    assert t.audit["comparison_feedback"]["probability"] == .2
+    assert "Previous comparison" in msgs[-1] and "your probability 0.2" in msgs[-1]
+    assert "hidden-name" not in str(msgs) and "hidden-q" not in str(msgs)
+    assert not t.audit["forecast"] and t.audit["bash_audit"][0]["scheduled_check"]
+    t = turn(3)
+    assert t.audit["action_comparison"] is None and not b.ready(agent.workspace.files, agent.workspace.audit)
+    t = turn(4)
+    assert t.budget["tool_calls"] == 0 and not t.audit["comparison_feedback"]
+
+
+def test_invalid_edit_rolls_back_before_next_run():
+    turn, agent, _ = player(["install", None, "bad", "mixed", None, None], backend=Guest(), method=V45)
+    turn(1)
+    t = turn(2)
+    assert t.audit["action_comparison"]["selected"] == 0
+    assert agent.workspace.files[b.SCRIPT] == b"install" and "auto.py" not in agent.workspace.files
+    assert turn(3).audit["comparison_feedback"]["turn"] == 2
+
+
+def test_bad_scheduled_run_pauses_and_new_program_reenables():
+    class Once(Guest):
+        def run(self, command, files, inputs, lib):
+            result, outputs = super().run(command, files, inputs, lib)
+            if command == b.RUN and json.loads(inputs["context.json"])["round"] == 2:
+                outputs[b.MARKER] = b"not-json"
+            return result, outputs
+
+    turn, agent, _ = player(["install", None, None, "new", None, None], backend=Once(), method=V45)
+    turn(1)
+    t = turn(2)
+    assert t.audit["bash_audit"][0]["comparison_paused"]
+    assert t.audit["action_comparison"] is None and not b.ready(agent.workspace.files, agent.workspace.audit)
+    t = turn(3)
+    assert not t.audit["comparison_feedback"] and t.budget["tool_calls"] == 1
+    assert t.audit["action_comparison"]["version"] == digest(b"new")
+    assert turn(4).audit["comparison_feedback"]["version"] == digest(b"new")
+
+
+def test_marker_size_version_round_and_no_untrusted_display():
+    files = {b.SCRIPT: b"abc"}
+    valid = dict(round=2, version=digest(b"abc"), rows=ROWS)
+    for raw in (b"x" * 16385, b"null", b"[]", json.dumps(dict(valid, version="abc")).encode(),
+                json.dumps(dict(valid, round=True)).encode(), json.dumps(dict(valid, round=3)).encode(),
+                json.dumps(dict(valid, expected=1000)).encode(), json.dumps(dict(valid, rows=ROWS * 4)).encode()):
+        with pytest.raises(ValueError):
+            b.validate(raw, entry(), files, "ct", 3, CT)
+    with pytest.raises(ValueError):
+        b.validate(json.dumps(valid).encode(), dict(entry(), timed_out=True), files, "ct", 3, CT)
+    with pytest.raises(ValueError):
+        table([dict(ROWS[0], responses=[["fake response", 1, -5]]), ROWS[1]])
+
+
+def test_only_last_delivered_version_can_match():
+    first = dict(entry(), comparison=table(ROWS))
+    revised = dict(entry(), call=2, comparison=table(list(reversed(ROWS))))
+    files = {b.SCRIPT: b"script"}
+    payload = {"payload": OFFERS[0]}
+    rows = [first, revised]
+    assert b.commit(rows, files, payload)["selected"] == 1
+    assert "comparison_committed" not in first
+    rows = [first, dict(revised, result_delivered=False)]
+    assert b.commit(rows, files, payload) is None
+
+
+def test_docker_action_comparison_and_rule_coexist():
+    if not suite._docker_image_id("socialexec-ci:py312"):
+        pytest.skip("Docker unavailable")
+    code = """python -m w compare <<'PY'
+import w
+def replies(a):
+    return {0:(.25,1),1:(.75,-1)} if a['action']==0 else {0:(.25,-1),1:(.75,1)}
+w.branches([{'action':0},{'action':1}],replies)
+PY"""
+    rule = "python -m w <<'PY'\nimport w\nw.test({'a':lambda my,opp: 1})\nPY"
+    turn, agent, msgs = player([code, rule, None, None], backend=ShellBackend(), method=V45)
+    t = turn(1)
+    assert t.audit["action_comparison"]["selected"] == 0 and t.audit["forecast"]["value"] == 1
+    assert set(agent.workspace.files) == {b.SCRIPT, unified.AUTO}
+    t = turn(2)
+    assert t.budget["model_calls"] == 1 and t.budget["tool_calls"] == 2
+    assert "0.5" in msgs[-1] and "Previous comparison" in msgs[-1]
+    assert t.audit["comparison_feedback"]["probability"] == .25
+    assert t.audit["forecast_feedback"]["hit"] is False

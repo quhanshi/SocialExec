@@ -26,7 +26,7 @@ from socialrsi.agents.social_tom import (
 from socialrsi.agents.social_tom.methods import (
     DOMAIN_METHODS, METHOD_DOMAIN_TOOLS, METHOD_PREPARE, METHOD_SOCIALEXEC, METHOD_TEXT_BASE,
     METHOD_THINK_ONCE, POLICY_METHODS, SOFT_OUTPUT_TARGETS, UNIFIED_METHODS, FEEDBACK_OPTIONS, V4_METHODS,
-    TEXT_VARIANTS, TRIAL_METHODS, PARALLEL_METHODS, LEAN_METHODS, METHOD_SOCIALEXEC_V44,
+    TEXT_VARIANTS, TRIAL_METHODS, PARALLEL_METHODS, LEAN_METHODS, REUSE_METHODS, METHOD_SOCIALEXEC_V45,
 )
 from socialrsi.agents.social_tom.policy import POLICY_TOOL, TRIAL_POLICY_TOOL
 from socialrsi.agents.social_tom.workspace_c import workspace_episode_metrics, workspace_options
@@ -253,8 +253,11 @@ def build_frozen_manifest(
         source_files.extend((src / "workspace" / "parallel.py", src / "workspace" / "shell_lib" / "w" / "trial.py"))
     if any(a in LEAN_METHODS for a in arms):
         source_files.extend((src / "workspace" / "lean.py", src / "workspace" / "shell_lib" / "w" / "order.py"))
-    if METHOD_SOCIALEXEC_V44 in arms:
+    if any(a in REUSE_METHODS for a in arms):
         source_files.append(src / "workspace" / "shell_lib" / "w" / "reuse.py")
+    if METHOD_SOCIALEXEC_V45 in arms:
+        source_files.extend((src / "workspace" / "branches.py",
+                             src / "workspace" / "shell_lib" / "w" / "branches.py"))
     domain_manifest = {}
     domain_tasks = {e.benchmark for e in episodes if e.arm in DOMAIN_METHODS}
     if domain_tasks:

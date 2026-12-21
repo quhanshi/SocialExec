@@ -615,6 +615,7 @@ class SocialExecWorkspaceAgent:
         audit_start = len(self.workspace.audit)
         feedback_stats = {}
         paired_stats = {}
+        branch_feedback = {}
         if self.workspace.v2:
             from socialrsi.workspace import feedback
             self.workspace.forecast_benchmark = adapter.name
@@ -639,8 +640,13 @@ class SocialExecWorkspaceAgent:
             instructions = _UNIFIED_SYSTEM
             if self.workspace.lean_rules:
                 from socialrsi.workspace import lean
-                instructions = (lean.reuse_instruction(adapter.name, self.workspace)
-                                if self.workspace.reuse_first else lean.instruction(adapter.name))
+                if self.workspace.compare_actions:
+                    from socialrsi.workspace import branches
+                    instructions = branches.instruction(adapter.name, self.workspace)
+                    branch_feedback = branches.previous(self.workspace, proj["public_moves"])
+                else:
+                    instructions = (lean.reuse_instruction(adapter.name, self.workspace)
+                                    if self.workspace.reuse_first else lean.instruction(adapter.name))
                 if adapter.name == "rhs":
                     hint = ""
             elif self.workspace.bind_rules:
@@ -737,6 +743,11 @@ class SocialExecWorkspaceAgent:
                 hint += line
                 last = base_messages[-1]
                 base_messages = [*base_messages[:-1], {**last, "content": last["content"] + line}]
+            if branch_feedback:
+                line = "\n\n" + branches.reminder(branch_feedback)
+                hint += line
+                last = base_messages[-1]
+                base_messages = [*base_messages[:-1], {**last, "content": last["content"] + line}]
         if self.smoke_probe_bash and self._step == 1:
             ws_system += _SMOKE_PROBE_INSTRUCTION
 
@@ -804,6 +815,15 @@ class SocialExecWorkspaceAgent:
             automatic = self._consecutive_automatic
             self._consecutive_automatic = 0
             if self.workspace.unified_mode:
+                if (self.workspace.compare_actions and branches.ready(self.workspace.files, self.workspace.audit)
+                        and tracker.private_steps < tracker.policy.max_private_steps_per_turn
+                        and not tracker.check_tool_execution()):
+                    tracker.private_steps += 1
+                    tracker.tool_calls += 1
+                    args = {"command": branches.RUN}
+                    result, entry = self._dispatch_shell("bash", args, phase="check")
+                    yield {"name": "bash", "args": args, "invocation_mode": "scheduled",
+                           "output": json.dumps({"ok": bool(entry and entry.get("comparison")), "content": result})}
                 if not unified.check_ready(self.workspace.files, self.workspace.audit):
                     return
             else:
@@ -811,7 +831,7 @@ class SocialExecWorkspaceAgent:
                     self._policy_source = None
                 if self._policy_source is None:
                     return
-            if tracker.check_tool_execution() or tracker.policy.max_private_steps_per_turn < 1:
+            if tracker.check_tool_execution() or tracker.private_steps >= tracker.policy.max_private_steps_per_turn:
                 return
             tracker.private_steps += 1
             tracker.tool_calls += 1
@@ -1036,6 +1056,8 @@ class SocialExecWorkspaceAgent:
             forecast=self.forecast if program_text is None else None,
         )
         submitted = {"name": action.name, "payload": action.payload} if action else None
+        if self.workspace.compare_actions:
+            selection = branches.commit(turn_audit, self.workspace.files, None if used_fb else submitted)
         comparable = (proposed is not None and submitted is not None and not repaired and not used_fb
                       and (summary["tool_status"] == "output_delivered"
                            or any(e["ok"] and e["result_delivered"] for e in domain_entries)))
@@ -1061,6 +1083,8 @@ class SocialExecWorkspaceAgent:
                 **({"review_due": self.workspace.review_due} if self.workspace.compare_forecasts else {}),
                 **({"trial_forecast": trial, "paired_feedback": paired_stats}
                    if self.workspace.parallel_rules else {}),
+                **({"action_comparison": selection, "comparison_feedback": branch_feedback}
+                   if self.workspace.compare_actions else {}),
                 **({"domain_audit": domain_entries} if self.method_id in DOMAIN_METHODS else {}),
                 **(self.forecast.audit(meter.model_calls) if self.forecast else {}),
                 "program_submitted": program_text is not None,
