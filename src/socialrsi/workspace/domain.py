@@ -45,6 +45,13 @@ TOOLS = {
         lag=_integer(1, 49), last=_integer(1, 50)),
 }
 
+# Keep the original schema and result stable for all published controls.
+HANABI_EVIDENCE_TOOL = _tool(
+    TOOLS["hanabi"]["description"] + " critical_discard is the chance a discard loses the last unplayed "
+    "copy. critical_misplay is the chance a play fails AND loses that copy. "
+    "Use hints=true for the direct effects of legal clues to your partner (no predicted behavior).",
+    **TOOLS["hanabi"]["input_schema"]["properties"], hints={"type": "boolean"})
+
 
 def _validate(value, spec):
     if spec["type"] == "boolean":
@@ -57,11 +64,15 @@ def _validate(value, spec):
     return type(value) is str and value in spec["enum"]
 
 
-def query(benchmark, parameters, args):
-    """The caller supplies shell_projection()['parameters'], never the full state."""
-    schema = TOOLS[benchmark]["input_schema"]["properties"]
+def _check_args(tool, args):
+    schema = tool["input_schema"]["properties"]
     if type(args) is not dict or any(k not in schema or not _validate(v, schema[k]) for k, v in args.items()):
         raise ValueError("Invalid domain arguments. Check names, types and bounds.")
+
+
+def query(benchmark, parameters, args):
+    """The caller supplies shell_projection()['parameters'], never the full state."""
+    _check_args(TOOLS[benchmark], args)
     return {"ct": _ct, "rhs": _rhs, "hanabi": _hanabi}[benchmark](parameters, **args)
 
 
@@ -114,7 +125,7 @@ def _ct(c, holdings=None, offset=None):
     return {"rows": rows}
 
 
-def _hanabi(c, slot=None, hint=None, touched=None, all_slots=False):
+def _hanabi(c, slot=None, hint=None, touched=None, all_slots=False, *, critical=False):
     if slot is not None and all_slots:
         raise ValueError("Choose either slot or all_slots.")
     knowledge = c["own_card_knowledge"]
@@ -136,6 +147,16 @@ def _hanabi(c, slot=None, hint=None, touched=None, all_slots=False):
     result = {"unseen_by_rank": {color: [counts[color, r] for r in range(len(copies))] for color in fireworks},
               "playable": [round(sum(p for (color, r), p in row.items() if fireworks[color] == r), 8)
                            for row in probs]}
+    if critical:
+        # The native metric counts all surviving copies, including partner cards.
+        # A failed play loses a card only when it is not currently playable.
+        discarded = Counter((card["color"], card["rank"]) for card in c["discard_pile"])
+        last = {(color, rank) for color, rank in counts
+                if rank >= fireworks[color] and copies[rank] - discarded[color, rank] == 1}
+        for key, labels in (("critical_discard", last),
+                            ("critical_misplay", {(c, r) for c, r in last if r != fireworks[c]})):
+            result[key] = [round(sum(p for card, p in row.items() if card in labels), 8) for row in probs]
+
     def distribution(row):
         return {f"{color}{r}": round(p, 8) for (color, r), p in row.items()}
 
@@ -150,3 +171,68 @@ def _hanabi(c, slot=None, hint=None, touched=None, all_slots=False):
         result["slot"] = slot
         result["probability"] = distribution(probs[slot])
     return result
+
+
+def _partner_hints(c):
+    """Apply positive and negative direct HLE clues to the visible partner slots.
+
+    This is deliberately limited to clue constraints. The partner can also see
+    our hand, which is unavailable to us. Never reconstruct their private view.
+    """
+    hand = [(card["color"], card["rank"]) for card in c["partner_hand"]]
+    prior = [set(product(k["plausible_colors"], k["plausible_ranks"])) for k in c["partner_card_knowledge"]]
+    if len(prior) != len(hand) or any(card not in prior[i] for i, card in enumerate(hand)):
+        raise ValueError("Inconsistent visible partner knowledge.")
+
+    def playable(card):
+        return c["fireworks"][card[0]] == card[1]
+
+    guaranteed = [i for i, labels in enumerate(prior) if all(map(playable, labels))]
+    hints = []
+    for move in c["legal_moves"]:
+        kind = move["action_type"]
+        if kind not in ("REVEAL_COLOR", "REVEAL_RANK"):
+            continue
+        axis, value = (0, move["color"]) if kind == "REVEAL_COLOR" else (1, move["rank"])
+        touched = [i for i, card in enumerate(hand) if card[axis] == value]
+        if not touched or move.get("target_offset", 1) != 1:
+            raise ValueError("Inconsistent legal partner hint.")
+        after = [{card for card in labels if (card[axis] == value) == (i in touched)}
+                 for i, labels in enumerate(prior)]
+        hints.append(dict(hint=str(value), touched=touched,
+                          changed=[i for i, labels in enumerate(after) if labels != prior[i]],
+                          new_playable=[i for i, labels in enumerate(after)
+                                        if i not in guaranteed and all(map(playable, labels))]))
+    return dict(partner_playable=[i for i, card in enumerate(hand) if playable(card)],
+                partner_clue_playable=guaranteed, hints=hints)
+
+
+def hanabi_evidence(parameters, args):
+    """Opt-in domain tool for both D and SD. All input comes from the focal seat."""
+    _check_args(HANABI_EVIDENCE_TOOL, args)
+    options = dict(args)
+    outgoing = options.pop("hints", False)
+    result = _hanabi(parameters, **options, critical=True)
+    if outgoing:
+        result.update(_partner_hints(parameters))
+    return result
+
+
+def hanabi_preview(parameters):
+    """Compact per-slot risks and clue consequences, with no recommended action."""
+    evidence = hanabi_evidence(parameters, {"hints": True})
+    evidence.pop("unseen_by_rank")
+    lines = [
+        "Private Hanabi calculation. Own slots from 0, uniform unseen draws given clues.",
+        f"P(play succeeds) {evidence['playable']}",
+        f"P(lose last unplayed copy) by discard {evidence['critical_discard']} "
+        f"or failed play {evidence['critical_misplay']}",
+    ]
+    if evidence["hints"]:
+        lines.append(f"Partner playable slots {evidence['partner_playable']}. "
+                     f"Guaranteed by clues alone {evidence['partner_clue_playable']}.")
+        lines.append("Legal hints (color or rank from 0): touched / narrowed / newly guaranteed playable. "
+                     "Partner response unknown.")
+        lines.append(" | ".join(f"{h['hint']} {h['touched']}/{h['changed']}/{h['new_playable']}"
+                                for h in evidence["hints"]))
+    return dict(text="\n".join(lines), **evidence)

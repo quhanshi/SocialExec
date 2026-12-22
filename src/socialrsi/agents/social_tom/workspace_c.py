@@ -25,6 +25,10 @@ from socialrsi.agents.social_tom.methods import (
     METHOD_CONTINUITY,
     METHOD_DECISION,
     METHOD_DOMAIN_TOOLS,
+    METHOD_SOCIALEXEC,
+    METHOD_SOCIALEXEC_DOMAIN,
+    METHOD_SOCIALEXEC_V45,
+    METHOD_SOCIALEXEC_V46,
     METHOD_POOL,
     POLICY_METHODS,
     TRIAL_METHODS,
@@ -46,6 +50,7 @@ from socialrsi.agents.social_tom.methods import (
 from socialrsi.agents.social_tom.policy import (
     POLICY_HINT, POLICY_RUN, POLICY_TOOL, TRIAL_POLICY_HINT, TRIAL_POLICY_TOOL, install_command, policy_advice,
 )
+from socialrsi.agents.social_tom.review import ReviewOptions, SeatHistory, review_once
 from socialrsi.agents.social_tom.turn_utils import PrivateForecast, TurnDecisionResult, parse_with_uniform_repair
 from socialrsi.agents.tool_loop import _extract_tokens, _text_closing_history, run_private_chat_turn
 from socialrsi.core.models import BudgetPolicy
@@ -98,7 +103,35 @@ _TRIAL_SYSTEM = (
 )
 
 
-def workspace_options(method_id: str) -> dict[str, Any]:
+def workspace_options(method_id: str, *, control_revision=None, benchmark=None) -> dict[str, Any]:
+    if control_revision in (17, 18):
+        if method_id != METHOD_SOCIALEXEC_DOMAIN:
+            raise ValueError(f"R{control_revision} requires the domain workspace")
+        return workspace_options(method_id, control_revision=16, benchmark=benchmark)
+    if control_revision == 16:
+        if method_id not in (METHOD_SOCIALEXEC, METHOD_SOCIALEXEC_DOMAIN):
+            raise ValueError("R16 requires a programming arm")
+        # Keep the original guest API, file limits and capabilities.
+        return workspace_options(method_id, control_revision=15, benchmark=benchmark)
+    if control_revision is not None:
+        if (control_revision not in (12, 13, 14, 15)
+                or benchmark not in ("ct", "rhs") and not (control_revision == 15 and benchmark == "hanabi")
+                or method_id not in (METHOD_SOCIALEXEC, METHOD_SOCIALEXEC_DOMAIN, METHOD_DOMAIN_TOOLS)):
+            raise ValueError("Unsupported control workspace")
+        if method_id != METHOD_DOMAIN_TOOLS:
+            ct_evidence = benchmark == "ct" and method_id == METHOD_SOCIALEXEC_DOMAIN
+            base = METHOD_SOCIALEXEC_V46 if ct_evidence else METHOD_SOCIALEXEC_V45
+            options = {**workspace_options(base), "adjustable_preview": True}
+            if control_revision == 15 and benchmark == "hanabi":
+                # Avoid substituting historical frequencies for the model's own assumptions.
+                options["reply_stress"] = False
+            if control_revision in (13, 14, 15):
+                from socialrsi.workspace.reference import render
+                options["api_reference"] = render(benchmark, domain=method_id == METHOD_SOCIALEXEC_DOMAIN,
+                                                  revision=control_revision)
+                if control_revision in (14, 15):
+                    options["reference_revision"] = control_revision
+            return options
     if method_id in UNIFIED_METHODS:
         return {"unified_mode": True, **FEEDBACK_OPTIONS.get(method_id, {})}
     if method_id == METHOD_DOMAIN_TOOLS:
@@ -528,7 +561,15 @@ class SocialExecWorkspaceAgent:
         smoke_probe_bash: bool = False,
         backend: Any = None,
         method_id: str = METHOD_SOCIALEXEC_BASH,
+        control_revision: int | None = None,
+        benchmark: str | None = None,
+        review_options: ReviewOptions | None = None,
     ) -> None:
+        if review_options is not None and control_revision != 15:
+            raise ValueError("Review options require R15")
+        self.deliberation_revision = control_revision if control_revision in (16, 17, 18) else None
+        self.review_options = (review_options or ReviewOptions()) if control_revision in (15, 16, 17, 18) else None
+        self.seat_history = SeatHistory(benchmark, seat_name) if self.review_options else None
         self.method_id = method_id
         self.direct = method_id in EXECUTION_METHODS
         self.think_once = method_id == METHOD_THINK_ONCE
@@ -546,6 +587,7 @@ class SocialExecWorkspaceAgent:
         self.semaphore = semaphore
         self.budget_policy = budget_policy
         self.domain_only = method_id == METHOD_DOMAIN_TOOLS
+        self.control_benchmark = benchmark if control_revision is not None else None
         self.smoke_probe_bash = smoke_probe_bash and not self.domain_only
         self._step = 0
         self.events: list[dict[str, Any]] = []
@@ -555,7 +597,7 @@ class SocialExecWorkspaceAgent:
             seat=seat_name,
             backend=actual_backend,
             max_calls=MAX_BASH_CALLS_PER_TURN,
-            **workspace_options(method_id),
+            **workspace_options(method_id, control_revision=control_revision, benchmark=benchmark),
         )
         self.with_trials = self.workspace.with_trials
         self._call_limit = self.workspace.max_calls
@@ -581,6 +623,10 @@ class SocialExecWorkspaceAgent:
             return output, None
         entry = self.workspace.audit[before]
         entry["docker_queue_wait_s"] = wait_s
+        if self.workspace.adjustable_preview:
+            from socialrsi.workspace.paths import digest
+            entry["receipt_chars"] = len(output)
+            entry["receipt_sha256"] = digest(output.encode("utf-8"))
         if self.workspace.unified_mode and not entry.get("trial_event"):
             script, cmd = _observed_script(entry, {guest_path(k): v for k, v in self.workspace.files.items()})
             if cmd:
@@ -604,8 +650,12 @@ class SocialExecWorkspaceAgent:
             raise ValueError("Unknown maintenance review mode")
         if maintenance_plan is not None and not self.workspace.unified_mode:
             raise ValueError("Maintenance plans require a unified workspace")
-        self._step += 1
+        if self.control_benchmark and self.control_benchmark != adapter.name:
+            raise ValueError("Control benchmark mismatch")
+        self._step = turn_idx if self.seat_history else self._step + 1
         system, base_messages = adapter.render_turn_prompt(state, seat_name)
+        if self.seat_history:
+            base_messages = self.seat_history.begin(base_messages, adapter, state, seat_name, self._step)
         if self.method_id in RESPONSE_METHODS:
             system += "\n\n" + RESPONSE_CUE
         if self.forecast:
@@ -623,6 +673,7 @@ class SocialExecWorkspaceAgent:
         feedback_stats = {}
         paired_stats = {}
         branch_feedback = {}
+        adaptation_stats = {}
         if self.workspace.v2:
             from socialrsi.workspace import feedback
             self.workspace.forecast_benchmark = adapter.name
@@ -649,8 +700,27 @@ class SocialExecWorkspaceAgent:
                 from socialrsi.workspace import lean
                 if self.workspace.compare_actions:
                     from socialrsi.workspace import branches
-                    instructions = branches.instruction(adapter.name, self.workspace)
                     branch_feedback = branches.previous(self.workspace, proj["public_moves"])
+                    if self.review_options and self.review_options.adaptation:
+                        from socialrsi.workspace import adaptation
+                        adaptation_stats = adaptation.summarize(self.workspace, proj["public_moves"])
+                    if self.workspace.api_reference:
+                        # One fixed system block. Live receipts and state stay in the seat message.
+                        instructions = self.workspace.api_reference
+                        hint = ""
+                    elif self.workspace.ct_reply_guide:
+                        from socialrsi.workspace import ct_offers
+                        instructions = ct_offers.instruction(branches.ready(self.workspace.files, self.workspace.audit),
+                                                             proj["parameters"])
+                    else:
+                        instructions = branches.instruction(adapter.name, self.workspace)
+                        if self.workspace.ct_offers:
+                            instructions += (
+                                " w.offers lists [holding, net if accepted, chips changed from incoming or initial, "
+                                "times this offer was countered]. Inspect farther offers as needed. "
+                                "Terminal payoffs in comparisons are checked. Estimate replies yourself. "
+                                "A counteroffer is evidence about that proposal only. You may respond directly."
+                            )
                 else:
                     instructions = (lean.reuse_instruction(adapter.name, self.workspace)
                                     if self.workspace.reuse_first else lean.instruction(adapter.name))
@@ -716,6 +786,8 @@ class SocialExecWorkspaceAgent:
             last = base_messages[-1]
             base_messages = [*base_messages[:-1], {**last, "content": last["content"] + "\n\n" + hint}]
             ws_system = f"{system}\n\n{instructions}"
+        elif self.workspace.api_reference:
+            ws_system = f"{system}\n\n{instructions}"
         else:
             ws_system = f"{system}\n\n{instructions} {hint}"
         if self.domain_only:
@@ -755,15 +827,63 @@ class SocialExecWorkspaceAgent:
                 hint += line
                 last = base_messages[-1]
                 base_messages = [*base_messages[:-1], {**last, "content": last["content"] + line}]
+        if adaptation_stats:
+            line = "\n\n" + adaptation.render(adaptation_stats)
+            hint += line
+            last = base_messages[-1]
+            base_messages = [*base_messages[:-1], {**last, "content": last["content"] + line}]
+        # Both domain controls receive the same seat-only evidence, including the
+        # automatic preview. The non-programming arm never gets Bash or guest state.
+        ct_domain = self.control_benchmark == "ct" and self.method_id in DOMAIN_METHODS
+        offer_preview = self.workspace.offer_preview if self.workspace.ct_offers else None
+        if ct_domain:
+            from socialrsi.workspace import ct_offers
+            if self.domain_only:
+                started = monotonic()
+                offer_data = ct_offers.catalogue(proj["parameters"], adapter.workspace_moves(state, seat_name), seat_name)
+                offer_preview = ct_offers.preview(offer_data)
+                offer_preview["elapsed_s"] = monotonic() - started
+            else:
+                offer_data = self.workspace.offer_data
+            if self.review_options and self.review_options.ct_preview != "nearest":
+                started = monotonic()
+                variant = self.review_options.ct_preview
+                cost = offer_preview.get("elapsed_s", 0.0)
+                offer_preview = ct_offers.preview(offer_data, variant=variant)
+                offer_preview.update(elapsed_s=cost + monotonic() - started, variant=variant)
+        if offer_preview is not None:
+            last = base_messages[-1]
+            base_messages = [*base_messages[:-1], {**last, "content": last["content"] + "\n\n" + offer_preview["text"]}]
         if self.smoke_probe_bash and self._step == 1:
             ws_system += _SMOKE_PROBE_INSTRUCTION
 
         delivered = set()
         domain_entries = []
+        hanabi_preview = None
         tools = [] if self.domain_only else [self.workspace.tool]
         if self.method_id in DOMAIN_METHODS:
             from socialrsi.workspace import domain
-            tools.append(domain.TOOLS[adapter.name])
+            if self.review_options and self.review_options.hanabi_evidence and adapter.name == "hanabi":
+                started = monotonic()
+                hanabi_preview = domain.hanabi_preview(proj["parameters"])
+                hanabi_preview["elapsed_s"] = monotonic() - started
+                last = base_messages[-1]
+                base_messages = [*base_messages[:-1], {**last, "content": last["content"] + "\n\n" + hanabi_preview["text"]}]
+                tools.append(domain.HANABI_EVIDENCE_TOOL)
+            else:
+                tools.append(ct_offers.DOMAIN_TOOL if ct_domain else domain.TOOLS[adapter.name])
+
+        evidence = None
+        if self.deliberation_revision:
+            from socialrsi.agents.social_tom.deliberation import EvidenceTurn
+            evidence = EvidenceTurn(projection=proj, workspace=self.workspace, feedback=adaptation_stats,
+                                    domain=self.method_id in DOMAIN_METHODS, revision=self.deliberation_revision)
+            ws_system += "\n\n" + evidence.instruction
+            if evidence.note:
+                line = "\n\n" + evidence.note
+                hint += line
+                last = base_messages[-1]
+                base_messages = [*base_messages[:-1], {**last, "content": last["content"] + line}]
 
         def _delivered():
             delivered.update(range(audit_start, len(self.workspace.audit)))
@@ -823,6 +943,7 @@ class SocialExecWorkspaceAgent:
             self._consecutive_automatic = 0
             if self.workspace.unified_mode:
                 if (self.workspace.compare_actions and branches.ready(self.workspace.files, self.workspace.audit)
+                        and not (evidence and evidence.suspend_comparison)
                         and tracker.private_steps < tracker.policy.max_private_steps_per_turn
                         and not tracker.check_tool_execution()):
                     tracker.private_steps += 1
@@ -883,7 +1004,12 @@ class SocialExecWorkspaceAgent:
                 self.workspace.calls += 1
                 start = monotonic()
                 try:
-                    evidence = domain.query(adapter.name, proj["parameters"], args)
+                    if ct_domain:
+                        evidence = ct_offers.domain_query(proj["parameters"], offer_data, args)
+                    elif hanabi_preview:
+                        evidence = domain.hanabi_evidence(proj["parameters"], args)
+                    else:
+                        evidence = domain.query(adapter.name, proj["parameters"], args)
                     result = {"ok": True, "evidence": evidence}
                 except ValueError as exc:
                     result = {"ok": False, "error": str(exc)}
@@ -891,7 +1017,10 @@ class SocialExecWorkspaceAgent:
                                            result_delivered=False))
                 return json.dumps(result, allow_nan=False, separators=(",", ":"))
             if self.workspace.unified_mode:
-                previous = unified.repeated_read(args, self.workspace.audit[audit_start:])
+                previous = unified.repeated_read(
+                    args, self.workspace.audit[audit_start:],
+                    default_preview=self.workspace.default_preview(final_tool=self.workspace.calls + 1 >= self._call_limit),
+                )
                 if previous is not None:
                     repeated_reads += 1
                     self.workspace.calls += 1
@@ -980,6 +1109,8 @@ class SocialExecWorkspaceAgent:
                             "It is still unchanged and enabled. You may use Bash now, defer, "
                             "or drop the plan. Submit your final native action when ready.")
 
+        if evidence and evidence.maintenance_due and review is None:
+            review = evidence.review_maintenance
         original_system = system
         if self.policy_enabled:
             tools.append(TRIAL_POLICY_TOOL if self.with_trials else POLICY_TOOL)
@@ -1062,6 +1193,17 @@ class SocialExecWorkspaceAgent:
             tag_prefix=f"{tag_prefix}/t{turn_idx}",
             forecast=self.forecast if program_text is None else None,
         )
+        decision_review = {}
+        if self.review_options:
+            table = None
+            if self.workspace.compare_actions:
+                table = branches.delivered_table(turn_audit, self.workspace.files)
+            reviewer = evidence.review if evidence else review_once
+            action, final_text, decision_review = reviewer(
+                options=self.review_options, adapter=adapter, state=state, seat=seat_name,
+                system=system, messages=repair_messages, action=action, text=final_text, used_fallback=used_fb,
+                call_model=self.call_model, model=self.model, effort=self.reasoning_effort, meter=meter,
+                tag=f"{tag_prefix}/t{turn_idx}/review", table=table, due=adaptation_stats.get("review_due", False))
         submitted = {"name": action.name, "payload": action.payload} if action else None
         if self.workspace.compare_actions:
             selection = branches.commit(turn_audit, self.workspace.files, None if used_fb else submitted)
@@ -1083,6 +1225,12 @@ class SocialExecWorkspaceAgent:
             call_records=meter.call_records,
             audit={
                 "workspace_hint": hint,
+                **({"deliberation": evidence.audit()} if evidence else {}),
+                **({"decision_review": decision_review} if decision_review else {}),
+                **({"adaptation": adaptation_stats} if adaptation_stats else {}),
+                **({"hanabi_evidence": hanabi_preview} if hanabi_preview else {}),
+                **({"api_reference_sha256": self.workspace.reference_sha256}
+                   if self.workspace.api_reference else {}),
                 **({"maintenance": maintenance} if maintenance else {}),
                 **({"forecast": forecast, "forecast_feedback": feedback_stats,
                     "feedback_shown": bool(feedback_stats and self.workspace.show_feedback)}
@@ -1092,12 +1240,14 @@ class SocialExecWorkspaceAgent:
                    if self.workspace.parallel_rules else {}),
                 **({"action_comparison": selection, "comparison_feedback": branch_feedback}
                    if self.workspace.compare_actions else {}),
+                **({"ct_offer_evidence": offer_preview} if offer_preview is not None else {}),
                 **({"domain_audit": domain_entries} if self.method_id in DOMAIN_METHODS else {}),
                 **(self.forecast.audit(meter.model_calls) if self.forecast else {}),
                 "program_submitted": program_text is not None,
                 **({"policy_rejections": policy_rejections} if self.policy_enabled else {}),
                 "soft_output_target": output_target,
                 "bash_audit": turn_audit,
+                **({"bash_rejections": list(self.workspace.rejections)} if self.workspace.rejections else {}),
                 "bash_summary": summary,
                 "smoke_probe": bool(self.smoke_probe_bash and self._step == 1),
                 "explicit_judgment": "unknown",

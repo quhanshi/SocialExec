@@ -1,0 +1,199 @@
+```python
+def decide(obs, memory):
+    fireworks = obs["fireworks"]
+    tokens = obs["information_tokens"]
+    deck_size = obs["deck_size"]
+    partner = obs["partner_hand"]
+    own_know = obs["own_card_knowledge"]
+    partner_know = obs["partner_card_knowledge"]
+    legal = obs["legal_moves"]
+    life = obs["life_tokens"]
+    discard_pile = obs["discard_pile"]
+
+    copies = [3, 2, 2, 2, 1]
+
+    # Colors that can no longer be completed (needed rank is fully discarded)
+    dead_colors = set()
+    for c in fireworks:
+        needed = fireworks[c]
+        if needed >= 5:
+            continue
+        cnt = 0
+        for card in discard_pile:
+            if card["color"] == c and card["rank"] == needed:
+                cnt += 1
+        if cnt >= copies[needed]:
+            dead_colors.add(c)
+
+    def find_move(action_type, **kwargs):
+        for m in legal:
+            if m["action_type"] != action_type:
+                continue
+            if all(m.get(k) == v for k, v in kwargs.items()):
+                return m
+        return None
+
+    def is_certain_playable(k):
+        pcs = k.get("plausible_colors") or []
+        prs = k.get("plausible_ranks") or []
+        if not pcs or not prs:
+            return False
+        for c in pcs:
+            for r in prs:
+                if fireworks[c] != r:
+                    return False
+        return True
+
+    def is_certain_dead(k):
+        pcs = k.get("plausible_colors") or []
+        prs = k.get("plausible_ranks") or []
+        if not pcs or not prs:
+            return False
+        if all(c in dead_colors for c in pcs):
+            return True
+        for c in pcs:
+            for r in prs:
+                if fireworks[c] <= r:
+                    return False
+        return True
+
+    def play_probability(k):
+        pcs = k.get("plausible_colors") or []
+        prs = k.get("plausible_ranks") or []
+        if not pcs or not prs:
+            return 0.0
+        playable = 0
+        total = 0
+        for c in pcs:
+            for r in prs:
+                total += 1
+                if fireworks[c] == r:
+                    playable += 1
+        return playable / total if total > 0 else 0.0
+
+    # 1. Play a certain-playable card
+    playable_indices = [i for i, k in enumerate(own_know) if is_certain_playable(k)]
+    if playable_indices:
+        best = playable_indices[0]
+        for i in playable_indices:
+            k = own_know[i]
+            if k.get("plausible_ranks") == [4]:
+                best = i
+                break
+        m = find_move("PLAY", card_index=best)
+        if m:
+            return m
+
+    # 2. Hint partner about one of their playable cards
+    if tokens > 0 and partner:
+        partner_playable = []
+        for i, card in enumerate(partner):
+            if fireworks.get(card["color"]) == card["rank"]:
+                partner_playable.append(i)
+        if partner_playable:
+            hint_moves = [m for m in legal
+                          if m["action_type"] in ("REVEAL_COLOR", "REVEAL_RANK")]
+            best_hint = None
+            best_score = 0
+            for m in hint_moves:
+                if m["action_type"] == "REVEAL_COLOR":
+                    attr_key, attr_val = "color", m["color"]
+                else:
+                    attr_key, attr_val = "rank", m["rank"]
+
+                revealed = [i for i, card in enumerate(partner)
+                            if card[attr_key] == attr_val]
+                if not revealed:
+                    continue
+
+                informative = False
+                for i in range(len(partner)):
+                    if i >= len(partner_know):
+                        continue
+                    pk = partner_know[i]
+                    pcs = pk.get("plausible_colors") or []
+                    prs = pk.get("plausible_ranks") or []
+                    if i in revealed:
+                        if attr_key == "color":
+                            if len(pcs) > 1 and attr_val in pcs:
+                                informative = True
+                        else:
+                            if len(prs) > 1 and attr_val in prs:
+                                informative = True
+                    else:
+                        if attr_key == "color":
+                            if attr_val in pcs:
+                                informative = True
+                        else:
+                            if attr_val in prs:
+                                informative = True
+
+                if not informative:
+                    continue
+
+                useful = 0
+                for i in revealed:
+                    if i in partner_playable:
+                        pk = partner_know[i]
+                        pcs = pk.get("plausible_colors") or []
+                        prs = pk.get("plausible_ranks") or []
+                        if not (len(pcs) == 1 and len(prs) == 1):
+                            useful += 1
+
+                score = useful * 100 - (len(revealed) - useful) * 5
+                if score > best_score:
+                    best_score = score
+                    best_hint = m
+
+            if best_hint is not None:
+                return best_hint
+
+    # 3. Endgame: gamble on a likely-playable card
+    if deck_size == 0 and life >= 2 and own_know:
+        best_i = None
+        best_prob = 0.0
+        for i, k in enumerate(own_know):
+            p = play_probability(k)
+            if p > best_prob:
+                best_prob = p
+                best_i = i
+        if best_i is not None and best_prob >= 0.5:
+            m = find_move("PLAY", card_index=best_i)
+            if m:
+                return m
+
+    # 4. Discard a dead card, else the least useful
+    discard_moves = [m for m in legal if m["action_type"] == "DISCARD"]
+    if discard_moves:
+        dead = [i for i, k in enumerate(own_know) if is_certain_dead(k)]
+        if dead:
+            m = find_move("DISCARD", card_index=dead[0])
+            if m:
+                return m
+
+        best_i = None
+        best_score = None
+        for i, k in enumerate(own_know):
+            pcs = k.get("plausible_colors") or []
+            prs = k.get("plausible_ranks") or []
+            score = 0.0
+            total = 0
+            for c in pcs:
+                for r in prs:
+                    total += 1
+                    if fireworks[c] == r:
+                        score -= 100.0
+                    elif fireworks[c] < r:
+                        score -= max(0.0, 10.0 - 2.0 * (r - fireworks[c]))
+            avg = score / total if total > 0 else 0.0
+            if best_score is None or avg > best_score:
+                best_score = avg
+                best_i = i
+        if best_i is not None:
+            m = find_move("DISCARD", card_index=best_i)
+            if m:
+                return m
+
+    # 5. Fallback hint
+    if tokens > 0:
+        hint_moves = [m for m in legal

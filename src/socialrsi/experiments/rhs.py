@@ -99,6 +99,7 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
         model=getattr(args, "model", DEFAULT_MODEL),
         effort=getattr(args, "effort", "low"),
         run_mode=run_mode,
+        program_path=getattr(args, "program", None),
         smoke_probe_bash=bool(getattr(args, "smoke_probe_bash", False)),
     )
 
@@ -148,6 +149,11 @@ def make_scripted_rhs_model() -> Any:
         usage = {"input_tokens": 22, "output_tokens": 10, "reasoning_tokens": 0}
         last_user = "\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "user")
         t = str(tag or "")
+        if "_structured_rhs_" in t:
+            return {"text": json.dumps(dict(opponent_pattern="repeat", opponent_next_action=0,
+                                          my_best_action=0, final_action=0)), "usage": usage}
+        if "_codeact" in t:
+            return {"text": "```python\nsubmit({'action': len(obs['history']) % 2})\n```", "usage": usage}
 
         if "tom_infer" in t:
             return {
@@ -240,6 +246,7 @@ def smoke(args: Any) -> dict[str, Any]:
         repeats=[0],
         arms=getattr(args, "arms", None) or list(FOUR_METHODS),
         model="scripted-rhs",
+        program=getattr(args, "program", None),
         effort="low",
         smoke_probe_bash=True,
     )
@@ -273,6 +280,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c.add_argument("--roles", nargs="+", choices=ROLES, default=None)
         c.add_argument("--repeats", nargs="+", type=int, default=[0])
         c.add_argument("--arms", nargs="+", default=None)
+        c.add_argument("--program", type=Path, help="Frozen policy JSON for --arms Frozen")
         c.add_argument("--model", default=DEFAULT_MODEL)
         c.add_argument("--effort", choices=("low", "high"), default="low")
         if name == "preview":
@@ -282,7 +290,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         elif name == "run":
             c.add_argument("--run-id", required=True)
             c.add_argument("--runs-root", type=Path, default=DEFAULT_RUNS_ROOT)
-            c.add_argument("--max-balance-drop", required=True)
+            c.add_argument("--max-balance-drop", help="Required if any arm uses model inference")
             c.add_argument("--max-tokens", type=int, default=None)
             c.add_argument("--concurrency", type=int, default=6)
             c.add_argument("--max-concurrency", type=int, default=12)

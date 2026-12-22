@@ -11,9 +11,16 @@ PROTOCOL = "socialexec_workspace_v1"
 AUTO = "auto.py"
 RUN_CHECK = "python auto.py"
 MAX_REMINDER = 800
+COMPACT_PREVIEW = 900
 PREVIEW = 2000
 EXCERPT = 1600
 SCHEDULED_PREVIEW = 1280  # The shared tool loop admits 1400 characters.
+MIN_PREVIEW_CHARS = 256
+MAX_PREVIEW_CHARS = 4096
+
+
+def valid_preview_chars(value):
+    return type(value) is int and MIN_PREVIEW_CHARS <= value <= MAX_PREVIEW_CHARS
 
 
 def archive(moves, views, current):
@@ -37,16 +44,27 @@ def _complete(entry):
     return entry["exit_code"] == 0 and not (entry["warning"] or entry["timed_out"] or entry["truncated"])
 
 
-def repeated_read(args, this_turn):
+def repeated_read(args, this_turn, *, default_preview=None):
     """Only elide literal reads of immutable inputs already shown in this conversation."""
-    if not isinstance(args, dict) or set(args) != {"command"} or not isinstance(args["command"], str):
+    if not isinstance(args, dict) or not isinstance(args.get("command"), str):
+        return None
+    requested = args.get("preview_chars", default_preview)
+    if set(args) != {"command"} and (
+            default_preview is None or set(args) != {"command", "preview_chars"} or not valid_preview_chars(requested)):
         return None
     cmd = args["command"].strip()
     if not re.fullmatch(r"(?:cat|head|tail) (?:context\.json|trials\.json|events\.jsonl|"
                         r"history\.json|task\.md|transcript\.txt)", cmd):
         return None
-    return next((row["call"] for row in this_turn
-                 if row["command"].strip() == cmd and _complete(row) and not row["stderr"]), None)
+    for row in this_turn:
+        if row["command"].strip() != cmd or not _complete(row) or row["stderr"]:
+            continue
+        # A wider retry can reveal data omitted from an earlier receipt.
+        if (default_preview is not None and row.get("preview_clipped")
+                and requested > row.get("preview_limit", default_preview)):
+            continue
+        return row["call"]
+    return None
 
 
 def track_check(files, audit, *, scheduled):
@@ -138,9 +156,17 @@ def reminder(files, audit, *, versioned=False):
     return text
 
 
-def _excerpt(text, limit, stream):
+def _excerpt(text, limit, stream, *, explicit=False):
     if len(text) <= limit:
         return text
+    if explicit and limit < 128:
+        # Small explicit previews can leave very little space after diagnostics.
+        marker = f"… (_runs/last.{stream}) …"
+        if limit <= len(marker):
+            return "…" if limit > 0 else ""
+        room = limit - len(marker)
+        head = room // (4 if stream == "err" else 2)
+        return text[:head] + marker + text[-(room - head):]
     # Keep the end of a traceback and the final calculation. Prefer complete lines.
     head = limit // (4 if stream == "err" else 2)
     tail = limit - head - 64
@@ -156,22 +182,36 @@ def receipt(entry, notice, *, compact=False):
     limit = SCHEDULED_PREVIEW if entry.get("scheduled_check") else PREVIEW
     if compact and not entry.get("scheduled_check") and _complete(entry) and not entry["stderr"]:
         # Bound verbose new stdout once. Keep earlier tool messages cacheable.
-        limit = 900
+        limit = COMPACT_PREVIEW
+    requested = entry.get("preview_chars")
+    if entry.get("scheduled_check") or entry.get("forecast") or entry.get("trial_forecast"):
+        requested = None
+    if requested is not None:
+        limit = requested
+    if "preview_chars" in entry:
+        entry["preview_limit"] = limit
+        # Preserve the exact receipt settings for offline counterfactual rendering.
+        entry["preview_notice"] = notice
+        entry["preview_compact"] = compact
     out, err = entry["stdout"].strip(), entry["stderr"].strip()
     header = "\n".join(x for x in (
         f"exit={entry['exit_code']}", entry["warning"], notice,
         "Output cap reached. Redirect to a file." if entry["truncated"] else "",
     ) if x)
+    explicit = requested is not None
     available = limit - len(header) - 10
-    # Spend extra space only if it avoids an omission. Otherwise retain a
-    # shorter excerpt instead of replaying a large middle on every follow-up.
-    if len(out) + len(err) > available:
+    if explicit and available <= 0:
+        entry["preview_clipped"] = bool(out or err or len(header) > limit)
+        return header if len(header) <= limit else header[:limit - 1] + "…"
+    # An explicit budget also overrides the default excerpt size.
+    if not explicit and len(out) + len(err) > available:
         available = min(available, EXCERPT)
     errors = min(len(err), max(available // 2, available - len(out)))
     output = available - errors
     entry["preview_clipped"] = len(out) > output or len(err) > errors
     return "\n".join(x for x in (
-        header, _excerpt(out, output, "out"), "stderr: " + _excerpt(err, errors, "err") if err else "",
+        header, _excerpt(out, output, "out", explicit=explicit),
+        "stderr: " + _excerpt(err, errors, "err", explicit=explicit) if err and (errors or not explicit) else "",
     ) if x)
 
 

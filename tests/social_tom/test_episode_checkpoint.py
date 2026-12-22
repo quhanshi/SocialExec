@@ -15,7 +15,7 @@ from socialrsi.runtime.storage import save_snapshot
 from socialrsi.workspace.shell_backend import ShellExecResult
 
 
-def run(folder, episode, adapter, call, *, stop_at=None, after_calls=0):
+def run(folder, episode, adapter, call, *, stop_at=None, after_calls=0, **controls):
     frozen = folder / "frozen_manifest.json"
     if not frozen.exists():
         save_snapshot(frozen, {"tasks": [episode.manifest_entry()]})
@@ -35,7 +35,7 @@ def run(folder, episode, adapter, call, *, stop_at=None, after_calls=0):
     with journal.scope(record_key=episode.record_key, attempt=1, evaluated_model=episode.model):
         return suite.play_social_tom_episode(
             episode=episode, adapter_factory=lambda _: adapter(), call_model=metered,
-            partner_controller_factory=lambda *args: None, run_dir=folder, resume_on_budget_stop=True)
+            partner_controller_factory=lambda *args: None, run_dir=folder, resume_on_budget_stop=True, **controls)
 
 
 def response(payload, calls=None):
@@ -86,6 +86,47 @@ def test_resume_rhs_privately_retains_forecast_and_multiple_stops(tmp_path):
         return response({"action": idx % 2, "_next": f"marker-{idx}!"})
 
     compare(tmp_path, ep, rhs.RepeatedHideSeekAdapter, model, 4, repeat_stop=31)
+
+
+@pytest.mark.parametrize("arm", ["A", "SocialExec"])
+@pytest.mark.parametrize("game", ["rhs", "hanabi"])
+def test_r15_full_replay_restores_shared_history_and_challenge(tmp_path, arm, game):
+    from socialrsi.agents.social_tom import ReviewOptions
+
+    if game == "hanabi":
+        if hanabi.hle_image_id() is None:
+            pytest.skip("Native HLE image required")
+        ep, = hanabi.plan(SimpleNamespace(arms=[arm], split="smoke", seats=["P1"], partners=["internal"]))
+        adapter = hanabi.HanabiAdapter
+        scripted = hanabi.make_scripted_hanabi_model()
+    else:
+        ep, = rhs.plan(SimpleNamespace(arms=[arm], split="smoke", roles=["seeker"], opponents=["WSLS"]))
+        adapter = rhs.RepeatedHideSeekAdapter
+    requests = []
+
+    def collect(model, system, messages, tools=None, **kw):
+        n = ACTIVE_REQUEST.get().decision[0]
+        assert ("Earlier seat observations" in messages[0]["content"]) == (n > 1)
+        requests.append((n, json.dumps(messages, sort_keys=True), bool(tools), kw["max_tokens"]))
+        if game == "hanabi":
+            return scripted(model, system, messages, tools=None, **kw)
+        return response({"action": n % 2})
+
+    def exercise(name, stop_at=None):
+        return run(tmp_path / name, ep, adapter, collect, stop_at=stop_at,
+                   control_revision=15, review_options=ReviewOptions(mode="challenge"))
+
+    original, trace = exercise("full")
+    expected = requests.copy()
+    requests.clear()
+    with pytest.raises(BudgetStop):
+        exercise("resume", stop_at=4)
+    resumed, replay = exercise("resume")
+    assert resumed["resumed_decisions"] == 3
+    assert requests == expected and len(requests) == 2 * original["effective_decisions"]
+    assert resumed["primary_score"] == original["primary_score"]
+    assert trace["events"] == replay["events"]
+    assert all(t["audit"]["decision_review"]["status"] == "accepted" for t in replay["turns"])
 
 
 @pytest.mark.parametrize("arm", ["SocialExec", "SocialExecV2", "SocialExecV3", "SocialExecV4", "SocialExecV4.2", "SocialExecV4.3", "SocialExecV4.4"])

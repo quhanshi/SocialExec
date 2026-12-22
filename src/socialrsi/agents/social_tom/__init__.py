@@ -30,11 +30,13 @@ from socialrsi.agents.social_tom.methods import (
     method_alias,
     resolve_method_id,
 )
+from socialrsi.agents.social_tom.review import ReviewOptions
 from socialrsi.agents.social_tom.text_base import TextBaseAgent
 from socialrsi.agents.social_tom.tom_guide import ToMGuideAgent
 from socialrsi.agents.social_tom.turn_utils import TurnDecisionResult
 from socialrsi.agents.social_tom.workspace_c import SocialExecWorkspaceAgent
 from socialrsi.core.models import BudgetPolicy
+from .baseline_specs import BASELINES, LOCAL_METHODS, FrozenProgram
 
 
 def build_social_tom_agent(
@@ -50,12 +52,36 @@ def build_social_tom_agent(
     semaphore: Any = None,
     smoke_probe_bash: bool = False,
     budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY,
+    control_revision: int | None = None,
+    review_options: ReviewOptions | None = None,
+    actor_seed: int = 0,
+    program: FrozenProgram | None = None,
 ) -> Any:
     """Instantiate an episode-scoped evaluated-seat agent for the requested method."""
     resolved = resolve_method_id(method_id, benchmark=benchmark)
+    if control_revision in (16, 17, 18):
+        allowed = (METHOD_SOCIALEXEC, METHOD_SOCIALEXEC_DOMAIN) if control_revision == 16 else (METHOD_SOCIALEXEC_DOMAIN,)
+        if (resolved not in allowed
+                or benchmark not in ("ct", "rhs", "hanabi") or review_options is not None):
+            raise ValueError(f"Invalid R{control_revision} treatment or review options")
+    elif control_revision is not None and (control_revision not in (12, 13, 14, 15)
+                                         or resolved not in SOCIALEXEC_CONTROLS
+                                         or benchmark not in ("ct", "rhs") and
+                                         not (control_revision == 15 and benchmark == "hanabi")):
+        raise ValueError("Unknown SocialExec control revision, benchmark or arm")
+    if review_options is not None and (control_revision != 15 or not isinstance(review_options, ReviewOptions)):
+        raise ValueError("Review options require the R15 controls")
     common = dict(call_model=call_model, model=model, reasoning_effort=reasoning_effort, budget_policy=budget_policy)
+    if resolved in LOCAL_METHODS:
+        from .local_baselines import LocalAgent
+        return LocalAgent(resolved, benchmark, budget_policy, actor_seed, program, docker_image, semaphore)
+    if resolved in BASELINES:
+        from .inference_baselines import InferenceAgent
+        return InferenceAgent(resolved, docker_image=docker_image, semaphore=semaphore, seed=actor_seed, **common)
+    if control_revision == 15:
+        common["review_options"] = review_options or ReviewOptions()
     if resolved in (METHOD_TEXT_BASE, *TEXT_VARIANTS):
-        return TextBaseAgent(method_id=resolved, **common)
+        return TextBaseAgent(method_id=resolved, benchmark=benchmark, seat=seat_name, **common)
     if resolved == METHOD_TOM_GUIDE:
         return ToMGuideAgent(**common)
     if resolved == METHOD_HYPOTHETICAL_MINDS:
@@ -69,6 +95,8 @@ def build_social_tom_agent(
             docker_image=docker_image,
             semaphore=semaphore,
             smoke_probe_bash=smoke_probe_bash,
+            control_revision=control_revision,
+            benchmark=benchmark,
         )
     if resolved == METHOD_CAC_HANABI:
         return CACHanabiAgent(**common)
@@ -94,6 +122,7 @@ __all__ = [
     "METHOD_TEXT_BASE",
     "METHOD_TOM_GUIDE",
     "METHOD_TO_ALIAS",
+    "ReviewOptions",
     "SOCIAL_TOM_BUDGET_POLICY",
     "SocialExecWorkspaceAgent",
     "TextBaseAgent",

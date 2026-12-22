@@ -1,5 +1,7 @@
 # Five Multi-Agent Social-ToM Interactive Benchmarks (`SocialExec_5Bench`)
 
+[CT、RHS、Hanabi 可选基线与冻结程序](BASELINES.md) · [自主编程小样本对照](../../reports/SocialExec_20261220/p64/README.md)
+
 This guide documents the five multi-agent Social-ToM interactive benchmarks integrated into `SocialRSI`, shared comparison arms (`A`, `T`, `H`, `C`, plus Hanabi-only `CAC`), unified per-turn budget ceilings, pinned upstream references, protocol deltas, H prediction schemas, and copy-paste Windows PowerShell + WSL commands.
 
 ---

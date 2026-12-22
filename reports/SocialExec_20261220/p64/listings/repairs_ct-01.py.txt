@@ -1,0 +1,588 @@
+import heapq
+from functools import lru_cache
+
+def _build_frontiers(board):
+    # board: list of 25 color ints (row-major 5x5)
+    # Returns list of lists of Pareto-minimal used-chip tuples per cell.
+    # Start at (2,2), index 12.
+    n = 5
+    start = 2 * n + 2
+    # adjacency
+    adj = [[] for _ in range(n * n)]
+    for r in range(n):
+        for c in range(n):
+            i = r * n + c
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < n and 0 <= nc < n:
+                    j = nr * n + nc
+                    adj[i].append(j)
+    # BFS by total chips used (each move costs 1 chip).
+    frontiers = [[] for _ in range(n * n)]
+    zero = (0, 0, 0, 0, 0)
+    frontiers[start].append(zero)
+    # queue of (cell, used_vec, total_used)
+    from collections import deque
+    q = deque()
+    q.append((start, zero, 0))
+    while q:
+        cell, vec, tot = q.popleft()
+        # expand
+        for nb in adj[cell]:
+            col = board[nb]
+            nv = list(vec)
+            nv[col] += 1
+            nv = tuple(nv)
+            nt = tot + 1
+            # check dominance by any existing vector at nb
+            dominated = False
+            for u in frontiers[nb]:
+                # u <= nv componentwise (and since |u| <= |nv| by BFS order,
+                # equality only if both same total)
+                if all(u[k] <= nv[k] for k in range(5)):
+                    dominated = True
+                    break
+            if not dominated:
+                frontiers[nb].append(nv)
+                q.append((nb, nv, nt))
+    return frontiers, adj
+
+@lru_cache(maxsize=None)
+def _frontiers_cached(board_tuple):
+    return _build_frontiers(list(board_tuple))
+
+def _utility(holding, goal, frontiers, board):
+    # holding: tuple of 5 ints
+    # goal: (r,c)
+    n = 5
+    start = (2, 2)
+    d0 = abs(start[0]-goal[0]) + abs(start[1]-goal[1])
+    total_chips = sum(holding)
+    best = -10**18
+    for cell in range(25):
+        r, c = divmod(cell, n)
+        d = abs(r-goal[0]) + abs(c-goal[1])
+        base = 100 * (d0 - d)
+        if (r, c) == goal:
+            base += 500
+        # check all Pareto used vectors
+        for used in frontiers[cell]:
+            ok = True
+            for k in range(5):
+                if used[k] > holding[k]:
+                    ok = False
+                    break
+            if ok:
+                val = base + 50 * (total_chips - sum(used))
+                if val > best:
+                    best = val
+    return best
+
+def _all_utilities(holdings, goal, frontiers, board):
+    # not needed separately
+    pass
+
+def decide(obs, memory):
+    board = tuple(int(c) for row in obs["board"] for c in row)
+    frontiers, adj = _frontiers_cached(board)
+    player = obs["player"]
+    own_goal = tuple(obs["own_goal"])
+    own_init = tuple(obs["own_initial_chips"])
+    opp_init = tuple(obs["opponent_initial_chips"])
+    pool = tuple(obs["total_chip_pool"])
+    own_init_util = obs["own_initial_utility"]
+    incoming = obs["incoming_offer_for_me"]
+    can_accept = obs["can_accept"]
+    actions_elapsed = obs["actions_elapsed"]
+    max_actions = obs["max_actions"]
+    history = obs["public_history"]
+    
+    # Helper to convert holding list to tuple
+    def tup(v):
+        return tuple(int(x) for x in v)
+    
+    # Store persistent info in memory
+    if "frontiers" not in memory:
+        memory["frontiers"] = frontiers
+        memory["board"] = board
+        memory["own_goal"] = own_goal
+        memory["own_init"] = own_init
+        memory["opp_init"] = opp_init
+        memory["pool"] = pool
+        memory["own_init_util"] = own_init_util
+        # Precompute opponent possible initial utilities for each goal
+        opp_goal_utils = []
+        for gr in range(5):
+            for gc in range(5):
+                g = (gr, gc)
+                u = _utility(opp_init, g, frontiers, board)
+                opp_goal_utils.append(((gr, gc), u))
+        memory["opp_goal_utils"] = opp_goal_utils
+        # Belief weights over opponent goals (uniform initially)
+        memory["opp_belief"] = {g: 1.0 for g, _ in opp_goal_utils}
+        # Also precompute for each goal opponent's utility of initial
+        memory["opp_init_util_by_goal"] = {g: u for g, u in opp_goal_utils}
+    
+    # Infer opponent goal from history if possible
+    # history entries: action_idx, player, offer_for_actor
+    if history:
+        # Update belief: opponent proposals should yield high utility to them.
+        # For each opponent proposal, compute for each goal the utility gain of that holding
+        # relative to their initial utility for that goal. Weight goals by likelihood.
+        # Use a simple Bayesian update with softmax-like likelihood.
+        # We only process new entries since last time.
+        last_idx = memory.get("last_history_len", 0)
+        if len(history) > last_idx:
+            for entry in history[last_idx:]:
+                if entry["player"] != player:
+                    # entry["offer_for_actor"] is the holding the opponent proposed for themselves
+                    offered = tup(entry["offer_for_actor"])
+                    # For each candidate goal, compute opponent utility of this holding
+                    # and compare with their initial utility for that goal.
+                    # A rational opponent proposes holdings that give them positive gain;
+                    # more gain -> more likely.
+                    new_belief = {}
+                    total_w = 0.0
+                    for g, init_u in memory["opp_init_util_by_goal"].items():
+                        u_off = _utility(offered, g, frontiers, board)
+                        gain = u_off - init_u
+                        # Likelihood: positive gain is much more likely.
+                        # Use exp(gain/100) maybe; but avoid overflow, clamp.
+                        if gain >= 0:
+                            w = 1.0 + gain / 100.0
+                        else:
+                            w = 0.01  # unlikely
+                        # multiply by current belief
+                        w *= memory["opp_belief"].get(g, 1.0)
+                        new_belief[g] = w
+                        total_w += w
+                    if total_w > 0:
+                        for g in new_belief:
+                            new_belief[g] /= total_w
+                        memory["opp_belief"] = new_belief
+            memory["last_history_len"] = len(history)
+    
+    # Compute our utility for any holding
+    def my_util(h):
+        return _utility(h, own_goal, frontiers, board)
+    
+    # Current incoming offer evaluation (if any)
+    # Incoming offer is holding for us. Opponent gets pool - holding.
+    # We can accept if can_accept and incoming is not None.
+    # Gain of accepting = my_util(incoming) - own_init_util
+    # Total actions after accept = actions_elapsed + 1 (accept action)
+    # Net score if accept = gain - (actions_elapsed + 1)
+    # If withdraw: score = - (actions_elapsed + 1)
+    # So accepting is better than withdrawing iff gain > 0.
+    # But we might also counter-propose for better gain; consider.
+    
+    # Estimate opponent's initial utility (belief-weighted) and ability to evaluate offers.
+    # For candidate goals, compute expected (or worst-case) opponent utility of a holding.
+    # We'll use belief-weighted average, but also require some safety margin.
+    # Since opponent unknown, use conservative: min over goals with non-negligible belief?
+    # Actually to get accepted, we want offer that gives opponent positive gain under their actual goal.
+    # We can try to maximize our utility subject to opponent gain >= margin for all goals with significant belief.
+    # But if we are too conservative, our offer may be poor.
+    # Better: use belief-weighted expected opponent utility, with a safety threshold.
+    
+    # Compute opponent initial utility estimate and utility function under belief
+    beliefs = memory["opp_belief"]
+    # Normalize and collect goals with weight > 1e-6
+    active_goals = [(g, w) for g, w in beliefs.items() if w > 1e-6]
+    if not active_goals:
+        active_goals = list(beliefs.items())
+    total_b = sum(w for _, w in active_goals)
+    active_goals = [(g, w/total_b) for g, w in active_goals]
+    
+    # Precompute utility for all possible holdings? Pool size might be small enough?
+    # Sum of pool per color. Number of holdings = product(pool[k]+1). Could be large.
+    # We'll use search/optimization heuristics.
+    
+    # For fast evaluation of opponent utility of a holding:
+    def opp_util_weighted(h):
+        # expected utility under belief
+        s = 0.0
+        for g, w in active_goals:
+            s += w * _utility(h, g, frontiers, board)
+        return s
+    
+    def opp_util_min_margin(h):
+        # minimum gain over active goals (relative to that goal's initial utility)
+        min_gain = 10**18
+        for g, w in active_goals:
+            u = _utility(h, g, frontiers, board)
+            gain = u - memory["opp_init_util_by_goal"][g]
+            if gain < min_gain:
+                min_gain = gain
+        return min_gain
+    
+    def opp_util_expected_gain(h):
+        s = 0.0
+        for g, w in active_goals:
+            u = _utility(h, g, frontiers, board)
+            gain = u - memory["opp_init_util_by_goal"][g]
+            s += w * gain
+        return s
+            
+    # Helper to evaluate my utility and opponent gain for an offer x (our holding)
+    def eval_offer(x):
+        # x is tuple for us; opponent gets pool - x
+        opp_h = tuple(pool[k] - x[k] for k in range(5))
+        my_gain = my_util(x) - own_init_util
+        opp_gain_expected = opp_util_expected_gain(opp_h)
+        opp_gain_min = opp_util_min_margin(opp_h)
+        return my_gain, opp_gain_expected, opp_gain_min
+    
+    # Determine best offer to propose.
+    # We want to maximize my_gain subject to opponent accepting.
+    # Opponent will accept if their gain (my_offer) - action cost > their best alternative.
+    # Their best alternative might be countering or withdrawing.
+    # Simplify: require opponent expected gain >= threshold.
+    # Threshold: at least 1 (to beat withdrawal after action cost) and maybe positive.
+    # Since action cost is 1, if opponent gain > 0, accepting is better than withdrawing.
+    # But they might counter for more. With alternating offers and last offer binding,
+    # a reasonable opponent may accept any positive gain late, but early may counter.
+    # We can make offer slightly generous to opponent to increase acceptance.
+    
+    # We also have possibility to accept incoming offer.
+    # Strategy: if incoming offer gives us gain > 0 and we are near end or it's very good,
+    # accept; otherwise counter with better offer.
+    # Since action cost is tiny, we can try to improve if actions_elapsed < 80.
+    # But if our best possible offer still gives us less than incoming, accept.
+    
+    # Compute best possible offer for us that gives opponent some minimal gain.
+    # We need to search over holdings x <= pool. Pool might be up to maybe 15 per color? 
+    # Product could be huge (e.g., 6^5=7776, or 11^5=161051). We need efficient.
+    # We can exploit structure: utility is piecewise constant/linear in holdings.
+    # But simpler: since chips total is limited (initial total maybe 5-10 chips?),
+    # number of allocations might be manageable. Let's estimate typical Colored Trails: each player starts with maybe 5-10 chips total, 5 colors. Pool total maybe 10-20.
+    # Number of compositions of total chips into 5 colors and between two players could be large but maybe okay with pruning.
+    
+    # We can generate candidate offers intelligently:
+    # - We want chips that help our path to goal; opponent needs chips for their goal.
+    # - Compute which chips are useful to us. We can enumerate allocations by considering
+    #   our optimal holding for each possible opponent holding? Hmm.
+    
+    # Since board is 5x5 and utilities depend on small chip counts, we can do a local search
+    # starting from pool (all chips) or current, and adjust.
+    
+    # Let's first compute a greedy optimal for ourselves if we could take all chips:
+    # Actually utility is monotone nondecreasing in each chip component? More chips never hurt
+    # because you can ignore them and they give +50 each. Yes! Utility is strictly increasing
+    # with each extra chip (at least +50, maybe more). So giving away chips always reduces
+    # our utility by at least 50 per chip given away (unless the chip is unnecessary? Actually
+    # even if unnecessary, you still get +50 per remaining chip, so value of any chip is at least 50).
+    # Thus to maximize our utility, we want as many chips as possible, but must give opponent
+    # enough to compensate their initial utility.
+    
+    # Because each chip is worth at least 50 to us, and opponent also values each chip at least 50,
+    # a trade can be beneficial only if exchanging chips moves both closer to goals (100 per step).
+    # Total pool fixed. If we take all chips, opponent gets 0; their utility might be much lower
+    # than initial (they might be at start with 0 chips, utility 0). They would never accept.
+    # So we must leave them at least enough to reach their initial utility (or better).
+    
+    # We can formulate as: choose opponent holding y <= pool to minimize our loss (i.e., maximize
+    # my_util(pool - y)) subject to opp_util(y) >= opp_initial_util + margin.
+    # Since opp_util is monotone in y (more chips always better for opponent), we can search.
+    
+    # Search over y (opponent holding). Start from y that gives opponent exactly their initial
+    # utility? We can do a multi-dimensional greedy: start y = opp_init? No, we want to minimize
+    # y subject to constraint, but chips are not substitutable due to colors.
+    
+    # Because total chips limited, we can do a branch-and-bound or enumerate allocations of
+    # chips between players. Let's estimate max pool sum. In Colored Trails, typical board 5x5
+    # and each player has maybe 5-10 chips total. Pool sum maybe 10-20. Number of ways to split
+    # each color independently: product over colors of (pool[k]+1). For 5 colors with pool ~4 each,
+    # 5^5=3125. With pool ~10 each, 11^5=161051 which is still okay per decision if utility
+    # evaluation is fast. But utility evaluation loops over 25 cells * frontier size (maybe ~20)
+    # = 500 ops; 161k*500 = 80M, maybe too slow in Python for 3s. We can cache utility per holding.
+    # Also many holdings same sum? We can cache _utility for (holding, goal).
+    
+    # We can optimize by precomputing utility for all holdings up to pool for our goal and for
+    # all possible goals? That might be large. Instead, algorithmically find best.
+    
+    # Let's implement a beam search / local search for the best offer.
+    
+    # Candidate offers: Start with a set of promising opponent holdings y.
+    # Since we want to give opponent just enough to beat their initial utility, and we know
+    # their initial holding opp_init is a baseline (but actual initial utility depends on goal).
+    # We can consider y = opp_init as one candidate (then we get pool - opp_init = own_init? Wait pool = own_init + opp_init, so pool - opp_init = own_init. That's our initial holding, gain 0. Not great.)
+    # We want to take some chips from opponent and maybe give them some of ours to help them.
+    
+    # Approach: enumerate all possible allocations if product small; otherwise use heuristic.
+    # Compute product = prod(pool[k]+1).
+    product = 1
+    for k in range(5):
+        product *= (pool[k] + 1)
+    # Cap enumeration at e.g. 20000. If larger, do heuristic.
+    
+    # Precompute my_util cache for holdings
+    my_cache = {}
+    def my_util_cached(h):
+        v = my_cache.get(h)
+        if v is None:
+            v = _utility(h, own_goal, frontiers, board)
+            my_cache[h] = v
+        return v
+    
+    # For opponent utility, use weighted across active goals. Cache per (holding, goal) maybe.
+    opp_cache = {}
+    def opp_util_for_goal(h, g):
+        key = (h, g)
+        v = opp_cache.get(key)
+        if v is None:
+            v = _utility(h, g, frontiers, board)
+            opp_cache[key] = v
+        return v
+    
+    def opp_gain_expected_cached(h):
+        s = 0.0
+        for g, w in active_goals:
+            u = opp_util_for_goal(h, g)
+            s += w * (u - memory["opp_init_util_by_goal"][g])
+        return s
+    
+    def opp_gain_min_cached(h):
+        mg = 10**18
+        for g, w in active_goals:
+            u = opp_util_for_goal(h, g)
+            gain = u - memory["opp_init_util_by_goal"][g]
+            if gain < mg:
+                mg = gain
+        return mg
+    
+    # Determine acceptance threshold for opponent:
+    # We want opponent to accept. Their gain should be >= margin.
+    # Since they also pay action cost for accepting (1) and could withdraw (-actions),
+    # accepting gives gain - (actions+1) vs withdrawal -(actions+1). So gain > 0 is enough
+    # for them to prefer acceptance over immediate withdrawal.
+    # But they might counter to get more. To discourage countering, give them a decent gain.
+    # Use margin = 1 (minimum positive). But if belief uncertain, require min gain over active
+    # goals to be >= some threshold to ensure acceptance robustly. However min over all 25 goals
+    # might be very hard: a holding good for one goal may be bad for another. But belief should
+    # narrow after proposals. Initially uniform over goals. If we require min over all goals >0,
+    # we must give a holding that improves utility over initial for every goal. That's very
+    # restrictive. Instead, use expected gain and maybe minimum over top goals.
+    # Let's use expected gain >= margin (1) as primary, and prefer offers where minimum gain
+    # is not too negative (to avoid opponent with low-prob goal rejecting).
+    
+    # We can also compute an "optimistic" best offer for us: maximize my_util(x) subject to
+    # opponent expected gain >= margin. Also consider worst-case gain.
+    
+    # We need to handle the case where we are responding to incoming offer.
+    # Let's first find our best offers to propose.
+    
+    best_offer = None
+    best_score = -10**18  # my_gain minus some safety penalty?
+    
+    # We will evaluate candidate offers with a function:
+    # value(x) = my_gain - action_cost? When we propose, we spend 1 action, and if accepted
+    # opponent spends 1 action (accept) -> total +2 actions. If they counter, more.
+    # We just maximize my_gain primarily; action cost small.
+    # But we should prefer offers that are likely accepted. So impose constraint.
+    
+    # Enumerate all allocations if product manageable.
+    # We need to generate tuples x <= pool.
+    def gen_allocations():
+        # yields tuples x with 0<=x[k]<=pool[k]
+        if product <= 30000:
+            def rec(idx, cur):
+                if idx == 5:
+                    yield tuple(cur)
+                    return
+                for v in range(pool[idx] + 1):
+                    cur.append(v)
+                    yield from rec(idx + 1, cur)
+                    cur.pop()
+            yield from rec(0, [])
+        else:
+            # Heuristic: sample allocations by varying around promising ones
+            # Start from several seeds and do local search.
+            pass
+    
+    # Let's define a scoring for offers that balances my gain and opponent acceptance.
+    # We will try to find offers with opponent expected gain >= 0 and maximize my gain.
+    # If none, allow expected gain >= -small? But if opponent gain negative, they'd withdraw.
+    # Actually if opponent gain = 0, accepting vs withdrawing: accepting score = 0 - (actions+1) = -(actions+1), withdrawal same. Indifferent. They might accept or withdraw. Better >0.
+    
+    margin = 1  # minimum expected gain for opponent
+    
+    # We'll also consider "min gain" over active goals with weight > 0.05 to avoid bad cases.
+    significant_goals = [(g, w) for g, w in active_goals if w >= 0.05]
+    if not significant_goals:
+        significant_goals = active_goals[:5]
+    
+    def opp_gain_sig_min(h):
+        mg = 10**18
+        for g, w in significant_goals:
+            u = opp_util_for_goal(h, g)
+            gain = u - memory["opp_init_util_by_goal"][g]
+            if gain < mg:
+                mg = gain
+        return mg
+    
+    def consider_offer(x):
+        nonlocal best_offer, best_score
+        x = tuple(x)
+        opp_h = tuple(pool[k] - x[k] for k in range(5))
+        my_g = my_util_cached(x) - own_init_util
+        opp_ge = opp_gain_expected_cached(opp_h)
+        if opp_ge < margin:
+            return
+        # Safety: require significant goals min gain >= 0? Maybe allow some negative if expected high.
+        # We'll use a combined score: my_g - penalty for negative min gain on significant goals
+        sig_min = opp_gain_sig_min(opp_h)
+        penalty = 0.0
+        if sig_min < 0:
+            penalty = -sig_min * 2.0  # penalize
+        score = my_g - penalty
+        if score > best_score:
+            best_score = score
+            best_offer = x
+    
+    if product <= 30000:
+        for x in gen_allocations():
+            consider_offer(x)
+    else:
+        # Heuristic search: start from a few seeds and hill-climb.
+        # Seeds: all chips to us (pool), initial own, and balanced.
+        seeds = [tuple(pool), own_init, tuple(pool[k]//2 for k in range(5))]
+        # Also try opponent initial as our holding? no.
+        # We'll do coordinate descent: for each seed, try adjusting chips one by one
+        # (transfer one chip between players) to improve score while maintaining constraint.
+        # Since chips are discrete, we can try moves: remove chip from us (add to opp)
+        # or add chip to us (remove from opp) if within bounds.
+        def evaluate_score(x):
+            x = tuple(x)
+            opp_h = tuple(pool[k] - x[k] for k in range(5))
+            my_g = my_util_cached(x) - own_init_util
+            opp_ge = opp_gain_expected_cached(opp_h)
+            if opp_ge < margin:
+                return -10**18, my_g, opp_ge
+            sig_min = opp_gain_sig_min(opp_h)
+            penalty = -sig_min * 2.0 if sig_min < 0 else 0.0
+            return my_g - penalty, my_g, opp_ge
+        
+        # Also include the incoming offer's opponent holding as seed? If incoming exists,
+        # x = incoming is a holding for us; we could start from there.
+        if incoming is not None:
+            seeds.append(tup(incoming))
+        # Add some greedy seeds based on our goal: we want chips matching colors on a path to goal.
+        # Could compute our best holding for utility if we had all chips? Not necessary.
+        for seed in seeds:
+            cur = list(seed)
+            cur_score, _, _ = evaluate_score(cur)
+            improved = True
+            while improved:
+                improved = False
+                for k in range(5):
+                    # try decrement k (give chip to opp)
+                    if cur[k] > 0:
+                        cur[k] -= 1
+                        sc, _, _ = evaluate_score(cur)
+                        if sc > cur_score + 1e-9:
+                            cur_score = sc
+                            improved = True
+                            continue
+                        cur[k] += 1
+                    # try increment k (take chip from opp)
+                    if cur[k] < pool[k]:
+                        cur[k] += 1
+                        sc, _, _ = evaluate_score(cur)
+                        if sc > cur_score + 1e-9:
+                            cur_score = sc
+                            improved = True
+                            continue
+                        cur[k] -= 1
+            # final check
+            sc, my_g, opp_ge = evaluate_score(cur)
+            if opp_ge >= margin:
+                # set best if better
+                sig_min = opp_gain_sig_min(tuple(pool[k]-cur[k] for k in range(5)))
+                penalty = -sig_min*2.0 if sig_min < 0 else 0.0
+                score = my_g - penalty
+                if score > best_score:
+                    best_score = score
+                    best_offer = tuple(cur)
+        # Also try a randomized/local search around best found? Not necessary maybe.
+    
+    # If no offer found with margin>=1, relax margin to 0 or negative? We need some offer.
+    if best_offer is None:
+        # Try to find any offer that maximizes my gain while opponent expected gain >= -1000
+        # or just use initial holdings (which is withdrawal if exactly initial, but we can propose)
+        # Actually proposing our initial holdings means withdrawal. We should avoid that.
+        # Let's do a quick search with relaxed margin: accept any offer with opp_gain >= 0 or even negative.
+        best_offer = own_init
+        best_score = -10**18
+        if product <= 30000:
+            for x in gen_allocations():
+                x = tuple(x)
+                opp_h = tuple(pool[k] - x[k] for k in range(5))
+                my_g = my_util_cached(x) - own_init_util
+                opp_ge = opp_gain_expected_cached(opp_h)
+                # score with heavy penalty for negative opp gain
+                score = my_g + min(0.0, opp_ge) * 5.0
+                if score > best_score:
+                    best_score = score
+                    best_offer = x
+    
+    # Now decide whether to accept incoming, propose best_offer, or withdraw.
+    # Evaluation of accepting:
+    accept_action = False
+    if can_accept and incoming is not None and best_offer is not None:
+        inc = tup(incoming)
+        inc_gain = my_util_cached(inc) - own_init_util
+        # If accepting gives positive gain, compare with proposing best_offer.
+        # Proposing costs 1 action now, and if accepted another action for opponent,
+        # but gain could be higher. Since action cost small, we might propose if best_offer
+        # gives significantly higher gain and likely accepted.
+        # However if actions_elapsed near max, accept if positive.
+        # Also if best_offer is our initial (withdrawal-like), accept if gain>0.
+        best_gain = my_util_cached(best_offer) - own_init_util
+        # Estimate if best_offer likely accepted: we checked margin.
+        # If best_gain > inc_gain + 2 (to cover extra actions) and best_offer != own_init,
+        # propose; else accept if inc_gain > 0.
+        # But proposing might be rejected/countered, leading to more actions and risk.
+        # If we are P1 (responding), maybe accept good offers early? 
+        # We'll use simple rule: if inc_gain > 0 and (best_gain <= inc_gain + 5 or actions_elapsed >= max_actions - 10):
+        # accept.
+        # Else propose.
+        # Also if inc_gain <= 0, definitely don't accept; propose if best_offer gives >0 else withdraw.
+        if inc_gain > 0:
+            # Check if best_offer is same as incoming or if we can improve substantially
+            if best_offer != own_init and best_gain > inc_gain + 10 and actions_elapsed < max_actions - 5:
+                # propose
+                pass  # fall through to propose
+            else:
+                accept_action = True
+        else:
+            # don't accept
+            pass
+    
+    if accept_action:
+        return {"action": "accept"}
+    
+    # Decide to propose or withdraw.
+    # If best_offer gives positive gain (or at least some chance), propose.
+    # Withdrawal gives score -actions_elapsed-1. Proposing gives -actions_elapsed-1 + potential.
+    # If best_offer is exactly own_init, it's treated as withdrawal. Avoid.
+    if best_offer is None:
+        return {"action": "withdraw"}
+    best_offer = tuple(best_offer)
+    if best_offer == own_init:
+        # Proposing initial is withdrawal checked first. We can just withdraw.
+        # But maybe we can propose something slightly different even if bad? If no good offer,
+        # withdrawing ends game with initial holdings (score negative actions). Proposing might
+        # lead to opponent accepting a bad-for-us offer? No, we choose.
+        return {"action": "withdraw"}
+    # Ensure offer within bounds and legal
+    for k in range(5):
+        if best_offer[k] < 0 or best_offer[k] > pool[k]:
+            return {"action": "withdraw"}
+    # Also if best_offer gives us negative gain relative to initial, maybe withdraw better?
+    # But if opponent accepts, we lose utility; however withdrawal gives initial utility.
+    # So never propose offer with my_util < own_init_util unless it might lead to counter?
+    # If we propose a bad offer, opponent might counter with good one? Unlikely. Better withdraw.
+    if my_util_cached(best_offer) < own_init_util:
+        return {"action": "withdraw"}
+    return {"action": "propose", "offer": list(best_offer)}

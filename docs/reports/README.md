@@ -1,5 +1,17 @@
 # SocialExec 实验报告
 
+**[R18 双批次验证｜40 对、80 局](../../reports/SocialExec_20261220/p63/README.md)**　同一版本在原条件和新增条件上均领先纯文本。两批均差分别为 CT +41.83 / +6.125，RHS +8.33 / +6.00，Hanabi +1.75 / +3.00。[领域策略与模型选择](../../reports/SocialExec_20261220/p63/v01/MECHANISMS.md) · [逐起局排除](../../reports/SocialExec_20261220/p63/v01/omit.csv)
+
+**[R17 配对复测｜48 对、96 局](../../reports/SocialExec_20261220/p62/README.md)**　RHS 对 WSLS 六对全胜，对 ToM2 胜平负各四对。CT 原棋盘均差 +41.50，新增棋盘 −12.63。Hanabi 换牌序后均差 −1.00。[CT 报价顺序](../../reports/SocialExec_20261220/p62/CT.md) · [RHS 角色差异](../../reports/SocialExec_20261220/p62/RHS.md) · [Hanabi 协作](../../reports/SocialExec_20261220/p62/HANABI.md)
+
+**[R17 领域版与原生纯文本｜22 对开发条件](../../reports/SocialExec_20261220/p61/README.md)**　同一版本的配对均差为 CT +37.33、RHS +7.00、Hanabi +2.00，达到开发停止条件。CT 的增益集中在一个棋盘，对历史增强文本仍差 8.08 分。[逐项分析](../../reports/SocialExec_20261220/p61/SD2/README.md) · [逐对成绩](../../reports/SocialExec_20261220/p61/SD2/pairs.csv)
+
+**[R15 整局开发对照｜48 对、96 局](../../reports/SocialExec_20261220/p60/README.md)**　相同起局、相同复核机会下，通用 SocialExec 相对增强文本的均分差为 CT −46.00、RHS −3.83、Hanabi −1.75。另见 [按任务汇总](../../reports/SocialExec_20261220/p60/summary.csv) 和 [原生分支回放](../../reports/SocialExec_20261220/p60/changes.csv)。旧版整局对照单独保留。
+
+**[R15 四组开发复测](../../reports/SocialExec_20261220/p59/README.md)**　四个起点，40 手行动与 16 个单独询问的行为预测。已逐手核对原生回放和请求上限。另见 [P58 截断排查](../../reports/SocialExec_20261220/p58/README.md) 与 [R15 运行方法](../benchmarks_5tom/SOCIALEXEC.md)。
+
+**[第二周进展｜已有成果与目前的问题](weekly/socialexec-report-2.md)**　2026 年 12 月 15 日至 21 日。汇总 CT、RHS 和 Hanabi 的整局对照与跨轮程序复用结果，分析知行脱节和 token 开销。[264 局对照明细](weekly/socialexec-report-2-baselines.csv)
+
 **[可执行工作区的上限验证](upper_bound_1218/README.md)**　HiddenBench 主动追问后由 57/212 升到 197/212。Avalon 给出枚举结果后，60 对整局估算费用降 61.25%，胜率收益未得到验证。[方法和复算](../../experiments/workspace/bash/upper_protocol.md) · [分开计量输入和输出](upper_bound_1218/costs.csv)
 
 **[三个社会推理基准的 Bash 工作区实测](bash_social_1218/README.md)**　4,393 局。HiddenBench 两轮持平，15 轮与 Avalon 的差异换种子后反向。NCP 按 34 种目标结构各取一个背景，单列解读。[配对与费用](bash_social_1218/overview.csv) · [首个请求与后续请求](bash_social_1218/round_cost.csv)

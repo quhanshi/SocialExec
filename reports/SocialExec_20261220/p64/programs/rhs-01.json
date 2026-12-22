@@ -1,0 +1,22 @@
+{
+  "format": "socialrsi.frozen.v1",
+  "record_key": "rhs-01",
+  "benchmark": "rhs",
+  "sample": 1,
+  "model": "deepseek-v4.1-flash-1214",
+  "reasoning_effort": "low",
+  "max_tokens": 32768,
+  "sha256": "128a87791fb471281912d9099b1bee0d7879550765de440d43cb55c744b5356d",
+  "syntax": "ok",
+  "raw_sha256": "f45f9fbf63259650ad02c9d4b44eec7e80d2e1aff839d1acac08326108e7e40e",
+  "model_calls": 1,
+  "finish_reason": "stop",
+  "usage": {
+    "input_tokens": 371,
+    "output_tokens": 9519,
+    "reasoning_tokens": 8394,
+    "cached_input_tokens": 0
+  },
+  "prompt_sha256": "e9a6713614e8d4f8165abdbdcd5ab8993f3c5dd6262433cf87eb093cdd62e439",
+  "source": "import random\nimport math\n\n\ndef predict_experts(hist):\n    \"\"\"Predict P(opponent chooses 1 next) using several simple experts.\"\"\"\n    n = len(hist)\n    opp = [h['opponent_choice'] for h in hist]\n    mine = [h['my_choice'] for h in hist]\n    probs = {}\n\n    # Global frequency with Laplace smoothing\n    probs['global'] = (sum(opp) + 1.0) / (n + 2.0)\n\n    # Last opponent move based experts\n    if n:\n        probs['last_opp_repeat'] = float(opp[-1])\n        probs['last_opp_switch'] = 1.0 - float(opp[-1])\n        probs['copy_my_last'] = float(mine[-1])\n        probs['opp_my_last'] = 1.0 - float(mine[-1])\n    else:\n        probs['last_opp_repeat'] = 0.5\n        probs['last_opp_switch'] = 0.5\n        probs['copy_my_last'] = 0.5\n        probs['opp_my_last'] = 0.5\n\n    # Sliding window of last 5 opponent moves\n    w = opp[-5:]\n    probs['window5'] = (sum(w) + 1.0) / (len(w) + 2.0)\n\n    # Markov on opponent's last move\n    if n >= 2:\n        trans = [[0, 0], [0, 0]]\n        for i in range(1, n):\n            trans[opp[i - 1]][opp[i]] += 1\n        last = opp[-1]\n        probs['markov_opp'] = (trans[last][1] + 1.0) / (\n            trans[last][0] + trans[last][1] + 2.0\n        )\n    else:\n        probs['markov_opp'] = 0.5\n\n    # Parity-based expert\n    parity = n % 2\n    same = [opp[i] for i in range(n) if i % 2 == parity]\n    if same:\n        probs['parity'] = (sum(same) + 1.0) / (len(same) + 2.0)\n    else:\n        probs['parity'] = 0.5\n\n    # Constant predictors and baseline\n    probs['always0'] = 0.0\n    probs['always1'] = 1.0\n    probs['baseline'] = 0.5\n    return probs\n\n\ndef compute_weights(hist, eta=0.2, clip=0.02):\n    \"\"\"Weight each expert by exponentially-scaled cumulative log-loss.\"\"\"\n    n = len(hist)\n    losses = {}\n    names = None\n    for t in range(n):\n        probs = predict_experts(hist[:t])\n        actual = hist[t]['opponent_choice']\n        if names is None:\n            names = list(probs.keys())\n            for name in names:\n                losses[name] = 0.0\n        for name in names:\n            p = probs[name]\n            if p < clip:\n                p = clip\n            elif p > 1.0 - clip:\n                p = 1.0 - clip\n            ll = -(actual * math.log(p) + (1.0 - actual) * math.log(1.0 - p))\n            losses[name] += ll\n    if not losses:\n        return None\n    return {name: math.exp(-eta * loss) for name, loss in losses.items()}\n\n\ndef decide(obs, memory):\n    hist = obs.get('history', [])\n    n = len(hist)\n\n    probs = predict_experts(hist)\n    weights = compute_weights(hist)\n\n    if weights is None:\n        p_comb = 0.5\n    else:\n        num = 0.0\n        den = 0.0\n        for name, p in probs.items():\n            w = weights.get(name, 0.0)\n            num += w * p\n            den += w\n        p_comb = num / den if den > 0.0 else 0.5\n\n    role = obs.get('role', 'seeker')\n\n    # Confidence factor grows with sample size; keeps early play near uniform\n    k = 0.8 * n / (n + 12.0) if n > 0 else 0.0\n\n    if role == 'seeker':\n        target = p_comb          # seeker wants to match opponent\n    else:\n        target = 1.0 - p_comb    # hider wants to differ from opponent\n\n    my_p1 = 0.5 + k * (target - 0.5)\n    if my_p1 < 0.0:\n        my_p1 = 0.0\n    elif my_p1 > 1.0:\n        my_p1 = 1.0\n\n    action = 1 if random.random() < my_p1 else 0\n    return {\"action\": action}"
+}

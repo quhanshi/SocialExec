@@ -1,0 +1,88 @@
+{
+  "experiment_id": "workspace/p64",
+  "protocol_version": "synthesis_v1",
+  "tasks": [
+    {
+      "benchmark": "ct",
+      "sample": 1,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "ct-01"
+    },
+    {
+      "benchmark": "rhs",
+      "sample": 1,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "rhs-01"
+    },
+    {
+      "benchmark": "hanabi",
+      "sample": 1,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "hanabi-01"
+    },
+    {
+      "benchmark": "ct",
+      "sample": 2,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "ct-02"
+    },
+    {
+      "benchmark": "rhs",
+      "sample": 2,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "rhs-02"
+    },
+    {
+      "benchmark": "hanabi",
+      "sample": 2,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "hanabi-02"
+    },
+    {
+      "benchmark": "ct",
+      "sample": 3,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "ct-03"
+    },
+    {
+      "benchmark": "rhs",
+      "sample": 3,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "rhs-03"
+    },
+    {
+      "benchmark": "hanabi",
+      "sample": 3,
+      "model": "deepseek-v4.1-flash-1214",
+      "reasoning_effort": "low",
+      "max_tokens": 32768,
+      "record_key": "hanabi-03"
+    }
+  ],
+  "prompts": {
+    "system": "Write a strong reusable Python 3.12 strategy for the described game. Maximize the specified score against an unknown other player. Choose your own algorithm. Return only a complete Python source file. Do not provide a discussion or a test driver.\nDefine decide(obs, memory) returning a single legal action as a Python dict. obs is a fresh JSON-compatible dict from your seat at the moment you must act. memory is a dict, initially empty and retained only across your decisions in this game. You may mutate it. Functions and imports are also retained within a game. Your program must handle every role, including the first and last turns, without interaction or a model. Use only Python standard library, one CPU, under 3 seconds per decision, under 256 MB. No I/O, filesystem, network, external processes, introspection, external data or printing. If using randomness use the random module already seeded by the caller. Do not seed it yourself.",
+    "games": {
+      "ct": "Two players negotiate chip allocations in Colored Trails. Each separately starts at (2,2) on the same zero-indexed 5x5 board. Moving one square orthogonally pays one chip of the destination color, including entry to the goal. Stop anywhere. Utility of a holding is the best reachable value of 100 times the decrease in Manhattan distance from start to your goal, plus 500 if at goal, plus 50 per remaining chip. Maximize your final utility minus your initial utility minus the number of negotiation actions by BOTH players combined. Each player's goal is private.\nP0 acts first. Alternate proposals until acceptance, withdrawal or 100 actions. Only the last offer is binding. On acceptance each gets the specified holding. Withdrawal and timeout leave initial holdings unchanged. Return {\"action\":\"propose\",\"offer\":[n0,n1,n2,n3,n4]} where the offer gives YOUR final counts, nonnegative integers bounded by the pool in each color. The other gets the complement. Or return {\"action\":\"accept\"} if can_accept, or {\"action\":\"withdraw\"}. Proposing your initial holdings means withdrawal (checked first). Matching the incoming holding means acceptance.\nobs keys: player (\"P0\"/\"P1\"), board (row-major 5x5 array of color integers 0..4), color_names (in chip-vector order), own_goal ([row,column]), own_initial_chips, opponent_initial_chips, total_chip_pool (each a 5-int vector), own_initial_utility (int), incoming_offer_for_me (5-int vector or None), can_accept (bool), actions_elapsed, max_actions (ints), public_history (oldest first, entries with action_idx, player and offer_for_actor, the proposed holding for that actor).",
+      "rhs": "Repeated hide and seek is a simultaneous zero-sum game, 50 rounds. Both choose 0 or 1 simultaneously. The seeker gets +1 for equal choices and -1 for different choices. The hider gets the opposite payoff. Maximize your own total payoff. Both choices and the payoffs become visible only after the round. Return {\"action\":0} or {\"action\":1}.\nobs keys: role (\"seeker\" or \"hider\"), round_no (1-based current round), completed_rounds, max_rounds, cumulative_payoff, history (oldest first, initially empty, entries with round, my_choice, opponent_choice, my_payoff, all integers).",
+      "hanabi": "Standard cooperative two-player Hanabi. Maximize the sum of the five fireworks counts. If all 3 lives are lost the score is zero. Five colors R,Y,G,W,B, ranks indexed 0..4 (printed 1..5), for each color 3,2,2,2,1 copies respectively. Up to five cards per player, oldest index 0. You see the other hand but not your own. Alternate actions. A play succeeds exactly if the card rank equals the current fireworks count of its color, increasing that count by one. Completing a color restores one information token up to the cap of eight. Misplaying discards the card and costs a life. Discarding restores one token and is forbidden at the cap. Draw at the right after play/discard if the deck is nonempty. Once the last card is drawn each player gets one final turn. A hint costs one token and marks ALL cards of one rank or one color in the partner's hand, excluding it on the other cards. No other communication. Return a dict exactly equal to one element of obs[\"legal_moves\"].\nobs keys: observer_player (\"P0\" or \"P1\"), current_player, rank_copies (list of 5 ints), life_tokens, information_tokens, deck_size, fireworks (color string to count), discard_pile, partner_hand (both lists of cards {\"color\":str,\"rank\":int}), own_card_knowledge and partner_card_knowledge (lists by slot, each with color and rank or None when unknown, plausible_colors list of strings, plausible_ranks list of ints), recent_public_moves (up to six, oldest first, each with turn, player, action_type, move, summary), legal_moves (list of dicts), legal_moves_as_int. Moves have action_type \"PLAY\" or \"DISCARD\" with card_index, or \"REVEAL_COLOR\" with color or \"REVEAL_RANK\" with rank, both hints have target_offset 1."
+    }
+  },
+  "generator_sha256": "f91be5b8b2dc98dc36d7c78bc1997b725150d7d9b10d71db29ea8739dd6d6d3d",
+  "plan_sha256": "9ad13517eca5b33bc9290ef0fbfbbbaa8ea7a6622047c697e3b23ce183acb1ac"
+}

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(socialrsi_smartbot LANGUAGES CXX)
+add_executable(smartbot seat.cc SmartBot.cc)
+target_compile_features(smartbot PRIVATE cxx_std_17)
+target_compile_definitions(smartbot PRIVATE NDEBUG)
+set_target_properties(smartbot PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")

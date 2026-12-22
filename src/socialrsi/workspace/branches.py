@@ -81,7 +81,7 @@ def _terminal(benchmark, action, view):
     return view["actions_elapsed"] + 1 >= view["max_actions"]
 
 
-def _row(benchmark, item, view):
+def _row(benchmark, item, view, *, guided_row=None):
     if not isinstance(item, dict) or set(item) != {"action", "responses"}:
         raise ValueError("Expected an action and its responses")
     terminal = _terminal(benchmark, item["action"], view)
@@ -92,8 +92,14 @@ def _row(benchmark, item, view):
     for reply, prob, value in responses:
         if terminal:
             if reply != "end":
+                if guided_row is not None:
+                    raise ValueError(f"Row {guided_row} ends immediately. Return {{'end': (1, net)}} for it. "
+                                     "Revise via python -m w compare.")
                 raise ValueError("Immediate termination needs only the 'end' outcome")
         elif not feedback._valid(benchmark, reply):
+            if guided_row is not None:
+                raise ValueError(f"Row {guided_row} is a proposal. Use accept, withdraw or propose for their reply. "
+                                 "Only an immediate terminal action uses end. Redo python -m w compare.")
             raise ValueError("Unexpected reply type")
         if reply in seen:
             raise ValueError("List each reply only once")
@@ -111,7 +117,7 @@ def _row(benchmark, item, view):
                 terminal=terminal)
 
 
-def validate(raw, entry, files, benchmark, cursor, view, *, prior=None):
+def validate(raw, entry, files, benchmark, cursor, view, *, prior=None, ct_reply_guide=False):
     """Recompute summaries on the host from numeric data only. Never trust guest aggregates."""
     if not raw or len(raw) > 16384 or SCRIPT not in files or not unified._complete(entry):
         raise ValueError("Run a complete compare.py with one w.branches call")
@@ -131,7 +137,7 @@ def validate(raw, entry, files, benchmark, cursor, view, *, prior=None):
             and prior["benchmark"] == benchmark and prior["cursor"] < cursor):
         previous = {_key(r["action"]): r for r in prior["rows"]}
     rows, expired = [], []
-    for item in obj["rows"]:
+    for number,item in enumerate(obj["rows"],1):
         key = _key(item["action"])
         if key in previous and set(item) == {"action", "responses"}:
             try:
@@ -139,7 +145,7 @@ def validate(raw, entry, files, benchmark, cursor, view, *, prior=None):
             except ValueError:
                 expired.append(item["action"])
                 continue
-        rows.append(_row(benchmark, item, view))
+        rows.append(_row(benchmark, item, view, guided_row=number if benchmark=="ct" and ct_reply_guide else None))
     if len(rows) < 2:
         raise ValueError("Fewer than two legal actions remain. Refresh candidates from w.c")
     distributions = {tuple(sorted((k, p) for k, p, _ in r["responses"] if p))
@@ -235,6 +241,9 @@ def stress_text(table):
 
 
 def render(table):
+    if "ct_checks" in table:
+        from . import ct_offers
+        return ct_offers.receipt(table)
     lines = ["Your assumptions | reply:p/value | mean [min,max]"]
     for row in table["rows"]:
         outcomes = " ".join(f"{k}:{p:.4g}/{v:.5g}" for k, p, v in row["responses"])
@@ -291,11 +300,20 @@ def receipt(ws, before, marker, scheduled, mixed):
             raise ValueError("Run compare.py separately without changing other files")
         if scheduled:
             entry["scheduled_check"] = True
+        if ws.ct_call_guide and not marker:
+            from . import ct_offers
+            hint = ct_offers.missing_comparison(entry)
+            if hint:
+                raise ValueError(hint)
         prior = next((r["comparison"] for r in reversed(ws.audit[:-1]) if r["seat"] == ws.seat and
                       r["round"] == ws.round - 1 and r.get("comparison") and r.get("result_delivered")), None)
         table = validate(marker, entry, ws.files, ws.forecast_benchmark, ws.move_count,
-                         json.loads(ws._inputs["context.json"]), prior=prior)
-        table["history"] = history(table, ws.seat, json.loads(ws._inputs["trials.json"])["moves"])
+                         json.loads(ws._inputs["context.json"]), prior=prior, ct_reply_guide=ws.ct_reply_guide)
+        archive = json.loads(ws._inputs["trials.json"])
+        table["history"] = history(table, ws.seat, archive["moves"])
+        if ws.ct_offers:
+            from . import ct_offers
+            ct_offers.reconcile(table, archive["ct_offers"], prior)
         if ws.reply_stress:
             table["stress"] = stress(table)
         message = preview(table)
@@ -317,14 +335,25 @@ def receipt(ws, before, marker, scheduled, mixed):
     return message
 
 
-def commit(entries, files, submitted):
-    """Match only the final parsed action with the latest delivered current table."""
+def _delivered_entry(entries, files):
     last = next((e for e in reversed(entries) if _attempted(e)), None)
     if not last or not last.get("result_delivered") or not ready(files, entries):
         return None
-    table = last.get("comparison")
-    if table is None:
+    return last if last.get("comparison") else None
+
+
+def delivered_table(entries, files):
+    """Expose the latest delivered valid evidence without committing a draft."""
+    entry = _delivered_entry(entries, files)
+    return entry["comparison"] if entry else None
+
+
+def commit(entries, files, submitted):
+    """Match only the final parsed action with the latest delivered current table."""
+    last = _delivered_entry(entries, files)
+    if last is None:
         return None
+    table = last["comparison"]
     idx = next((i for i, row in enumerate(table["rows"]) if submitted is not None
                 and _key(row["action"]) == _key(submitted["payload"])), None)
     if idx is not None:

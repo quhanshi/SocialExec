@@ -169,6 +169,10 @@ class EpisodeCheckpoint:
                     or turn["round_no"] != view.round_no or turn["visible_evidence_summary"]
                     != json.dumps(view.extra_visible, ensure_ascii=False)[:600]):
                 raise ValueError("Seat observation diverged during decision replay")
+            # Rebuild R15's shared observation history before executing this turn's action.
+            if getattr(agent, "seat_history", None) is not None:
+                projection = adapter.shell_projection(state, self.seat, idx)
+                agent.seat_history.observe({**projection, "public_moves": adapter.workspace_moves(state, self.seat)})
             if isinstance(agent, SocialExecWorkspaceAgent):
                 agent._step = idx
                 proj = adapter.shell_projection(state, self.seat, idx)

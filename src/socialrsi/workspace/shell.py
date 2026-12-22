@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import deque
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from . import unified
@@ -45,6 +46,19 @@ UNIFIED_BASH_TOOL = {**BASH_TOOL, "description": (
     "Private offline /work persists this game. Save auto.py to run before future turns. "
     "Rename to stop. First comment labels scripts. Print briefly."
 )}
+
+
+def _adjustable_bash_tool(compact):
+    schema = UNIFIED_BASH_TOOL["input_schema"]
+    normal = unified.COMPACT_PREVIEW if compact else unified.PREVIEW
+    preview = {
+        "type": "integer", "minimum": unified.MIN_PREVIEW_CHARS, "maximum": unified.MAX_PREVIEW_CHARS,
+        "description": (f"Stdout/stderr preview for this call only. Usually {normal} chars. "
+                        "Long output omits the middle. Filter first."),
+    }
+    return {**UNIFIED_BASH_TOOL, "input_schema": {
+        **schema, "properties": {**schema["properties"], "preview_chars": preview},
+    }}
 
 
 EXECUTE_BASH_TOOL = {
@@ -114,7 +128,9 @@ class ShellWorkspace:
                  show_feedback: bool = False, compact_receipts: bool = False,
                  compare_forecasts: bool = False, bind_rules: bool = False, parallel_rules: bool = False,
                  lean_rules: bool = False, reuse_first: bool = False, compare_actions: bool = False,
-                 reply_stress: bool = False):
+                 reply_stress: bool = False, ct_offers: bool = False, ct_reply_guide: bool = False,
+                 ct_call_guide: bool = False, adjustable_preview: bool = False,
+                 api_reference: str | None = None, reference_revision: int = 13):
         if not episode or not seat or max_calls < 1:
             raise ValueError("Provide episode, seat and positive per-turn call limit")
         self.episode, self.seat, self.max_calls = episode, seat, max_calls
@@ -136,6 +152,27 @@ class ShellWorkspace:
         self.reuse_first = reuse_first
         self.compare_actions = compare_actions
         self.reply_stress = reply_stress
+        self.ct_offers = ct_offers
+        self.ct_reply_guide = ct_reply_guide
+        self.ct_call_guide = ct_call_guide
+        self.adjustable_preview = adjustable_preview
+        self.api_reference = api_reference
+        if reference_revision not in (13, 14, 15) or (reference_revision != 13 and api_reference is None):
+            raise ValueError("Unknown or missing workspace reference")
+        self.reference_revision = reference_revision
+        if api_reference is not None:
+            if not isinstance(api_reference, str) or not api_reference.strip():
+                raise ValueError("Expected a nonempty API reference")
+            if not (adjustable_preview and compare_actions):
+                raise ValueError("The API reference requires action comparisons and adjustable previews")
+        if adjustable_preview and not unified_mode:
+            raise ValueError("Adjustable previews require the unified workspace")
+        if ct_call_guide and not ct_reply_guide:
+            raise ValueError("CT call diagnostics require CT reply guidance")
+        if ct_reply_guide and not ct_offers:
+            raise ValueError("CT response syntax requires CT offer evidence")
+        if ct_offers and not reply_stress:
+            raise ValueError("CT offer evidence requires the V4.5 comparison workspace")
         if reply_stress and not compare_actions:
             raise ValueError("Reply sensitivity needs the comparison workspace")
         if compare_actions and not reuse_first:
@@ -170,7 +207,7 @@ class ShellWorkspace:
             self._views: list[tuple[dict, int]] = []
             self._prior_moves = b"[]"
         if unified_mode:
-            self.tool = UNIFIED_BASH_TOOL
+            self.tool = _adjustable_bash_tool(compact_receipts) if adjustable_preview else UNIFIED_BASH_TOOL
             self._lib = {k: v for k, v in self._lib.items() if k.startswith("w/")}
             # Keep the old guest modules byte-identical behind one public interface.
             self._lib["w/_records.py"] = self._lib.pop("w/__init__.py")
@@ -229,6 +266,13 @@ class ShellWorkspace:
                         self._lib["README.md"] += (
                             b"Hanabi can show sensitivity to observed replies for the same action type. "
                             b"CT counts cover an ongoing negotiation only. Your assumptions remain unchanged.\n")
+                    if ct_offers:
+                        self._lib["w/__init__.py"] += b"\noffers = _log['ct_offers']['proposals']\n__all__.append('offers')\n"
+                        self._lib["README.md"] += (
+                            b"V4.6 CT: w.offers lists [your holding, net if accepted, chips changed, "
+                            b"prior counters to this holding]. Distance from incoming or initial holdings. "
+                            b"All proposal payoffs include elapsed fees. At the final step no reply is possible. "
+                            b"Comparisons recompute terminal net scores without changing your probabilities.\n")
             elif self.v2:
                 self._lib["w/__init__.py"] += b"\n" + (GUEST / "w/predict.py").read_bytes().replace(b"\r\n", b"\n")
                 self._lib["README.md"] += (
@@ -243,6 +287,10 @@ class ShellWorkspace:
                         b"The primary must predict on the current view. A value also works in place of fn. "
                         b"Fits use up to 64 previous seat views. Plain values register for future scoring only. "
                         b"After a miss, compare fits separately from previously registered forecasts.\n")
+        if api_reference:
+            # Expose the exact injected contract on disk too. Archived revisions retain their old README.
+            self._lib["README.md"] = api_reference.encode("utf-8")
+            self.reference_sha256 = digest(self._lib["README.md"])
         self.game_mode = game_mode
         if game_mode:
             if not with_library or game_mode not in {"continuity", "decision", "execute", "pool"}:
@@ -271,6 +319,7 @@ class ShellWorkspace:
         self.round = -1
         self.calls = 0
         self.audit: list[dict] = []
+        self.rejections: list[dict] = []
 
     def manifest(self):
         protocol = PROTOCOL if not self.game_mode else "socialexec_game_v1_" + self.game_mode
@@ -283,6 +332,14 @@ class ShellWorkspace:
         revision = 2 + int(self.parallel_rules) + int(self.lean_rules) + int(self.reuse_first)
         if self.compare_actions:
             revision = 8 if self.reply_stress else 7
+        if self.ct_offers:
+            revision = 10 if self.ct_reply_guide else 9
+        if self.ct_call_guide:
+            revision = 11
+        if self.adjustable_preview:
+            revision = 12
+        if self.api_reference:
+            revision = self.reference_revision
         return {"protocol": protocol,
                 **({"bind_rules": True, "revision": revision,
                     "candidate_limit": 10} if self.bind_rules else {}),
@@ -291,6 +348,11 @@ class ShellWorkspace:
                 **({"reuse_first": True} if self.reuse_first else {}),
                 **({"compare_actions": True, "reply_history": True} if self.compare_actions else {}),
                 **({"reply_stress": True} if self.reply_stress else {}),
+                **({"ct_offers": True} if self.ct_offers else {}),
+                **({"ct_reply_guide": True} if self.ct_reply_guide else {}),
+                **({"ct_call_guide": True} if self.ct_call_guide else {}),
+                **({"adjustable_preview": True} if self.adjustable_preview else {}),
+                **({"api_reference_sha256": self.reference_sha256} if self.api_reference else {}),
                 **({"compare_forecasts": True} if self.compare_forecasts else {}),
                 **({"show_feedback": self.show_feedback, "compact_receipts": self.compact_receipts} if self.v2 else {}),
                 "max_calls": self.max_calls, "tool": self.tool,
@@ -300,6 +362,7 @@ class ShellWorkspace:
         self.review_due = False
         if context["seat"] != self.seat or context["round"] <= self.round:
             raise ValueError("Fresh turn from the same seat required")
+        self.rejections = []
         inputs = input_files(context, history, events, task=task, parameters=parameters)
         if self.with_trials:
             # Only archive inputs already presented to this seat. The cursor
@@ -311,6 +374,13 @@ class ShellWorkspace:
             current = json.loads(inputs["context.json"])
             archive = (unified.archive(public_moves, self._views, current) if self.unified_mode
                        else {"moves": public_moves, "views": self._views})
+            if self.ct_offers:
+                from time import perf_counter
+                from . import ct_offers
+                started = perf_counter()
+                self.offer_data = archive["ct_offers"] = ct_offers.catalogue(current, public_moves, self.seat)
+                self.offer_preview = ct_offers.preview(archive["ct_offers"])
+                self.offer_preview["elapsed_s"] = perf_counter() - started
             inputs["trials.json"] = _json(archive)
             self._views.append((current, len(public_moves)))
             self.move_count = len(public_moves)
@@ -391,6 +461,24 @@ class ShellWorkspace:
     def turn_hint(self):
         return self._hint
 
+    def default_preview(self, *, final_tool=False):
+        if not self.adjustable_preview:
+            return None
+        if self.compact_receipts and not (self.compare_actions and final_tool):
+            return unified.COMPACT_PREVIEW
+        return unified.PREVIEW
+
+    def _reject(self, args, reason: str, receipt: str) -> str:
+        # These calls spend a slot but have no execution entry. Keep their metadata
+        # separate from file history, previous commands and feedback sent to the model.
+        if self.adjustable_preview:
+            cmd = args.get("command") if isinstance(args, dict) else None
+            compare = None
+            if isinstance(cmd, str) and cmd.strip():
+                compare = bool(re.match(r"^python3?\s+(?:-m\s+w\s+compare\b|compare\.py\b)", cmd.strip()))
+            self.rejections.append(dict(call=self.calls, reason=reason, comparison_command=compare))
+        return receipt
+
     def dispatch(self, name: str, args: dict, *, scheduled: bool = False, final_tool: bool = False) -> str:
         """Compatible with run_private_chat_turn. Return short text to the seat."""
         if not self._inputs:
@@ -398,10 +486,18 @@ class ShellWorkspace:
         if self.calls >= self.max_calls:
             return "Bash limit reached. Return your action."
         self.calls += 1
-        if (name != "bash" or not isinstance(args, dict) or set(args) != {"command"}
+        adjustable = self.adjustable_preview and not scheduled
+        allowed = {"command", "preview_chars"} if adjustable else {"command"}
+        if (name != "bash" or not isinstance(args, dict) or set(args) - allowed or "command" not in args
                 or not isinstance(args["command"], str) or not args["command"].strip()
                 or "\0" in args["command"] or len(args["command"].encode()) > MAX_COMMAND_BYTES):
-            return "Expected bash(command) with one nonempty command up to 32 KiB."
+            return self._reject(args, "invalid_arguments", "Expected bash(command) with one nonempty command up to 32 KiB.")
+        if "preview_chars" in args and not unified.valid_preview_chars(args["preview_chars"]):
+            size = args["preview_chars"]
+            reason = ("preview_type" if type(size) is not int else
+                      "preview_below_min" if size < unified.MIN_PREVIEW_CHARS else "preview_above_max")
+            return self._reject(args, reason, f"preview_chars must be an integer from {unified.MIN_PREVIEW_CHARS} "
+                                f"to {unified.MAX_PREVIEW_CHARS}. Command not run.")
         command = args["command"]
         snapshot = ShellFiles(self.files)
         if self.lean_rules and not scheduled:
@@ -422,7 +518,7 @@ class ShellWorkspace:
             result, updated = self.backend.run(command, snapshot, dict(self._inputs), dict(self._lib))
         except WorkspaceValidationError as exc:
             if not (self.unified_mode and scheduled):
-                return f"Workspace rejected, no changes saved: {exc}"
+                return self._reject(args, "workspace_validation", f"Workspace rejected, no changes saved: {exc}")
             # Persist the pause even when validation rejected the scheduled snapshot.
             result = ShellExecResult(command, "", "", None, False, False, 0, snapshot_error=str(exc) or "rejected")
             updated = self.files
@@ -461,6 +557,7 @@ class ShellWorkspace:
                 self.files = changes
         self.audit.append({
             "episode": self.episode, "seat": self.seat, "round": self.round, "call": self.calls,
+            **({"preview_chars": args.get("preview_chars")} if adjustable else {}),
             "input_sha256": {k: digest(v) for k, v in self._inputs.items()},
             "command": command, "stdout": result.stdout, "stderr": result.stderr,
             "exit_code": result.exit_code, "elapsed_s": result.elapsed_s,

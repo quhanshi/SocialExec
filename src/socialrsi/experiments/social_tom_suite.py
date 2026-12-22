@@ -14,9 +14,12 @@ import time
 from typing import Any, Callable
 
 from socialrsi import env
+from socialrsi.agents.social_tom.baseline_specs import BASELINES, LOCAL_METHODS, PYTHON_METHODS, FrozenProgram
+from socialrsi.agents.social_tom.local_baselines import player_seed
 from socialrsi.adapters.models.config import DEFAULT_MODEL, resolve_role_credentials
 from socialrsi.agents.social_tom import (
     METHOD_ADAPTATION_NOTES,
+    ReviewOptions,
     WORKSPACE_METHODS,
     SOCIAL_TOM_BUDGET_POLICY,
     build_social_tom_agent,
@@ -26,7 +29,7 @@ from socialrsi.agents.social_tom import (
 from socialrsi.agents.social_tom.methods import (
     DOMAIN_METHODS, METHOD_DOMAIN_TOOLS, METHOD_PREPARE, METHOD_SOCIALEXEC, METHOD_TEXT_BASE,
     METHOD_THINK_ONCE, POLICY_METHODS, SOFT_OUTPUT_TARGETS, UNIFIED_METHODS, FEEDBACK_OPTIONS, V4_METHODS,
-    TEXT_VARIANTS, TRIAL_METHODS, PARALLEL_METHODS, LEAN_METHODS, REUSE_METHODS, METHOD_SOCIALEXEC_V45,
+    TEXT_VARIANTS, TRIAL_METHODS, PARALLEL_METHODS, LEAN_METHODS, REUSE_METHODS, COMPARISON_METHODS, METHOD_SOCIALEXEC_V46,
 )
 from socialrsi.agents.social_tom.policy import POLICY_TOOL, TRIAL_POLICY_TOOL
 from socialrsi.agents.social_tom.workspace_c import workspace_episode_metrics, workspace_options
@@ -71,7 +74,7 @@ def _docker_image_id(image: str) -> str | None:
 
 
 class OfflineSmokeBilling:
-    """Zero-cost local BalanceProvider used exclusively by offline scripted smoke/E2E runs."""
+    """Local BalanceProvider for offline scripted tests and zero-inference policy runs."""
 
     def __init__(self, remaining: str = "1000.00") -> None:
         self.remaining = Decimal(remaining)
@@ -105,6 +108,7 @@ class SocialTomEpisode:
     item_payload: dict[str, Any]
     smoke_probe_bash: bool = False
     budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY
+    program: FrozenProgram | None = None
 
     @property
     def pair_key(self) -> str:
@@ -140,6 +144,8 @@ class SocialTomEpisode:
             "repeat": self.repeat,
             "arm": self.arm,
             "arm_alias": self.arm_alias,
+            **({"program_sha256": self.program.sha256} if self.program is not None else {}),
+            **({"model_free": True} if self.arm in LOCAL_METHODS else {}),
             "model": self.model,
             "reasoning_effort": self.effort,
             "run_mode": self.run_mode,
@@ -172,9 +178,15 @@ def build_counterbalanced_episodes(
     effort: str,
     run_mode: str,
     smoke_probe_bash: bool = False,
+    program_path: Path | None = None,
 ) -> list[SocialTomEpisode]:
     """Generate paired episodes with cyclic counterbalanced arm ordering."""
     resolved_arms = tuple(resolve_method_id(a, benchmark=benchmark) for a in arms)
+    if ("frozen_policy" in resolved_arms) != bool(program_path):
+        raise ValueError("Use --arms Frozen together with --program <policy.json>")
+    program = FrozenProgram.read(program_path, benchmark) if program_path else None
+    if all(a in LOCAL_METHODS for a in resolved_arms):
+        run_mode = "offline_policy"
     if ({METHOD_THINK_ONCE, METHOD_PREPARE}.intersection(resolved_arms)
             and not run_mode.startswith("offline_") and "deepseek" not in model.lower()):
         raise ValueError("G and P require a DeepSeek model with the thinking switch. Use F for other models.")
@@ -207,6 +219,7 @@ def build_counterbalanced_episodes(
                     opening_sha256=str(spec["opening_sha256"]),
                     item_payload=dict(spec.get("payload") or {}),
                     budget_policy=policy,
+                    program=program if arm == "frozen_policy" else None,
                     smoke_probe_bash=bool(smoke_probe_bash and arm in WORKSPACE_METHODS),
                 )
             )
@@ -227,7 +240,7 @@ def build_frozen_manifest(
 ) -> dict[str, Any]:
     """Freeze exact code, dataset, protocol, budget, method, and pairing manifest."""
     arms = sorted({ep.arm for ep in episodes}, key=lambda a: [ep.arm for ep in episodes].index(a))
-    needs_docker = any(a in WORKSPACE_METHODS for a in arms)
+    needs_docker = any(a in WORKSPACE_METHODS or a in PYTHON_METHODS for a in arms)
     img_id = _docker_image_id(docker_image) if needs_docker else None
     # Changes to the shared methods, prompts or feedback logic must also prevent mixed resumes.
     src = ROOT / "src" / "socialrsi"
@@ -242,6 +255,15 @@ def build_frozen_manifest(
                     src / "workspace" / "sandbox.py",
                     *sorted((src / "agents" / "social_tom").glob("*.py")),
                     *sorted((src / "adapters" / "benchmarks" / benchmark).glob("*.py"))]
+    if "smartbot_hanabi" in arms:
+        from socialrsi.adapters.benchmarks.hanabi.smartbot import BINARY, SOURCE
+        source_files.extend([BINARY, *SOURCE.glob("*")])
+    if PYTHON_METHODS.intersection(arms):
+        source_files.extend([src / "workspace" / "action_bridge.py", src / "core" / "models.py"])
+    if "r18_script" in arms:
+        from socialrsi.workspace import domain
+        source_files.extend(sorted((src / "agents" / "social_tom" / "deliberation").glob("*.py")))
+        source_files.extend([src / "workspace" / "ct_offers.py", src / "workspace" / "domain.py", domain.POOL_SOURCE])
     if any(a in UNIFIED_METHODS for a in arms):
         source_files.append(src / "workspace" / "unified.py")
     if any(a in FEEDBACK_OPTIONS for a in arms):
@@ -255,9 +277,12 @@ def build_frozen_manifest(
         source_files.extend((src / "workspace" / "lean.py", src / "workspace" / "shell_lib" / "w" / "order.py"))
     if any(a in REUSE_METHODS for a in arms):
         source_files.append(src / "workspace" / "shell_lib" / "w" / "reuse.py")
-    if METHOD_SOCIALEXEC_V45 in arms:
+    if any(a in COMPARISON_METHODS for a in arms):
         source_files.extend((src / "workspace" / "branches.py",
                              src / "workspace" / "shell_lib" / "w" / "branches.py"))
+    if METHOD_SOCIALEXEC_V46 in arms:
+        from socialrsi.workspace import domain
+        source_files.extend((src / "workspace" / "ct_offers.py", src / "workspace" / "domain.py", domain.POOL_SOURCE))
     domain_manifest = {}
     domain_tasks = {e.benchmark for e in episodes if e.arm in DOMAIN_METHODS}
     if domain_tasks:
@@ -294,6 +319,8 @@ def build_frozen_manifest(
         "split": episodes[0].split if episodes else "unknown",
         "arms": arms,
         "method_notes": {arm: METHOD_ADAPTATION_NOTES.get(arm, {}) for arm in arms},
+        **({"frozen_program_sha256": next(e.program.sha256 for e in episodes if e.program is not None)}
+           if "frozen_policy" in arms else {}),
         "budget": {
             "protocol_version": policy.protocol_version,
             "max_private_steps_per_turn": policy.max_private_steps_per_turn,
@@ -372,6 +399,8 @@ def play_social_tom_episode(
     docker_image: str = "socialexec-ci:py312",
     run_dir: Path | None = None,
     resume_on_budget_stop: bool = False,
+    control_revision: int | None = None,
+    review_options: ReviewOptions | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one complete episode in true causal order across evaluated and partner seats."""
     started = time.monotonic()
@@ -383,7 +412,6 @@ def play_social_tom_episode(
         "other_roles": episode.other_roles,
         "protocol_version": episode.protocol_version,
     }
-    state = adapter.initialize(scenario_payload, seed=episode.env_seed)
     partner_ctrl = partner_controller_factory(episode, call_model)
     agent = build_social_tom_agent(
         method_id=episode.arm,
@@ -397,8 +425,19 @@ def play_social_tom_episode(
         semaphore=semaphore,
         smoke_probe_bash=episode.smoke_probe_bash,
         budget_policy=episode.budget_policy,
+        control_revision=control_revision,
+        review_options=review_options,
+        actor_seed=player_seed(episode.benchmark, episode.item_id, episode.evaluated_seat, episode.repeat),
+        program=episode.program,
     )
 
+    try:
+        state = adapter.initialize(scenario_payload, seed=episode.env_seed)
+    except BaseException:
+        if hasattr(agent, "close"):
+            agent.close()
+        raise
+    observe = getattr(agent, "observe_move", None)
     checkpoint = (EpisodeCheckpoint.for_live(run_dir, episode, agent, partner_ctrl)
                   if resume_on_budget_stop else None)
     terminal_feedback = []
@@ -411,7 +450,11 @@ def play_social_tom_episode(
             if actor is None:
                 break
             if actor != episode.evaluated_seat:
+                if observe:
+                    before = adapter.seat_view(state, episode.evaluated_seat).extra_visible
                 adapter.advance_non_evaluated(state, partner_ctrl)
+                if observe and not adapter.is_terminal(state):
+                    observe(before, adapter.seat_view(state, episode.evaluated_seat).extra_visible)
                 continue
 
             decision_idx += 1
@@ -449,6 +492,8 @@ def play_social_tom_episode(
                     adapter.record_parse_failure(state, actor, res.error_msg or res.error_category)
                 break
             adapter.execute_action(state, res.action)
+            if observe and not adapter.is_terminal(state):
+                observe(view.extra_visible, adapter.seat_view(state, actor).extra_visible)
             if checkpoint:
                 checkpoint.commit(res.action)
         # A terminal reply is evidence, but cannot influence a decision already taken.
@@ -459,8 +504,12 @@ def play_social_tom_episode(
             )
             turn_traces[-1]["audit"]["terminal_feedback_updates"] = terminal_feedback
     finally:
-        if hasattr(adapter, "close_state"):
-            adapter.close_state(state)
+        try:
+            if hasattr(agent, "close"):
+                agent.close()
+        finally:
+            if hasattr(adapter, "close_state"):
+                adapter.close_state(state)
 
     raw_score = adapter.score(state)
     # Recovered turns retain their original logical cost. Only new physical
@@ -543,7 +592,8 @@ def preview_plan(
     export_manifest: Path | None = None,
 ) -> dict[str, Any]:
     """Zero-cost preview of paired units, sample IDs, schemas, and upper-bound usage estimates."""
-    prices = load_prices(env.DEFAULT_WORKSPACE_ROOT)
+    prices = ({} if all(ep.arm in LOCAL_METHODS for ep in episodes)
+              else load_prices(env.DEFAULT_WORKSPACE_ROOT))
     model = manifest.get("model", DEFAULT_MODEL)
     rate = prices.get(model)
     by_arm: dict[str, int] = {}
@@ -560,13 +610,20 @@ def preview_plan(
         estimate_arm = METHOD_TEXT_BASE if ep.arm in TEXT_VARIANTS else ep.arm
         if ep.arm == METHOD_DOMAIN_TOOLS:
             estimate_arm = METHOD_SOCIALEXEC  # use the tool-capable arm's existing planning heuristic
-        expected += est_turns_per_episode * est_calls_per_turn[estimate_arm]
+        estimate = BASELINES[ep.arm].calls if ep.arm in BASELINES else est_calls_per_turn[estimate_arm]
+        expected += est_turns_per_episode * estimate
     max_decisions = len(episodes) * turns
-    est_requests_upper = max_decisions * (calls + partner_calls)
+    model_decisions = turns * sum(ep.arm not in LOCAL_METHODS for ep in episodes)
+    est_requests_upper = model_decisions * calls + max_decisions * partner_calls
     est_max_output_tokens = est_requests_upper * per_call_max
-    est_cost = "unknown" if rate is None else round(est_max_output_tokens / 1_000_000 * float(rate[1]), 6)
+    est_cost = (0.0 if not est_requests_upper else "unknown" if rate is None
+                else round(est_max_output_tokens / 1_000_000 * float(rate[1]), 6))
     availability = dict(availability or {"ready": True})
     missing = list(availability.get("missing") or [])
+    if "smartbot_hanabi" in by_arm:
+        from socialrsi.adapters.benchmarks.hanabi.smartbot import BINARY
+        if not BINARY.is_file():
+            missing.append(str(BINARY))
     if manifest.get("docker_image") and not manifest.get("docker_image_id"):
         missing.append(manifest["docker_image"])
     availability.update(missing=missing, ready=bool(availability.get("ready")) and not missing)
@@ -654,14 +711,25 @@ def run_live_or_offline_batch(
 ) -> dict[str, Any]:
     """Execute a Social-ToM batch via the shared runtime controller (with full resume & budget safety)."""
     run_dir = Path(run_dir)
+
+    def no_inference(*args, **kwargs):
+        raise RuntimeError("A model-free arm tried to use the gateway")
+
+    if offline_call_model is None:
+        model_tasks = [task for task in episodes if task.arm not in LOCAL_METHODS]
+        if not model_tasks:
+            offline_call_model = no_inference
+        elif max_balance_drop is None:
+            raise ValueError("Model-backed runs require --max-balance-drop")
     if offline_call_model is not None:
-        billing_provider = OfflineSmokeBilling()
+        from socialrsi.runtime.controller import SHARED_BATCH
+        shared = SHARED_BATCH.get()
+        billing_provider = shared.balance.provider if shared else OfflineSmokeBilling()
         if max_balance_drop is None:
             max_balance_drop = "100.00"
         prices: dict[str, Any] = {}
-        call_factory = lambda: offline_call_model
     else:
-        default_creds, profile_creds = load_gateway_credentials_checked(episodes)
+        default_creds, profile_creds = load_gateway_credentials_checked(model_tasks)
         by_model = {c.model: c for c in profile_creds}
         billing_provider = load_billing(
             env.DEFAULT_WORKSPACE_ROOT,
@@ -669,7 +737,6 @@ def run_live_or_offline_batch(
             evaluated_credentials=tuple(profile_creds),
         )
         prices = load_prices(env.DEFAULT_WORKSPACE_ROOT)
-        call_factory = lambda: None  # initialized per-worker with ToolChat
 
     # Use the manifest's immutable local image for all episodes, even if the
     # tag is reassigned between workers during a long-running experiment.
@@ -677,16 +744,21 @@ def run_live_or_offline_batch(
     timer = _start_stop_timer(run_dir, stop_at)
     try:
         def prepare(_rd: Path) -> None:
-            if any(a in WORKSPACE_METHODS for a in manifest.get("arms") or []):
+            if "smartbot_hanabi" in manifest.get("arms", ()):
+                from socialrsi.adapters.benchmarks.hanabi.smartbot import BINARY
+                if (not BINARY.is_file() or sha256_file(BINARY) !=
+                        manifest["hashes"].get(BINARY.relative_to(ROOT).as_posix())):
+                    raise RuntimeError("SmartBot missing or changed. Build it before preview and run.")
+            if any(a in WORKSPACE_METHODS or a in PYTHON_METHODS for a in manifest.get("arms") or []):
                 if not image_id or _docker_image_id(image_id) != image_id:
                     raise RuntimeError(f"Frozen Docker image {image_id or docker_image!r} is missing")
 
         def worker(task: SocialTomEpisode, scheduler: Any) -> dict[str, Any]:
-            if offline_call_model is not None:
+            if offline_call_model is not None or task.arm in LOCAL_METHODS:
                 rec, _ = play_social_tom_episode(
                     episode=task,
                     adapter_factory=adapter_factory,
-                    call_model=offline_call_model,
+                    call_model=offline_call_model if offline_call_model is not None else no_inference,
                     partner_controller_factory=partner_controller_factory,
                     semaphore=scheduler.docker_semaphore,
                     docker_image=image_id or docker_image,

@@ -112,6 +112,7 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
         model=getattr(args, "model", DEFAULT_MODEL),
         effort=getattr(args, "effort", "low"),
         run_mode=run_mode,
+        program_path=getattr(args, "program", None),
         smoke_probe_bash=bool(getattr(args, "smoke_probe_bash", False)),
     )
 
@@ -182,6 +183,8 @@ def make_scripted_hanabi_model() -> Any:
     ) -> dict[str, Any]:
         usage = {"input_tokens": 28, "output_tokens": 12, "reasoning_tokens": 0}
         t = str(tag or "")
+        if "_codeact" in t:
+            return {"text": "```python\nsubmit(obs['legal_moves'][0])\n```", "usage": usage}
         if "tom_infer" in t:
             return {
                 "text": json.dumps({
@@ -274,7 +277,8 @@ python check.py"""
                     "tool_calls": [{"id": "call_h0", "name": "bash", "input": args}],
                     "finish_reason": "tool_calls",
                 }
-        mv = _pick_legal(messages)
+        # Multi-turn memory contains older menus. Only the latest menu is actionable.
+        mv = _pick_legal(messages[-1:] if "_mycroft_hanabi_" in t else messages)
         return {"text": json.dumps(mv), "usage": usage, "cost_usd": 0.0, "tool_calls": [], "finish_reason": "stop"}
 
     return _call
@@ -292,6 +296,7 @@ def smoke(args: Any) -> dict[str, Any]:
         repeats=[0],
         arms=getattr(args, "arms", None) or list(HANABI_FIVE_METHODS),
         model="scripted-hanabi",
+        program=getattr(args, "program", None),
         effort="low",
         smoke_probe_bash=True,
     )
@@ -329,6 +334,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c.add_argument("--seats", nargs="+", choices=SEATS, default=None)
         c.add_argument("--repeats", nargs="+", type=int, default=[0])
         c.add_argument("--arms", nargs="+", default=None)
+        c.add_argument("--program", type=Path, help="Frozen policy JSON for --arms Frozen")
         c.add_argument("--model", default=DEFAULT_MODEL)
         c.add_argument("--effort", choices=("low", "high"), default="low")
         if name == "preview":
@@ -338,7 +344,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         elif name == "run":
             c.add_argument("--run-id", required=True)
             c.add_argument("--runs-root", type=Path, default=DEFAULT_RUNS_ROOT)
-            c.add_argument("--max-balance-drop", required=True)
+            c.add_argument("--max-balance-drop", help="Required if any arm uses model inference")
             c.add_argument("--max-tokens", type=int, default=None)
             c.add_argument("--concurrency", type=int, default=6)
             c.add_argument("--max-concurrency", type=int, default=12)

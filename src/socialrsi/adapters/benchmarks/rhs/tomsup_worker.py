@@ -52,6 +52,17 @@ class _RHSSession:
         self.round_idx = 0
         return {"ok": True, "opponent": self.opponent_name, "opp_agent_index": self.opp_agent_index}
 
+    def actor_move(self, previous: int | None) -> dict:
+        """A separate instance can play the focal seat without seeing a current action."""
+        if self.opponent is None or (self.round_idx == 0) != (previous is None):
+            raise ValueError("Invalid actor history")
+        if previous is not None and (type(previous) is not int or previous not in (0, 1)):
+            raise ValueError("Expected one completed opponent choice")
+        choice = self.opponent.compete(op_choice=previous, p_matrix=self.p_matrix,
+                                       agent=self.opp_agent_index)
+        self.round_idx += 1
+        return {"action": int(choice)}
+
     def _wsls_pre_sampling_q(self, prev_eval_choice: int | None) -> float | None:
         if self.opponent is None or self.opponent_name != "WSLS":
             return None
@@ -127,6 +138,8 @@ def main() -> int:
                 )
             elif cmd == "step_round":
                 res = session.step_round(req["eval_choice"])
+            elif cmd == "actor_move":
+                res = session.actor_move(req["previous"])
             elif cmd == "quit":
                 print(json.dumps({"id": req_id, "ok": True, "result": {"bye": True}}), flush=True)
                 return 0

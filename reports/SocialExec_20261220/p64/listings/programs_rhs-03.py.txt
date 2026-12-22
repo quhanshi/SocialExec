@@ -1,0 +1,352 @@
+import math
+import random
+
+LOW = 0.025
+HIGH = 0.975
+EPS = 0.025
+ETA = 0.40
+
+
+def _det(bit):
+    return HIGH if bit else LOW
+
+
+def _ones(h):
+    s = 0
+    for e in h:
+        s += e["opponent_choice"]
+    return s
+
+
+def exp_uniform(h, r):
+    return 0.5
+
+
+def exp_const0(h, r):
+    return LOW
+
+
+def exp_const1(h, r):
+    return HIGH
+
+
+def exp_last_opp(h, r):
+    if not h:
+        return 0.5
+    return _det(h[-1]["opponent_choice"])
+
+
+def exp_inv_last_opp(h, r):
+    if not h:
+        return 0.5
+    return _det(1 - h[-1]["opponent_choice"])
+
+
+def exp_last_my(h, r):
+    if not h:
+        return 0.5
+    return _det(h[-1]["my_choice"])
+
+
+def exp_inv_last_my(h, r):
+    if not h:
+        return 0.5
+    return _det(1 - h[-1]["my_choice"])
+
+
+def exp_parity1(h, r):
+    return _det(1 if (r & 1) else 0)
+
+
+def exp_parity0(h, r):
+    return _det(0 if (r & 1) else 1)
+
+
+def exp_lag2(h, r):
+    if len(h) < 2:
+        return 0.5
+    return _det(h[-2]["opponent_choice"])
+
+
+def exp_lag3(h, r):
+    if len(h) < 3:
+        return 0.5
+    return _det(h[-3]["opponent_choice"])
+
+
+def exp_lag4(h, r):
+    if len(h) < 4:
+        return 0.5
+    return _det(h[-4]["opponent_choice"])
+
+
+def exp_freq(h, r):
+    n = len(h)
+    if n == 0:
+        return 0.5
+    return (_ones(h) + 1.0) / (n + 2.0)
+
+
+def exp_recent3(h, r):
+    n = len(h)
+    if n == 0:
+        return 0.5
+    m = 3 if n >= 3 else n
+    sub = h[-m:]
+    return (sum(e["opponent_choice"] for e in sub) + 1.0) / (m + 2.0)
+
+
+def exp_recent5(h, r):
+    n = len(h)
+    if n == 0:
+        return 0.5
+    m = 5 if n >= 5 else n
+    sub = h[-m:]
+    return (sum(e["opponent_choice"] for e in sub) + 1.0) / (m + 2.0)
+
+
+def exp_recent10(h, r):
+    n = len(h)
+    if n == 0:
+        return 0.5
+    m = 10 if n >= 10 else n
+    sub = h[-m:]
+    return (sum(e["opponent_choice"] for e in sub) + 1.0) / (m + 2.0)
+
+
+def exp_markov1(h, r):
+    n = len(h)
+    if n < 2:
+        return 0.5
+    context = h[-1]["opponent_choice"]
+    c0 = 0
+    c1 = 0
+    for i in range(1, n):
+        if h[i - 1]["opponent_choice"] == context:
+            if h[i]["opponent_choice"]:
+                c1 += 1
+            else:
+                c0 += 1
+    return (c1 + 1.0) / (c0 + c1 + 2.0)
+
+
+def exp_markov2(h, r):
+    n = len(h)
+    if n < 2:
+        return exp_markov1(h, r)
+    ctx0 = h[-2]["opponent_choice"]
+    ctx1 = h[-1]["opponent_choice"]
+    c0 = 0
+    c1 = 0
+    for i in range(2, n):
+        if h[i - 2]["opponent_choice"] == ctx0 and h[i - 1]["opponent_choice"] == ctx1:
+            if h[i]["opponent_choice"]:
+                c1 += 1
+            else:
+                c0 += 1
+    if c0 + c1 == 0:
+        return exp_markov1(h, r)
+    return (c1 + 1.0) / (c0 + c1 + 2.0)
+
+
+def exp_markov3(h, r):
+    n = len(h)
+    if n < 3:
+        return exp_markov2(h, r)
+    ctx0 = h[-3]["opponent_choice"]
+    ctx1 = h[-2]["opponent_choice"]
+    ctx2 = h[-1]["opponent_choice"]
+    c0 = 0
+    c1 = 0
+    for i in range(3, n):
+        if (h[i - 3]["opponent_choice"] == ctx0 and
+                h[i - 2]["opponent_choice"] == ctx1 and
+                h[i - 1]["opponent_choice"] == ctx2):
+            if h[i]["opponent_choice"]:
+                c1 += 1
+            else:
+                c0 += 1
+    if c0 + c1 == 0:
+        return exp_markov2(h, r)
+    return (c1 + 1.0) / (c0 + c1 + 2.0)
+
+
+def exp_context_opp_my(h, r):
+    n = len(h)
+    if n < 2:
+        return 0.5
+    ctx_opp = h[-1]["opponent_choice"]
+    ctx_my = h[-1]["my_choice"]
+    c0 = 0
+    c1 = 0
+    for i in range(1, n):
+        if h[i - 1]["opponent_choice"] == ctx_opp and h[i - 1]["my_choice"] == ctx_my:
+            if h[i]["opponent_choice"]:
+                c1 += 1
+            else:
+                c0 += 1
+    if c0 + c1 == 0:
+        return 0.5
+    return (c1 + 1.0) / (c0 + c1 + 2.0)
+
+
+def exp_context_my(h, r):
+    n = len(h)
+    if n < 2:
+        return 0.5
+    ctx = h[-1]["my_choice"]
+    c0 = 0
+    c1 = 0
+    for i in range(1, n):
+        if h[i - 1]["my_choice"] == ctx:
+            if h[i]["opponent_choice"]:
+                c1 += 1
+            else:
+                c0 += 1
+    if c0 + c1 == 0:
+        return 0.5
+    return (c1 + 1.0) / (c0 + c1 + 2.0)
+
+
+def exp_context_payoff(h, r):
+    n = len(h)
+    if n < 2:
+        return 0.5
+    ctx = h[-1]["my_payoff"]
+    c0 = 0
+    c1 = 0
+    for i in range(1, n):
+        if h[i - 1]["my_payoff"] == ctx:
+            if h[i]["opponent_choice"]:
+                c1 += 1
+            else:
+                c0 += 1
+    if c0 + c1 == 0:
+        return 0.5
+    return (c1 + 1.0) / (c0 + c1 + 2.0)
+
+
+def exp_win_stay(h, r):
+    if not h:
+        return 0.5
+    last_opp = h[-1]["opponent_choice"]
+    my_payoff = h[-1]["my_payoff"]
+    if my_payoff < 0:
+        return _det(last_opp)
+    return _det(1 - last_opp)
+
+
+def exp_lose_stay(h, r):
+    if not h:
+        return 0.5
+    last_opp = h[-1]["opponent_choice"]
+    my_payoff = h[-1]["my_payoff"]
+    if my_payoff < 0:
+        return _det(1 - last_opp)
+    return _det(last_opp)
+
+
+EXPERTS = [
+    exp_uniform,
+    exp_const0,
+    exp_const1,
+    exp_last_opp,
+    exp_inv_last_opp,
+    exp_last_my,
+    exp_inv_last_my,
+    exp_parity1,
+    exp_parity0,
+    exp_lag2,
+    exp_lag3,
+    exp_lag4,
+    exp_freq,
+    exp_recent3,
+    exp_recent5,
+    exp_recent10,
+    exp_markov1,
+    exp_markov2,
+    exp_markov3,
+    exp_context_opp_my,
+    exp_context_my,
+    exp_context_payoff,
+    exp_win_stay,
+    exp_lose_stay,
+]
+
+
+def decide(obs, memory):
+    role = obs["role"]
+    hist = obs.get("history", [])
+    n = len(hist)
+    round_no = obs.get("round_no", n + 1)
+
+    if n == 0:
+        action = 1 if random.random() < 0.5 else 0
+        return {"action": action}
+
+    losses = []
+    min_loss = None
+
+    for expert in EXPERTS:
+        loss = 0.0
+        for i in range(n):
+            prefix = hist[:i]
+            p = expert(prefix, i + 1)
+            if p < EPS:
+                p = EPS
+            elif p > 1.0 - EPS:
+                p = 1.0 - EPS
+            y = hist[i]["opponent_choice"]
+            if y == 1:
+                loss -= math.log(p)
+            else:
+                loss -= math.log(1.0 - p)
+        losses.append(loss)
+        if min_loss is None or loss < min_loss:
+            min_loss = loss
+
+    total_weight = 0.0
+    weighted_p = 0.0
+
+    for idx, expert in enumerate(EXPERTS):
+        w = math.exp(-ETA * (losses[idx] - min_loss))
+        p = expert(hist, round_no)
+        if p < EPS:
+            p = EPS
+        elif p > 1.0 - EPS:
+            p = 1.0 - EPS
+        total_weight += w
+        weighted_p += w * p
+
+    if total_weight <= 0.0:
+        p_next = 0.5
+    else:
+        p_next = weighted_p / total_weight
+
+    confidence = abs(2.0 * p_next - 1.0)
+    damp = n / (n + 3.0)
+    confidence *= damp
+    choose_best_prob = 0.5 + 0.42 * confidence
+    if choose_best_prob < 0.5:
+        choose_best_prob = 0.5
+    elif choose_best_prob > 0.90:
+        choose_best_prob = 0.90
+
+    if p_next > 0.5:
+        predicted_opp = 1
+    elif p_next < 0.5:
+        predicted_opp = 0
+    else:
+        predicted_opp = 1 if random.random() < 0.5 else 0
+
+    if role == "seeker":
+        best_action = predicted_opp
+    else:
+        best_action = 1 - predicted_opp
+
+    if random.random() < choose_best_prob:
+        action = best_action
+    else:
+        action = 1 - best_action
+
+    return {"action": action}

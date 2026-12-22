@@ -16,7 +16,8 @@ import time
 
 from socialrsi.experiments import ct, hanabi, rhs
 from socialrsi.experiments.resources import ROOT
-from socialrsi.experiments.social_tom_suite import load_gateway_credentials_checked
+from socialrsi.experiments.social_tom_suite import OfflineSmokeBilling, load_gateway_credentials_checked
+from socialrsi.agents.social_tom.baseline_specs import LOCAL_METHODS
 from socialrsi.runtime.billing import BalanceBudget, load_billing, number
 from socialrsi.runtime.controller import (
     SHARED_BATCH, SharedBatchResources, check_balance_owner, frozen_with_transport,
@@ -133,6 +134,10 @@ def preflight(options, jobs):
             raise ValueError(f"Frozen manifest mismatch in {job.directory}")
         completed = load_completed_keys(job.directory / "episodes.jsonl")
         deps = BENCHMARKS[job.benchmark].check_deps()
+        if "smartbot_hanabi" in job.frozen["arms"]:
+            from socialrsi.adapters.benchmarks.hanabi.smartbot import BINARY
+            if not BINARY.is_file():
+                deps = {"ready": False, "error": "Missing SmartBot executable"}
         workspace_ready = not job.frozen["docker_image"] or bool(job.frozen["docker_image_id"])
         plans.append({**job.identity(), "run_id": job.args.run_id, "arms": job.frozen["arms"],
                       "episodes": len(job.episodes), "completed": len(completed.intersection(job.frozen["keys"])),
@@ -239,8 +244,12 @@ def run(options):
         identity, plans = preflight(options, jobs)
         if any(not p["ready"] for p in plans):
             raise RuntimeError(f"Unavailable dependencies: {[p for p in plans if not p['ready']]}")
-        credentials, profiles = load_gateway_credentials_checked([ep for job in jobs for ep in job.episodes])
-        provider = load_billing(ROOT, credentials, evaluated_credentials=tuple(profiles))
+        model_tasks = [ep for job in jobs for ep in job.episodes if ep.arm not in LOCAL_METHODS]
+        if model_tasks:
+            credentials, profiles = load_gateway_credentials_checked(model_tasks)
+            provider = load_billing(ROOT, credentials, evaluated_credentials=tuple(profiles))
+        else:
+            provider = OfflineSmokeBilling()
         with BalanceBudget(root, provider, options.max_balance_drop) as balance:
             balance.require()
             if balance.unit.upper() != "USD":

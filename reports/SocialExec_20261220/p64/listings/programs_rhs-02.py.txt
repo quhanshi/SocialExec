@@ -1,0 +1,186 @@
+import random
+
+_EXPERT_NAMES = [
+    'const0', 'const1', 'uniform',
+    'freq_all', 'freq_recent5', 'freq_recent10',
+    'markov_opp_last', 'markov_my_last', 'markov_outcome',
+    'copy_my_last', 'opposite_my_last',
+    'repeat_opp_last', 'alternate_opp_last',
+    'order2_opp',
+    'win_stay_lose_shift', 'lose_stay_win_shift',
+    'ctx_my_opp'
+]
+
+
+def _clip(p, lo=0.01, hi=0.99):
+    if p < lo:
+        return lo
+    if p > hi:
+        return hi
+    return p
+
+
+def _expert_predictions(history):
+    n = len(history)
+    preds = {name: 0.5 for name in _EXPERT_NAMES}
+    preds['const0'] = 0.02
+    preds['const1'] = 0.98
+    preds['uniform'] = 0.5
+
+    if n == 0:
+        return preds
+
+    opp = [int(h.get('opponent_choice', 0)) for h in history]
+    my = [int(h.get('my_choice', 0)) for h in history]
+    pay = [int(h.get('my_payoff', 0)) for h in history]
+
+    ones = sum(opp)
+    preds['freq_all'] = (ones + 1.0) / (n + 2.0)
+
+    last5 = opp[-5:]
+    preds['freq_recent5'] = (sum(last5) + 1.0) / (len(last5) + 2.0)
+
+    last10 = opp[-10:]
+    preds['freq_recent10'] = (sum(last10) + 1.0) / (len(last10) + 2.0)
+
+    last_opp = opp[-1]
+    cnt1 = 0
+    cnt = 0
+    for i in range(1, n):
+        if opp[i - 1] == last_opp:
+            cnt += 1
+            if opp[i] == 1:
+                cnt1 += 1
+    preds['markov_opp_last'] = (cnt1 + 1.0) / (cnt + 2.0)
+
+    last_my = my[-1]
+    cnt1 = 0
+    cnt = 0
+    for i in range(1, n):
+        if my[i - 1] == last_my:
+            cnt += 1
+            if opp[i] == 1:
+                cnt1 += 1
+    preds['markov_my_last'] = (cnt1 + 1.0) / (cnt + 2.0)
+
+    last_win = pay[-1] > 0
+    cnt1 = 0
+    cnt = 0
+    for i in range(1, n):
+        if (pay[i - 1] > 0) == last_win:
+            cnt += 1
+            if opp[i] == 1:
+                cnt1 += 1
+    preds['markov_outcome'] = (cnt1 + 1.0) / (cnt + 2.0)
+
+    preds['copy_my_last'] = _clip(float(last_my))
+    preds['opposite_my_last'] = _clip(1.0 - last_my)
+    preds['repeat_opp_last'] = _clip(float(last_opp))
+    preds['alternate_opp_last'] = _clip(1.0 - last_opp)
+
+    if n >= 2:
+        a, b = opp[-2], opp[-1]
+        cnt1 = 0
+        cnt = 0
+        for i in range(2, n):
+            if opp[i - 2] == a and opp[i - 1] == b:
+                cnt += 1
+                if opp[i] == 1:
+                    cnt1 += 1
+        preds['order2_opp'] = (cnt1 + 0.5) / (cnt + 1.0)
+    else:
+        preds['order2_opp'] = preds['freq_all']
+
+    if pay[-1] < 0:
+        preds['win_stay_lose_shift'] = _clip(float(last_opp))
+        preds['lose_stay_win_shift'] = _clip(1.0 - last_opp)
+    else:
+        preds['win_stay_lose_shift'] = _clip(1.0 - last_opp)
+        preds['lose_stay_win_shift'] = _clip(float(last_opp))
+
+    cnt1 = 0
+    cnt = 0
+    for i in range(1, n):
+        if my[i - 1] == last_my and opp[i - 1] == last_opp:
+            cnt += 1
+            if opp[i] == 1:
+                cnt1 += 1
+    preds['ctx_my_opp'] = (cnt1 + 1.0) / (cnt + 2.0)
+
+    for k in _EXPERT_NAMES:
+        preds[k] = _clip(preds[k])
+    return preds
+
+
+def decide(obs, memory):
+    history = obs.get('history', [])
+    if history is None:
+        history = []
+    n = len(history)
+
+    names = list(_EXPERT_NAMES)
+    weights = {name: 1.0 for name in names}
+    num_experts = len(names)
+    edges = []
+
+    for t in range(n):
+        prefix = history[:t]
+        preds = _expert_predictions(prefix)
+
+        total_w = sum(weights.values())
+        if total_w <= 0.0:
+            p_comb = 0.5
+        else:
+            p_comb = sum(weights[name] * preds[name] for name in names) / total_w
+        p_comb = _clip(p_comb)
+
+        actual = int(history[t].get('opponent_choice', 0))
+        edge = (2.0 * p_comb - 1.0) * (2.0 * actual - 1.0)
+        edges.append(edge)
+
+        for name in names:
+            p = preds[name]
+            like = p if actual == 1 else (1.0 - p)
+            weights[name] *= (like ** 0.5)
+
+        total = sum(weights.values())
+        if total <= 0.0:
+            weights = {name: 1.0 for name in names}
+        else:
+            for name in names:
+                weights[name] /= total
+            eps = 0.05
+            for name in names:
+                weights[name] = (1.0 - eps) * weights[name] + eps / num_experts
+
+    preds = _expert_predictions(history)
+    total_w = sum(weights.values())
+    if total_w <= 0.0:
+        p = 0.5
+    else:
+        p = sum(weights[name] * preds[name] for name in names) / total_w
+    p = _clip(p)
+
+    if n == 0:
+        alpha = 0.0
+    else:
+        window = edges[-10:]
+        e_avg = sum(window) / len(window)
+        factor = min(n, 10) / 10.0
+        alpha = (0.25 + e_avg * factor) * (min(n, 10) / (min(n, 10) + 3.0))
+        alpha = max(0.0, min(0.9, alpha))
+
+    role = obs.get('role', 'seeker')
+    if role == 'seeker':
+        q1 = 0.5 + alpha * (p - 0.5)
+    else:
+        q1 = 0.5 - alpha * (p - 0.5)
+
+    q1 = 0.98 * q1 + 0.02 * 0.5
+    q1 = max(0.0, min(1.0, q1))
+
+    action = 1 if random.random() < q1 else 0
+    memory['last_p'] = p
+    memory['last_alpha'] = alpha
+    memory['last_q1'] = q1
+    return {"action": action}

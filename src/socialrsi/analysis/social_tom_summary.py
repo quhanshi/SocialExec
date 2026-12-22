@@ -234,6 +234,9 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
         arm = str(task["arm"])
         if arm not in arms or (pair_key, arm) in seen:
             raise BatchValidationError(f"Unexpected or duplicate pair/arm in manifest for {key}")
+        if arm == "frozen_policy" and (not task.get("program_sha256") or
+                                       task["program_sha256"] != manifest.get("frozen_program_sha256")):
+            raise BatchValidationError(f"Missing or mixed frozen policy for {key}")
         seen.add((pair_key, arm))
         first = groups.setdefault(pair_key, task)
         for field in _PAIRED_FIELDS:
@@ -248,6 +251,10 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
             raise BatchValidationError(
                 f"Mixed run_mode for {key}: manifest={manifest.get('run_mode')!r}, row={row.get('run_mode')!r}"
             )
+        if task.get("model_free") and (row.get("model_calls") != 0 or row.get("model_free") is not True):
+            raise BatchValidationError(f"Invalid model-free episode accounting for {key}")
+        if row.get("program_sha256") != task.get("program_sha256"):
+            raise BatchValidationError(f"Frozen policy differs from episode for {key}")
         for field in (*_PAIRED_FIELDS, "record_key", "pair_key", "smoke_probe_bash", "arm", "arm_alias"):
             if field not in task or field not in row or row[field] != task[field]:
                 raise BatchValidationError(
@@ -430,6 +437,11 @@ def _summarize_snapshot(
                 if candidate.get(field) != r.get(field):
                     raise ValueError(f"wrong trace {field}")
             events = candidate["events"]
+            if r.get("program_sha256") and any(
+                turn.get("audit", {}).get("policy_sha256") != r["program_sha256"]
+                for turn in candidate["turns"]
+            ):
+                raise ValueError("Trace uses a different frozen program")
             bench = r["benchmark"]
             term = f"{bench}_terminal"
             if not events or events[-1]["kind"] != term or sum(e["kind"] == term for e in events) != 1:

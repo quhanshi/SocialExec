@@ -7,6 +7,7 @@ from typing import Any
 
 from socialrsi.core.models import BudgetPolicy
 from socialrsi.env import DEFAULT_MAX_OUTPUT_TOKENS
+from .baseline_specs import BASELINES
 
 # Persistent canonical method IDs (isolated from historical A-E single-letter IDs).
 METHOD_TEXT_BASE = "text_base"
@@ -33,7 +34,9 @@ METHOD_SOCIALEXEC_V42 = "socialexec_v42"
 METHOD_SOCIALEXEC_V43 = "socialexec_v43"
 METHOD_SOCIALEXEC_V44 = "socialexec_v44"
 METHOD_SOCIALEXEC_V45 = "socialexec_v45"
-REUSE_METHODS = (METHOD_SOCIALEXEC_V44, METHOD_SOCIALEXEC_V45)
+METHOD_SOCIALEXEC_V46 = "socialexec_v46"
+COMPARISON_METHODS = (METHOD_SOCIALEXEC_V45, METHOD_SOCIALEXEC_V46)
+REUSE_METHODS = (METHOD_SOCIALEXEC_V44, *COMPARISON_METHODS)
 LEAN_METHODS = (METHOD_SOCIALEXEC_V43, *REUSE_METHODS)
 PARALLEL_METHODS = (METHOD_SOCIALEXEC_V42, *LEAN_METHODS)
 V4_METHODS = (METHOD_SOCIALEXEC_V4, METHOD_SOCIALEXEC_V4_DOMAIN, *PARALLEL_METHODS)
@@ -45,7 +48,9 @@ FEEDBACK_OPTIONS = {
                **({"parallel_rules": True} if m in PARALLEL_METHODS else {}),
                **({"lean_rules": True} if m in LEAN_METHODS else {}),
                **({"reuse_first": True} if m in REUSE_METHODS else {}),
-               **({"compare_actions": True, "reply_stress": True} if m == METHOD_SOCIALEXEC_V45 else {}))
+               **({"compare_actions": True, "reply_stress": True} if m in COMPARISON_METHODS else {}),
+               **({"ct_offers": True, "ct_reply_guide": True, "ct_call_guide": True, "adjustable_preview": True}
+                  if m == METHOD_SOCIALEXEC_V46 else {}))
        for m in V4_METHODS},
 }
 DOMAIN_METHODS = (METHOD_DOMAIN_TOOLS, METHOD_SOCIALEXEC_DOMAIN, METHOD_SOCIALEXEC_V2_DOMAIN,
@@ -110,6 +115,7 @@ ALIAS_TO_METHOD: dict[str, str] = {
     "SocialExecV4.3": METHOD_SOCIALEXEC_V43,
     "SocialExecV4.4": METHOD_SOCIALEXEC_V44,
     "SocialExecV4.5": METHOD_SOCIALEXEC_V45,
+    "SocialExecV4.6": METHOD_SOCIALEXEC_V46,
     "SocialExec+Feedback": "socialexec_v2_feedback",
     "SocialExec+Compact": "socialexec_v2_compact",
     "C1": METHOD_COMPACT,
@@ -134,6 +140,7 @@ ALIAS_TO_METHOD: dict[str, str] = {
     "G": METHOD_THINK_ONCE,
     "P": METHOD_PREPARE,
     "CAC": METHOD_CAC_HANABI,
+    **{spec.alias: method for method, spec in BASELINES.items()},
 }
 
 METHOD_TO_ALIAS: dict[str, str] = {v: k for k, v in ALIAS_TO_METHOD.items()}
@@ -154,7 +161,7 @@ HANABI_FIVE_METHODS: tuple[str, ...] = (
 )
 
 _OPTIONAL_METHODS = (*TEXT_VARIANTS, *(m for m in WORKSPACE_METHODS if m not in FOUR_METHODS), METHOD_DOMAIN_TOOLS)
-ALL_METHODS: tuple[str, ...] = (*HANABI_FIVE_METHODS, *_OPTIONAL_METHODS)
+ALL_METHODS: tuple[str, ...] = (*HANABI_FIVE_METHODS, *_OPTIONAL_METHODS, *BASELINES)
 
 # Up to 8 Bash calls and a closing reply. The plan freezes the configured output limit.
 MAX_BASH_CALLS_PER_TURN = 8
@@ -293,13 +300,19 @@ for _method, _options in FEEDBACK_OPTIONS.items():
     METHOD_ADAPTATION_NOTES[_method] = {
         **METHOD_ADAPTATION_NOTES[METHOD_SOCIALEXEC_DOMAIN if _method in DOMAIN_METHODS else METHOD_SOCIALEXEC],
         "alias": METHOD_TO_ALIAS[_method], "label": METHOD_TO_ALIAS[_method],
-        "source": ("SocialExec v4.5" if _method == METHOD_SOCIALEXEC_V45 else
+        "source": ("SocialExec v4.6 with CT domain evidence" if _method == METHOD_SOCIALEXEC_V46 else
+                   "SocialExec v4.5" if _method == METHOD_SOCIALEXEC_V45 else
                    "SocialExec v4.4" if _method == METHOD_SOCIALEXEC_V44 else
                    "SocialExec v4.3" if _method == METHOD_SOCIALEXEC_V43 else
                    "SocialExec v4.2" if _method == METHOD_SOCIALEXEC_V42 else
                    "SocialExec v4" if _method in V4_METHODS else
                    "SocialExec v3" if _options.get("compare_forecasts") else "SocialExec v2"), **_options,
     }
+
+METHOD_ADAPTATION_NOTES[METHOD_SOCIALEXEC_V46]["adapted"] = [
+    "CT only. Visible allocations, own net scores and prior counters are computed before model inference.",
+    "Comparison receipts use native deterministic outcome scores. The model supplies beliefs and submits actions.",
+]
 
 METHOD_ADAPTATION_NOTES[METHOD_RESPONSE_TEXT] = {
     **METHOD_ADAPTATION_NOTES[METHOD_TEXT_BASE], "alias": "S0", "label": "A plus response comparison",
@@ -323,9 +336,23 @@ for _method in RESPONSE_METHODS:
     METHOD_ADAPTATION_NOTES[_method]["response_cue"] = RESPONSE_CUE
 
 
+for _method, _spec in BASELINES.items():
+    METHOD_ADAPTATION_NOTES[_method] = {
+        "alias": _spec.alias, "label": _spec.alias, "source": _spec.source,
+        "adapted": [_spec.mechanism], "uses_model_during_play": bool(_spec.calls),
+    }
+
+_BASELINE_NAMES = {n.casefold(): k for k, s in BASELINES.items() for n in (k, s.alias)}
+
+
 def resolve_method_id(name: str, *, benchmark: str | None = None) -> str:
     """Resolve an arm alias or canonical method ID."""
     key = name.strip()
+    if key.casefold() in _BASELINE_NAMES:
+        resolved = _BASELINE_NAMES[key.casefold()]
+        if benchmark is not None and benchmark not in BASELINES[resolved].tasks:
+            raise ValueError(f"{name!r} is only supported for {', '.join(BASELINES[resolved].tasks)}")
+        return resolved
     if key.lower() == METHOD_SOCIALEXEC:
         resolved = METHOD_SOCIALEXEC
     elif key in ALIAS_TO_METHOD:
@@ -338,6 +365,8 @@ def resolve_method_id(name: str, *, benchmark: str | None = None) -> str:
         raise ValueError(f"Unknown Social-ToM method {name!r}; expected one of {list(ALIAS_TO_METHOD)} or {list(METHOD_TO_ALIAS)}")
     if resolved == METHOD_CAC_HANABI and benchmark is not None and benchmark != "hanabi":
         raise ValueError(f"Method {resolved!r} (CAC) is only supported for benchmark='hanabi', not {benchmark!r}")
+    if resolved == METHOD_SOCIALEXEC_V46 and benchmark not in (None, "ct"):
+        raise ValueError("SocialExecV4.6 uses CT-specific evidence and requires benchmark='ct'")
     if benchmark is not None and resolved not in allowed_methods_for_benchmark(benchmark):
         supported = "RHS, CT and Hanabi" if resolved in allowed_methods_for_benchmark("rhs") else "CT and Hanabi"
         raise ValueError(f"Method {resolved!r} is only supported for {supported}")
@@ -350,12 +379,15 @@ def method_alias(method_id: str) -> str:
 
 
 def allowed_methods_for_benchmark(benchmark: str) -> tuple[str, ...]:
+    extra = tuple(m for m, s in BASELINES.items() if benchmark in s.tasks)
     if benchmark == "hanabi":
-        return ALL_METHODS
+        return tuple(m for m in (*HANABI_FIVE_METHODS, *_OPTIONAL_METHODS, *extra)
+                     if m != METHOD_SOCIALEXEC_V46)
     if benchmark == "ct":
-        return (*FOUR_METHODS, *_OPTIONAL_METHODS)
+        return (*FOUR_METHODS, *_OPTIONAL_METHODS, *extra)
     if benchmark == "rhs":
-        return (*FOUR_METHODS, *UNIFIED_METHODS, *TEXT_VARIANTS, *COMPACT_METHODS, METHOD_DOMAIN_TOOLS)
+        return tuple(m for m in (*FOUR_METHODS, *UNIFIED_METHODS, *TEXT_VARIANTS, *COMPACT_METHODS,
+                                 METHOD_DOMAIN_TOOLS, *extra) if m != METHOD_SOCIALEXEC_V46)
     return FOUR_METHODS
 
 

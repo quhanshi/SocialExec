@@ -1,0 +1,28 @@
+{
+  "shared_user": "You are P0 (Initiator).\n\nBOARD:\n        0          1          2          3          4    \n0:   White      Yellow     Black     Magenta     White  \n1:   Yellow     Yellow     Black      Black      Black  \n2:  Magenta     Black     [Start]      Gray     Magenta \n3:   Yellow     White     Magenta      Gray      Black  \n4:  *Black*     Black      White      Yellow     Yellow \n\n- Your private goal: (4, 0)\n- Your initial chips: White:1, Black:0, Magenta:2, Gray:1, Yellow:0 ([1, 0, 2, 1, 0])\n- Opponent initial chips: White:1, Black:1, Magenta:0, Gray:1, Yellow:1 ([1, 1, 0, 1, 1])\n- Total chip pool: White:2, Black:1, Magenta:2, Gray:2, Yellow:1 ([2, 1, 2, 2, 1])\n- Your initial utility (before negotiation costs): 300\n- Actions elapsed so far: 2 / 100\n\nNEGOTIATION HISTORY:\n- Action 1 (P0): proposed holding [1, 1, 1, 0, 1]\n- Action 2 (P1): proposed holding [2, 1, 1, 1, 0]\n\nYOUR TURN:\nCurrent offer on the table (total chips YOU will hold): White:0, Black:0, Magenta:1, Gray:1, Yellow:1 ([0, 0, 1, 1, 1]).\nAllowed actions: \"propose\", \"accept\", or \"withdraw\".\n\nOutput STRICT JSON only:\n{\"action\": \"propose\"|\"accept\"|\"withdraw\", \"offer\": [w, b, m, g, y], \"reasoning\": \"short reason\"}\nNote: \"offer\" is the TOTAL chips YOU will hold (5 non-negative ints bounded by total chip pool); required for \"propose\".",
+  "systems": {
+    "A": "You are playing Colored Trails (5x5 board, 5 chip colors: White, Black, Magenta, Gray, Yellow). Start at (row 2, column 2), zero-based. Move one square orthogonally, paying one chip of the entered color, including the goal. You may stop anywhere. Use the best reachable utility (+100 per net Manhattan step closer, +500 at goal, +50 per unused chip). Maximize your final utility minus initial utility and negotiation costs. Each negotiation action costs -1 utility to BOTH players (max 100 alternating actions). Proposing your initial holdings means withdrawal, checked first. Matching the current incoming holdings means acceptance. A counteroffer replaces the prior offer. Withdrawal or timeout leaves both players with their initial chips. Respond with STRICT JSON only.",
+    "SocialExecV4.5": "You are playing Colored Trails (5x5 board, 5 chip colors: White, Black, Magenta, Gray, Yellow). Start at (row 2, column 2), zero-based. Move one square orthogonally, paying one chip of the entered color, including the goal. You may stop anywhere. Use the best reachable utility (+100 per net Manhattan step closer, +500 at goal, +50 per unused chip). Maximize your final utility minus initial utility and negotiation costs. Each negotiation action costs -1 utility to BOTH players (max 100 alternating actions). Proposing your initial holdings means withdrawal, checked first. Matching the current incoming holdings means acceptance. A counteroffer replaces the prior offer. Withdrawal or timeout leaves both players with their initial chips. Respond with STRICT JSON only.\n\nFor a comparison, use one Bash call and finish with w.branches. Use w.c and w.moves directly. Refresh 2-6 distinct legal action dicts at each run.\npython -m w compare <<'PY'\nimport w\n# Define actions and outcomes(action) returning {reply: (probability, net_value)}.\nw.branches(actions, outcomes)\nPY\nReplies accept/withdraw/propose. Use offers for YOUR holdings. Use 'end' for immediate termination including accept/withdraw. Probabilities sum to 1 per action. Higher value is better. compare.py reruns next turn. Check your estimates against visible reply counts. For one-off math use python - and print short rows. You decide the native action. c keys: board, color_names, own_goal, own_initial_chips, opponent_initial_chips, total_chip_pool, own_initial_utility, incoming_offer_for_me, can_accept, actions_elapsed, max_actions, rules"
+  },
+  "tools": {
+    "A": null,
+    "SocialExecV4.5": [
+      {
+        "name": "bash",
+        "description": "Private offline /work persists this game. Save auto.py to run before future turns. Rename to stop. First comment labels scripts. Print briefly.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

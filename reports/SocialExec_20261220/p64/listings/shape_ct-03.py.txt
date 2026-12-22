@@ -1,0 +1,487 @@
+import math
+import random
+import itertools
+from collections import deque
+
+START_ROW = 2
+START_COL = 2
+START_INDEX = 12
+
+NEIGHBORS = [[] for _ in range(25)]
+for r in range(5):
+    for c in range(5):
+        idx = r * 5 + c
+        if r > 0:
+            NEIGHBORS[idx].append(idx - 5)
+        if r < 4:
+            NEIGHBORS[idx].append(idx + 5)
+        if c > 0:
+            NEIGHBORS[idx].append(idx - 1)
+        if c < 4:
+            NEIGHBORS[idx].append(idx + 1)
+
+
+def _dominates(a, b):
+    return (a[0] <= b[0] and a[1] <= b[1] and a[2] <= b[2] and
+            a[3] <= b[3] and a[4] <= b[4])
+
+
+def build_labels(board, pool):
+    cap = tuple(min(int(pool[i]), 24) for i in range(5))
+    zero = (0, 0, 0, 0, 0)
+    labels = [[] for _ in range(25)]
+    labels[START_INDEX].append(zero)
+    q = deque()
+    q.append((START_INDEX, zero))
+
+    while q:
+        pos, vec = q.popleft()
+        if vec not in labels[pos]:
+            continue
+        for nxt in NEIGHBORS[pos]:
+            color = board[nxt]
+            if vec[color] + 1 > cap[color]:
+                continue
+            nv_list = list(vec)
+            nv_list[color] += 1
+            nv = tuple(nv_list)
+
+            lst = labels[nxt]
+            dominated = False
+            for old in lst:
+                if _dominates(old, nv):
+                    dominated = True
+                    break
+            if dominated:
+                continue
+
+            new_lst = []
+            for old in lst:
+                if not _dominates(nv, old):
+                    new_lst.append(old)
+            new_lst.append(nv)
+            labels[nxt] = new_lst
+            q.append((nxt, nv))
+
+    return labels
+
+
+def make_options(labels, goal):
+    gr, gc = goal
+    d0 = abs(START_ROW - gr) + abs(START_COL - gc)
+    best_by_used = {}
+    goal_idx = gr * 5 + gc
+
+    for pos in range(25):
+        r = pos // 5
+        c = pos % 5
+        dpos = abs(r - gr) + abs(c - gc)
+        progress = d0 - dpos
+        bonus = 500 if pos == goal_idx else 0
+        for used in labels[pos]:
+            q = 100 * progress + bonus - 50 * (used[0] + used[1] + used[2] + used[3] + used[4])
+            old = best_by_used.get(used)
+            if old is None or q > old:
+                best_by_used[used] = q
+
+    items = list(best_by_used.items())
+    items.sort(key=lambda kv: (sum(kv[0]), -kv[1]))
+
+    kept = []
+    for used, qval in items:
+        dominated = False
+        for old_used, old_q in kept:
+            if old_q >= qval and _dominates(old_used, used):
+                dominated = True
+                break
+        if not dominated:
+            kept.append((used, qval))
+
+    kept.sort(key=lambda x: x[1], reverse=True)
+    return kept
+
+
+def get_options(memory, goal):
+    options_cache = memory.setdefault("options", {})
+    key = (int(goal[0]), int(goal[1]))
+    opts = options_cache.get(key)
+    if opts is None:
+        opts = make_options(memory["labels"], key)
+        options_cache[key] = opts
+    return opts
+
+
+def holding_utility(hold, options):
+    total = hold[0] + hold[1] + hold[2] + hold[3] + hold[4]
+    h0, h1, h2, h3, h4 = hold
+    for used, qval in options:
+        if (used[0] <= h0 and used[1] <= h1 and used[2] <= h2 and
+                used[3] <= h3 and used[4] <= h4):
+            return 50 * total + qval
+    return 50 * total
+
+
+def complement_holding(pool, own_hold):
+    return (
+        pool[0] - own_hold[0],
+        pool[1] - own_hold[1],
+        pool[2] - own_hold[2],
+        pool[3] - own_hold[3],
+        pool[4] - own_hold[4],
+    )
+
+
+def count_prior_proposals(history, player):
+    cnt = 0
+    for entry in history:
+        if entry.get("player") == player and entry.get("offer_for_actor") is not None:
+            cnt += 1
+    return cnt
+
+
+def infer_goal_probabilities(memory, board, pool, opp_initial, history,
+                             me, opp, incoming_for_me):
+    opp_offers = []
+    my_offers = []
+
+    for entry in history:
+        offer = entry.get("offer_for_actor")
+        if offer is None:
+            continue
+        try:
+            h = tuple(int(x) for x in offer)
+        except Exception:
+            continue
+        if len(h) != 5:
+            continue
+        if entry.get("player") == opp:
+            opp_offers.append(h)
+        elif entry.get("player") == me:
+            my_offers.append(h)
+
+    if incoming_for_me is not None:
+        inc = tuple(int(x) for x in incoming_for_me)
+        if len(inc) == 5:
+            implied_opp = complement_holding(pool, inc)
+            if not opp_offers or opp_offers[-1] != implied_opp:
+                opp_offers.append(implied_opp)
+
+    goals = []
+    stats = []
+    stats_cache = memory.setdefault("goal_stats", {})
+
+    for r in range(5):
+        for c in range(5):
+            g = (r, c)
+            goals.append(g)
+            key = (r, c)
+            st = stats_cache.get(key)
+            if st is None:
+                opts = get_options(memory, g)
+                u0 = holding_utility(opp_initial, opts)
+                umax = holding_utility(pool, opts)
+                st = (opts, u0, umax)
+                stats_cache[key] = st
+            stats.append(st)
+
+    scores = [0.0] * len(goals)
+
+    if opp_offers:
+        for j, h in enumerate(opp_offers):
+            recency = 1.0 + 0.5 * (j + 1) / max(1, len(opp_offers))
+            for i, (opts, u0, umax) in enumerate(stats):
+                u = holding_utility(h, opts)
+                denom = float(max(1, umax - u0))
+                frac = (u - u0) / denom
+                if frac >= 0.0:
+                    scores[i] += recency * 4.0 * frac
+                else:
+                    scores[i] += recency * 5.0 * frac
+
+    for h_me in my_offers:
+        h_opp = complement_holding(pool, h_me)
+        for i, (opts, u0, umax) in enumerate(stats):
+            u = holding_utility(h_opp, opts)
+            denom = float(max(1, umax - u0))
+            frac = (u - u0) / denom
+            if frac > 0.0:
+                scores[i] -= 1.2 * min(frac, 2.0)
+
+    if not opp_offers and not my_offers:
+        return goals, stats, [1.0 / len(goals)] * len(goals)
+
+    max_s = max(scores)
+    temp = 1.5
+    weights = []
+    for s in scores:
+        clipped = max(-20.0, min(20.0, s - max_s))
+        weights.append(math.exp(clipped / temp))
+    sw = sum(weights)
+    if sw <= 0.0:
+        probs = [1.0 / len(goals)] * len(goals)
+    else:
+        probs = [w / sw for w in weights]
+    return goals, stats, probs
+
+
+def candidate_holdings(pool, own_options, own_initial, limit=50000):
+    prod_size = 1
+    for t in pool:
+        prod_size *= (int(t) + 1)
+
+    if prod_size <= limit:
+        ranges = [range(int(t) + 1) for t in pool]
+        for h in itertools.product(*ranges):
+            yield h
+        return
+
+    seen = set()
+
+    def emit(x):
+        if x not in seen:
+            seen.add(x)
+            return True
+        return False
+
+    if emit(pool):
+        yield pool
+    if emit(own_initial):
+        yield own_initial
+
+    mid = tuple(int(t) // 2 for t in pool)
+    if emit(mid):
+        yield mid
+
+    zero = (0, 0, 0, 0, 0)
+    if emit(zero):
+        yield zero
+
+    for used, _ in own_options[:200]:
+        capped = tuple(min(int(pool[i]), used[i]) for i in range(5))
+        if emit(capped):
+            yield capped
+
+    n_random = max(1000, limit - len(seen))
+    for _ in range(n_random):
+        h = tuple(random.randint(0, int(pool[i])) for i in range(5))
+        if emit(h):
+            yield h
+
+
+def decide(obs, memory):
+    board = [c for row in obs["board"] for c in row]
+    if board is None:
+        board = memory.get("board")
+    pool = tuple(int(x) for x in obs["total_chip_pool"])
+
+    if "labels" not in memory:
+        memory["board"] = board
+        memory["labels"] = build_labels(board, pool)
+
+    g = obs["own_goal"]
+    my_goal = (int(g[0]), int(g[1]))
+    me = obs.get("player", "P0")
+    opp = "P1" if me == "P0" else "P0"
+    own_init = tuple(int(x) for x in obs["own_initial_chips"])
+    opp_init = tuple(int(x) for x in obs["opponent_initial_chips"])
+    history = obs.get("public_history") or []
+    can_accept = bool(obs.get("can_accept"))
+    actions_elapsed = int(obs.get("actions_elapsed", 0) or 0)
+    max_actions = int(obs.get("max_actions", 100) or 100)
+    if max_actions <= 0:
+        max_actions = 100
+
+    incoming = None
+    inc_raw = obs.get("incoming_offer_for_me")
+    if inc_raw is not None:
+        try:
+            tmp = tuple(int(x) for x in inc_raw)
+            if len(tmp) == 5 and all(0 <= tmp[i] <= pool[i] for i in range(5)):
+                incoming = tmp
+        except Exception:
+            incoming = None
+
+    my_opts = get_options(memory, my_goal)
+
+    # --- infer opponent goal distribution ---
+    try:
+        goals, stats, probs = infer_goal_probabilities(
+            memory, board, pool, opp_init, history, me, opp, incoming)
+    except Exception:
+        goals = [(r, c) for r in range(5) for c in range(5)]
+        stats = [(get_options(memory, gg), 0, 0) for gg in goals]
+        probs = [1.0 / 25.0] * 25
+
+    order = sorted(range(len(probs)), key=lambda i: probs[i], reverse=True)
+    top = []
+    for i in order[:6]:
+        if probs[i] > 1e-5:
+            top.append((probs[i], goals[i], stats[i][0]))
+    if not top:
+        top = [(1.0, goals[0], stats[0][0])]
+    tw = sum(p for p, _, _ in top)
+    if tw <= 0:
+        tw = 1.0
+    top = [(p / tw, gg, oo) for p, gg, oo in top]
+
+    hu_cache = memory.setdefault("hu_cache", {})
+
+    def gu(key, opts, h):
+        d = hu_cache.get(key)
+        if d is None:
+            d = {}
+            hu_cache[key] = d
+        v = d.get(h)
+        if v is None:
+            v = holding_utility(h, opts)
+            d[h] = v
+        return v
+
+    my_key = (my_goal[0], my_goal[1])
+
+    def my_u(h):
+        return gu(my_key, my_opts, h)
+
+    def opp_u(h):
+        s = 0.0
+        for p, gg, oo in top:
+            s += p * gu((gg[0], gg[1]), oo, h)
+        return s
+
+    d_me = float(my_u(own_init))
+    d_opp = float(opp_u(opp_init))
+
+    # --- enumerate / sample candidate splits (holding for me) ---
+    prod_size = 1
+    for tv in pool:
+        prod_size *= (int(tv) + 1)
+    limit = prod_size if prod_size <= 3500 else 3500
+
+    cands = []
+    seen_h = set()
+    for h in candidate_holdings(pool, my_opts, own_init, limit=limit):
+        h = tuple(int(x) for x in h)
+        if h in seen_h:
+            continue
+        seen_h.add(h)
+        mg = my_u(h) - d_me
+        og = opp_u(complement_holding(pool, h)) - d_opp
+        cands.append((mg, og, h))
+
+    if not cands:
+        return {"action": "propose", "offer": [int(x) for x in pool]}
+
+    mg_max = max(c[0] for c in cands)
+    og_max = max(c[1] for c in cands)
+
+    # --- Nash bargaining reference point ---
+    best_val = None
+    nash_mg = 0.0
+    nash_og = 0.0
+    for mg, og, h in cands:
+        if mg > 0.0 and og > 0.0:
+            v = mg * og
+            if best_val is None or v > best_val:
+                best_val = v
+                nash_mg = mg
+                nash_og = og
+    if best_val is None:
+        bm = None
+        for mg, og, h in cands:
+            if og >= 0.0 and (bm is None or mg > bm[0]):
+                bm = (mg, og)
+        if bm is None:
+            bm = max(((mg, og) for mg, og, h in cands), key=lambda x: x[0] + x[1])
+        nash_mg = max(0.0, bm[0])
+        nash_og = max(0.0, bm[1])
+
+    if nash_og <= 1e-6:
+        nash_og = max(1.0, 0.5 * og_max) if og_max > 1e-6 else 0.0
+    if nash_mg <= 1e-6:
+        nash_mg = max(1.0, 0.5 * mg_max) if mg_max > 1e-6 else 0.0
+
+    t = actions_elapsed / float(max_actions)
+    if t < 0.0:
+        t = 0.0
+    if t > 1.0:
+        t = 1.0
+    remaining = max_actions - actions_elapsed
+
+    # --- acceptance decision ---
+    me_req = nash_mg * max(0.0, 1.0 - 3.0 * t)
+    if remaining <= 6:
+        accept_thresh = 1.0 - remaining
+    else:
+        accept_thresh = me_req
+
+    if incoming is not None and can_accept:
+        mg_inc = my_u(incoming) - d_me
+        if mg_inc >= accept_thresh - 1e-9:
+            return {"action": "accept"}
+
+    # --- build proposal ---
+    lb = 0.0
+    for entry in history:
+        if entry.get("player") != me:
+            continue
+        off = entry.get("offer_for_actor")
+        if off is None:
+            continue
+        try:
+            hh = tuple(int(x) for x in off)
+        except Exception:
+            continue
+        if len(hh) != 5:
+            continue
+        if any(hh[i] < 0 or hh[i] > pool[i] for i in range(5)):
+            continue
+        og = opp_u(complement_holding(pool, hh)) - d_opp
+        if og > lb:
+            lb = og
+
+    target_og = nash_og * (0.45 + 2.0 * t)
+    if target_og < lb + 1.0:
+        target_og = lb + 1.0
+    cap_og = 0.95 * og_max if og_max > 0.0 else 0.0
+    if target_og > cap_og:
+        target_og = cap_og
+    if target_og < 0.0:
+        target_og = 0.0
+
+    forbidden = set()
+    forbidden.add(own_init)
+    if incoming is not None:
+        forbidden.add(incoming)
+
+    best = None
+    for mg, og, h in cands:
+        if h in forbidden:
+            continue
+        if og + 1e-9 < target_og:
+            continue
+        if best is None or mg > best[0] + 1e-9 or (
+                abs(mg - best[0]) <= 1e-9 and og < best[1] - 1e-9):
+            best = (mg, og, h)
+
+    if best is None:
+        for mg, og, h in cands:
+            if h in forbidden:
+                continue
+            if best is None or og > best[1] + 1e-9 or (
+                    abs(og - best[1]) <= 1e-9 and mg > best[0]):
+                best = (mg, og, h)
+
+    if best is None:
+        cand_list = [int(pool[i]) for i in range(5)]
+        cand = tuple(cand_list)
+        if cand in forbidden:
+            for i in range(5):
+                if cand_list[i] > 0:
+                    cand_list[i] -= 1
+                    cand = tuple(cand_list)
+                    if cand not in forbidden:
+                        break
+                    cand_list[i] += 1
+        return {"action": "propose", "offer": [int(x) for x in cand]}
+
+    return {"action": "propose", "offer": [int(x) for x in best[2]]}

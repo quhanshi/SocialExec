@@ -1,0 +1,218 @@
+from collections import Counter
+
+
+def _deduce_color(k):
+    if k.get("color") is not None:
+        return k["color"]
+    pc = k.get("plausible_colors") or []
+    if len(pc) == 1:
+        return pc[0]
+    return None
+
+
+def _deduce_rank(k):
+    if k.get("rank") is not None:
+        return k["rank"]
+    pr = k.get("plausible_ranks") or []
+    if len(pr) == 1:
+        return pr[0]
+    return None
+
+
+def _playable(c, r, fireworks):
+    if c is None or r is None:
+        return False
+    fw = fireworks.get(c, 0)
+    return fw == r and fw < 5
+
+
+def _all_playable(combos, fireworks):
+    if not combos:
+        return False
+    for c, r in combos:
+        if not _playable(c, r, fireworks):
+            return False
+    return True
+
+
+def _get_partner_cards(obs, me):
+    other = "P1" if me == "P0" else "P0"
+    ph = obs.get("partner_hand")
+    if isinstance(ph, dict):
+        for key in (other, "partner", "other"):
+            if key in ph and ph[key] is not None:
+                return ph[key]
+        if len(ph) == 1:
+            return next(iter(ph.values()))
+        return []
+    if isinstance(ph, list):
+        if ph and isinstance(ph[0], list):
+            idx = 0 if other == "P0" else 1
+            if idx < len(ph):
+                return ph[idx]
+        return ph
+    return []
+
+
+def decide(obs, memory):
+    me = obs["observer_player"]
+    fireworks = obs["fireworks"]
+    tokens = obs.get("information_tokens", 0)
+    own_know = obs.get("own_card_knowledge") or []
+    partner_know = obs.get("partner_card_knowledge") or []
+    rank_copies = obs.get("rank_copies") or [3, 2, 2, 2, 1]
+    legal = obs.get("legal_moves") or []
+    partner_cards = _get_partner_cards(obs, me)
+
+    def find_legal(atype, **kw):
+        for m in legal:
+            if m.get("action_type") == atype:
+                ok = True
+                for k, v in kw.items():
+                    if m.get(k) != v:
+                        ok = False
+                        break
+                if ok:
+                    return m
+        return None
+
+    # Count visible copies of each (color, rank) to tighten own-hand deduction.
+    visible = Counter()
+    for card in (obs.get("discard_pile") or []):
+        visible[(card.get("color"), card.get("rank"))] += 1
+    for card in partner_cards:
+        visible[(card.get("color"), card.get("rank"))] += 1
+    for c, cnt in fireworks.items():
+        for r in range(cnt):
+            visible[(c, r)] += 1
+
+    def refine_own(k):
+        if k.get("color") is not None:
+            colors = [k["color"]]
+        else:
+            colors = list(k.get("plausible_colors") or [])
+        if k.get("rank") is not None:
+            ranks = [k["rank"]]
+        else:
+            ranks = list(k.get("plausible_ranks") or [])
+        combos = []
+        for c in colors:
+            for r in ranks:
+                rc = rank_copies[r] if 0 <= r < len(rank_copies) else 1
+                if visible.get((c, r), 0) < rc:
+                    combos.append((c, r))
+        if not combos:
+            combos = [(c, r) for c in colors for r in ranks]
+        return combos
+
+    own_combos = [refine_own(k) for k in own_know]
+
+    # 1) Play any card that is certainly playable.
+    for i, combos in enumerate(own_combos):
+        if _all_playable(combos, fireworks):
+            m = find_legal("PLAY", card_index=i)
+            if m:
+                return m
+
+    # 2) Evaluate hints.
+    best_hint = None
+    best_score = -1
+    if tokens > 0 and partner_cards:
+        hint_moves = [m for m in legal
+                      if m.get("action_type") in ("REVEAL_COLOR", "REVEAL_RANK")]
+        n = min(len(partner_know), len(partner_cards))
+        for hm in hint_moves:
+            atype = hm["action_type"]
+            hval = hm.get("color") if atype == "REVEAL_COLOR" else hm.get("rank")
+            score = 0
+            for j in range(n):
+                k = partner_know[j]
+                card = partner_cards[j]
+
+                if k.get("color") is not None:
+                    pc = {k["color"]}
+                else:
+                    pc = set(k.get("plausible_colors") or [])
+                if k.get("rank") is not None:
+                    pr = {k["rank"]}
+                else:
+                    pr = set(k.get("plausible_ranks") or [])
+
+                old_combos = [(c, r) for c in pc for r in pr]
+                was_pl = _all_playable(old_combos, fireworks)
+
+                actual_c = card.get("color")
+                actual_r = card.get("rank")
+
+                if atype == "REVEAL_COLOR":
+                    if actual_c == hval:
+                        pc2 = {hval}
+                    else:
+                        pc2 = pc - {hval}
+                    pr2 = pr
+                else:
+                    if actual_r == hval:
+                        pr2 = {hval}
+                    else:
+                        pr2 = pr - {hval}
+                    pc2 = pc
+
+                if not pc2:
+                    pc2 = pc
+                if not pr2:
+                    pr2 = pr
+
+                new_combos = [(c, r) for c in pc2 for r in pr2]
+                now_pl = _all_playable(new_combos, fireworks)
+
+                if now_pl and not was_pl:
+                    score += 100
+
+                if pc2 != pc:
+                    score += 4 if len(pc2) == 1 else 1
+                if pr2 != pr:
+                    score += 4 if len(pr2) == 1 else 1
+
+            if score > best_score:
+                best_score = score
+                best_hint = hm
+
+    if best_hint is not None and tokens > 0:
+        if best_score >= 100:
+            return best_hint
+        if tokens >= 5 and best_score >= 8:
+            return best_hint
+
+    # 3) Discard the least useful card.
+    if tokens < 8 and own_combos:
+        best_i = None
+        best_prio = None
+        for i, combos in enumerate(own_combos):
+            total = len(combos) if combos else 1
+            dead = 0
+            for (c, r) in combos:
+                fw = fireworks.get(c, 0)
+                if r < fw or fw >= 5:
+                    dead += 1
+            dead_frac = dead / total
+            prio = (dead_frac, total)
+            if best_prio is None or prio > best_prio:
+                best_prio = prio
+                best_i = i
+        if best_i is not None:
+            m = find_legal("DISCARD", card_index=best_i)
+            if m:
+                return m
+
+    # 4) Forced hint (e.g. tokens at cap, can't discard).
+    if best_hint is not None and tokens > 0:
+        return best_hint
+
+    # 5) Last resort.
+    if legal:
+        for m in legal:
+            if m.get("action_type") == "PLAY":
+                return m
+        return legal[0]
+
+    return {"action_type": "PLAY", "card_index": 0}

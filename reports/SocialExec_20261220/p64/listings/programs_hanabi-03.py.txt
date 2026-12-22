@@ -1,0 +1,317 @@
+def decide(obs, memory):
+    legal = obs.get("legal_moves", [])
+    if not legal:
+        return {}
+
+    fire = obs.get("fireworks", {})
+    colors = list(fire.keys())
+    for c in ("R", "Y", "G", "W", "B"):
+        if c not in colors:
+            colors.append(c)
+
+    base_copies = [3, 2, 2, 2, 1]
+    discard_pile = obs.get("discard_pile", [])
+    partner_hand = obs.get("partner_hand", [])
+    own_k = obs.get("own_card_knowledge", [])
+    partner_k = obs.get("partner_card_knowledge", [])
+    info = obs.get("information_tokens", 0)
+
+    def find_play(idx):
+        for m in legal:
+            if m.get("action_type") == "PLAY" and m.get("card_index") == idx:
+                return m
+        return None
+
+    def find_discard(idx):
+        for m in legal:
+            if m.get("action_type") == "DISCARD" and m.get("card_index") == idx:
+                return m
+        return None
+
+    # Remaining copies of each (color, rank) that are in our hand or the deck.
+    avail = {}
+    for c in colors:
+        for r in range(5):
+            avail[(c, r)] = base_copies[r]
+
+    for c in colors:
+        f = fire.get(c, 0)
+        for r in range(min(max(f, 0), 5)):
+            if (c, r) in avail:
+                avail[(c, r)] -= 1
+
+    for card in discard_pile:
+        c = card.get("color")
+        r = card.get("rank")
+        if (c, r) in avail:
+            avail[(c, r)] -= 1
+
+    for card in partner_hand:
+        c = card.get("color")
+        r = card.get("rank")
+        if (c, r) in avail:
+            avail[(c, r)] -= 1
+
+    for key in list(avail.keys()):
+        if avail[key] < 0:
+            avail[key] = 0
+
+    def get_pc_pr(entry, all_colors):
+        if not entry:
+            return list(all_colors), [0, 1, 2, 3, 4]
+
+        pc = entry.get("plausible_colors")
+        pr = entry.get("plausible_ranks")
+
+        if entry.get("color") is not None:
+            pc = [entry.get("color")]
+        else:
+            if pc:
+                pc = list(pc)
+            else:
+                pc = list(all_colors)
+
+        if entry.get("rank") is not None:
+            pr = [entry.get("rank")]
+        else:
+            if pr:
+                pr = list(pr)
+            else:
+                pr = [0, 1, 2, 3, 4]
+
+        pc = [c for c in pc if c in colors]
+        pr = [r for r in pr if isinstance(r, int) and 0 <= r <= 4]
+
+        if not pc:
+            pc = list(all_colors)
+        if not pr:
+            pr = [0, 1, 2, 3, 4]
+
+        return pc, pr
+
+    def safe_playable(pc, pr):
+        if not pc or not pr:
+            return False
+        for c in pc:
+            f = fire.get(c, 0)
+            if f >= 5:
+                return False
+            for r in pr:
+                if f != r:
+                    return False
+        return True
+
+    def actual_playable(card):
+        c = card.get("color")
+        r = card.get("rank")
+        f = fire.get(c, 0)
+        return c in fire and f == r and f < 5
+
+    # 1. Play a card that is certainly playable.
+    safe_indices = []
+    for i, k in enumerate(own_k):
+        pc, pr = get_pc_pr(k, colors)
+        if safe_playable(pc, pr):
+            completion = 0
+            if len(pr) == 1 and pr[0] == 4 and all(fire.get(c, 0) == 4 for c in pc):
+                completion = 1
+            safe_indices.append((completion, i))
+
+    if safe_indices:
+        safe_indices.sort(reverse=True)
+        idx = safe_indices[0][1]
+        mv = find_play(idx)
+        if mv is not None:
+            return mv
+
+    # 2. Evaluate hints for the partner.
+    best_hint = None
+    best_hint_score = -10**18
+
+    if info > 0:
+        for m in legal:
+            at = m.get("action_type")
+            if at not in ("REVEAL_COLOR", "REVEAL_RANK"):
+                continue
+
+            if at == "REVEAL_COLOR":
+                htype = "color"
+                val = m.get("color")
+            else:
+                htype = "rank"
+                val = m.get("rank")
+
+            score = 0.0
+            marked_count = 0
+
+            for j, card in enumerate(partner_hand):
+                pk = partner_k[j] if j < len(partner_k) else None
+                pc, pr = get_pc_pr(pk, colors)
+
+                before = safe_playable(pc, pr)
+
+                if htype == "color":
+                    if card.get("color") == val:
+                        marked_count += 1
+                        new_pc = [val]
+                    else:
+                        new_pc = [x for x in pc if x != val]
+                        if not new_pc:
+                            new_pc = pc
+                    new_pr = pr
+                    marked = (card.get("color") == val)
+                else:
+                    if card.get("rank") == val:
+                        marked_count += 1
+                        new_pr = [val]
+                    else:
+                        new_pr = [x for x in pr if x != val]
+                        if not new_pr:
+                            new_pr = pr
+                    new_pc = pc
+                    marked = (card.get("rank") == val)
+
+                after = safe_playable(new_pc, new_pr)
+                actual_p = actual_playable(card)
+
+                if after and not before and actual_p:
+                    score += 1000.0
+                elif after and not before:
+                    score += 10.0
+
+                if marked and actual_p and not before:
+                    score += 20.0
+                elif marked and actual_p and before:
+                    score += 1.0
+
+                if marked:
+                    c = card.get("color")
+                    r = card.get("rank")
+                    f = fire.get(c, 0)
+                    if f >= 5 or (isinstance(r, int) and r < f):
+                        score -= 5.0
+
+                old_combos = len(pc) * len(pr)
+                new_combos = len(new_pc) * len(new_pr)
+                if new_combos < old_combos:
+                    score += 0.5 * (old_combos - new_combos)
+
+            if marked_count == 0:
+                score -= 1000.0
+
+            if score > best_hint_score:
+                best_hint_score = score
+                best_hint = m
+
+    has_discard = any(m.get("action_type") == "DISCARD" for m in legal)
+
+    if info > 0 and best_hint is not None:
+        if best_hint_score >= 1000.0:
+            return best_hint
+        if info >= 5 and best_hint_score >= 10.0:
+            return best_hint
+        if info >= 8:
+            return best_hint
+        if not has_discard:
+            return best_hint
+
+    # 3. Discard the least valuable card.
+    discard_moves = [m for m in legal if m.get("action_type") == "DISCARD"]
+    if discard_moves:
+        best_discard = None
+        best_discard_keep = 10**18
+        best_discard_dead = -1.0
+
+        for m in discard_moves:
+            idx = m.get("card_index")
+            if idx is None or idx < 0 or idx >= len(own_k):
+                continue
+
+            k = own_k[idx]
+            pc, pr = get_pc_pr(k, colors)
+
+            combos = []
+            for c in pc:
+                for r in pr:
+                    w = avail.get((c, r), 1)
+                    if w > 0:
+                        combos.append((c, r, float(w)))
+
+            if not combos:
+                for c in pc:
+                    for r in pr:
+                        combos.append((c, r, 1.0))
+
+            total_w = 0.0
+            keep_sum = 0.0
+            dead_w = 0.0
+
+            for c, r, w in combos:
+                total_w += w
+                f = fire.get(c, 0)
+
+                if f >= 5 or r < f:
+                    imp = 0.0
+                    dead_w += w
+                elif r == f:
+                    imp = 50.0
+                else:
+                    av = max(1, avail.get((c, r), 1))
+                    distance = r - f
+                    imp = (1.0 / av) * (1.0 + 0.1 * (4 - r)) * (1.0 / (1.0 + 0.1 * distance))
+
+                keep_sum += w * imp
+
+            if total_w > 0.0:
+                exp_keep = keep_sum / total_w
+                dead_prob = dead_w / total_w
+            else:
+                exp_keep = 0.0
+                dead_prob = 0.0
+
+            if (exp_keep < best_discard_keep - 1e-9) or (
+                abs(exp_keep - best_discard_keep) <= 1e-9 and dead_prob > best_discard_dead
+            ):
+                best_discard_keep = exp_keep
+                best_discard_dead = dead_prob
+                best_discard = m
+
+        if best_discard is not None:
+            return best_discard
+
+    # 4. Last resort: choose the most likely playable card.
+    play_moves = [m for m in legal if m.get("action_type") == "PLAY"]
+    if play_moves:
+        best_play = None
+        best_prob = -1.0
+
+        for m in play_moves:
+            idx = m.get("card_index")
+            if idx is None or idx < 0 or idx >= len(own_k):
+                continue
+
+            k = own_k[idx]
+            pc, pr = get_pc_pr(k, colors)
+
+            total_w = 0.0
+            playable_w = 0.0
+
+            for c in pc:
+                for r in pr:
+                    w = avail.get((c, r), 1)
+                    if w <= 0:
+                        w = 1.0
+                    total_w += w
+                    f = fire.get(c, 0)
+                    if f == r and f < 5:
+                        playable_w += w
+
+            prob = playable_w / total_w if total_w > 0.0 else 0.0
+            if prob > best_prob:
+                best_prob = prob
+                best_play = m
+
+        if best_play is not None:
+            return best_play
+
+    return legal[0]
