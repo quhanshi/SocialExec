@@ -4,6 +4,8 @@
 
 ## 查找早期结果
 
+**[SocialExec P1–P64 实验归档](../../reports/SocialExec_20261220/history/README.md)**　按批次查看早期结果、可复核材料和本地归档清单。P65 以后的模型工作区、基线与换种子验证见[当前实验目录](../../reports/SocialExec_20261220/README.md)。
+
 | 范围 | 从哪里开始 | 复核时注意 |
 |---|---|---|
 | Phase 1–4 | [静态基准与复现](phase1/README.md) · [四阶段结论](phase1-4.md) | 早期 SocialRSI 的立项判断与当前研究范围分开阅读。 |

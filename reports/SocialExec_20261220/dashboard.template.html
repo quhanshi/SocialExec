@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>SocialExec · 配对得分与用量</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#172526,#e3efee);--paper:light-dark(#fafbf9,#172023);
+ --soft:light-dark(#516062,#b0c3c4);--rule:light-dark(#d4dfdc,#3c4f51);--panel:light-dark(#fff,#1a2a2d);
+ --in:light-dark(#087c76,#4ec4b6);--out:light-dark(#596caa,#96a7ed);
+ --bad:light-dark(#a34331,#ff9984);--good:light-dark(#106d50,#65dcaa);
+ --sand:light-dark(#855717,#ffc971)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1110px;margin:auto;padding:clamp(14px,4vw,48px)}
+header,.legend,.line,footer{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;justify-content:space-between}
+header{border-bottom:1px solid var(--rule);padding-bottom:16px}
+small,.meta,.hint,.caption,footer,label{color:var(--soft);font-size:13px}
+h1{font-size:clamp(22px,3vw,30px);letter-spacing:.02em;line-height:1.25;margin:6px 0}
+h2{font-size:18px;margin:0;font-weight:600}
+b,.brand{font-weight:650}.brand{color:var(--in);letter-spacing:.08em}
+label{display:grid;gap:5px;min-width:0}
+select,input{font:inherit;color:var(--ink);font-size:15px;min-width:0;width:100%;height:39px;accent-color:var(--in)}
+select{padding:0 8px;border-radius:6px;background:var(--panel);border:1px solid var(--rule)}
+.controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 1.45fr;gap:12px;padding:20px 0}
+#price{margin:0}output{color:var(--ink);font-weight:650}
+#cover{margin:0 0 16px;display:flex;gap:14px;flex-wrap:wrap}
+.warn{color:var(--sand)}.ok,.pos{color:var(--good)}.neg{color:var(--bad)}
+section{background:var(--panel);padding:clamp(13px,2.6vw,28px);border:1px solid var(--rule);border-radius:10px}
+.line{margin-bottom:16px}.legend{font-size:13px;gap:14px;justify-content:flex-start}
+.dot{display:inline-block;height:10px;width:10px;margin-right:5px;border-radius:2px}
+.input{background:var(--in)}.output{background:var(--out)}
+.grid{display:grid;grid-template-columns:1.6fr .65fr .9fr .9fr minmax(115px,2fr) .7fr;gap:12px;align-items:center}
+.row{border-top:1px solid var(--rule);padding:13px 4px;min-height:56px}
+.num{text-align:right;white-space:nowrap}
+.row span,.name{min-width:0}.name small{display:block;line-height:1.45}
+.track{display:flex;align-items:center;gap:2px;height:14px;min-width:0}.track i{height:100%;flex-shrink:1}
+.picked{background:color-mix(in srgb,var(--in) 7%,transparent)}
+.note{margin:12px 0 0;font-size:13px;color:var(--soft)}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:18px 0}
+.pair select{width:100%}
+#result{border-top:1px solid var(--rule);padding-top:16px;line-height:1.9;font-size:16px}
+#result b{display:inline-block}
+footer{border-top:1px solid var(--rule);margin-top:22px;padding-top:14px;align-items:flex-start}
+a{color:var(--in)}small a{white-space:nowrap}
+.pill{display:inline-block;background:color-mix(in srgb,var(--in) 10%,transparent);padding:2px 6px;border-radius:4px}
+.micro{display:none}
+@media(max-width:760px){.controls{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1.43fr .62fr .83fr .83fr .69fr;gap:9px}
+ .track{grid-column:1/-1;grid-row:2;height:9px}.strip{display:none}.row{padding:10px 0}.line{gap:4px}
+ .name small{font-size:11px} .pair{gap:9px}}
+@media(max-width:540px){.grid{grid-template-columns:1.42fr 1fr 1fr}.head{display:none}
+ .micro{display:inline;color:var(--soft);font-size:12px}.name{grid-row:1/span 2}
+ .track{grid-row:3}.num{font-size:13px}.num span{display:block}.pair{grid-template-columns:1fr}
+ .score{grid-column:2;grid-row:1}.relative{grid-column:3;grid-row:1}.line h2{width:100%}
+ select{font-size:14px;padding:0 3px}#cover{gap:6px}.controls{padding:14px 0}.note{font-size:12px}}
+</style>
+<main>
+<header>
+<div><span class="brand">SOCIALEXEC</span><h1>配对得分与模型用量</h1></div>
+<div class="meta">开发集 · 原生整局<br><time id="stamp"></time></div>
+</header>
+<div class="controls">
+<label>任务<select id="task"></select></label>
+<label>批次<select id="batch"></select></label>
+<label>搭档或对手<select id="partner"></select></label>
+<label><span>输出相对输入单价　<output for="price" id="weight">4 ×</output></span>
+<input id="price" type="range" min="1" max="10" step=".5" value="4" aria-label="输出相对输入单价"></label>
+</div>
+<div id="cover" aria-live="polite"></div>
+<section aria-label="各组表现">
+<div class="line"><h2>同一组开局 · 每局均值</h2><div class="legend">
+<span><i class="dot input"></i>输入</span><span><i class="dot output"></i>折算后输出</span></div></div>
+<div class="grid head caption"><span>方法</span><span class="num">得分</span><span class="num">输入</span><span class="num">输出</span><span class="strip">加权用量</span><span class="num">相对基准</span></div>
+<div id="bars"></div>
+<p class="note">输入和输出均为 token 数，推理已含在输出里。条长按本页最大用量缩放。仅计入最终轨迹，未按缓存打折。</p>
+</section>
+<div class="pair">
+<label>比较方法<select id="left"></select></label>
+<label>基准方法<select id="right"></select></label>
+</div>
+<div id="result" aria-live="polite"></div>
+<p class="hint" id="sensitivity"></p>
+<footer>
+<span>未配齐的条件不计分。短局可能先完成，结果仅供开发筛选。</span>
+<small><a href="RESULTS.md">整局表</a>　<a href="STABILITY.md">开局复算</a>　<a href="USAGE.md">全部账本</a>　<a href="README.md">研究记录</a></small>
+</footer>
+</main>
+<script id="stats" type="application/json">__SOCIAL_EXEC_DATA__</script>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const source = JSON.parse(get("stats").textContent);
+const labels = {A:"原始文本",S0:"文本与行为提示",S1:"私有 Bash",S2:"可安装策略",S3:"本座历史",S4:"历史与策略",
+ S5:"文本与预测",S6:"工作区与预测",S7:"收尾提示",S8:"定期复核",S9:"前次命令提示",V:"简明工作区",
+ VB:"历史检验",TH:"文本与旧观测",EH:"工作区与旧观测"};
+const fmt = n => Math.round(n).toLocaleString("zh-CN");
+const plus = n => (n>0?"+":"") + n.toFixed(2);
+const avg = xs => xs.reduce((x,y)=>x+y,0)/xs.length;
+const selected = () => source.rows.find(r=>r.task===get("task").value && r.batch===get("batch").value);
+function choices(id, pairs, prefer) {
+ const el=get(id);
+ el.replaceChildren(...pairs.map(([k,label])=>new Option(label,k)));
+ if(pairs.some(([k])=>k===prefer)) el.value=prefer;
+}
+function data() {
+ const b=selected(), p=get("partner").value;
+ return {b,groups:b.groups.filter(g=>p==="ALL"||g.partner===p),planned:p==="ALL"?b.total:b.planned[p]};
+}
+function taskChange(){
+ const suitable=source.rows.filter(r=>r.task===get("task").value);
+ choices("batch",suitable.map(r=>[r.batch,r.batch+" · "+r.groups.length+"/"+r.total]),get("task").value==="rhs"?"Fix":get("task").value==="ct"?"P4":"P3");
+ batchChange();
+}
+function batchChange(){
+ const b=selected();
+ choices("partner",[["ALL","全部"],...Object.keys(b.planned).map(p=>[p,p])],"ALL");
+ const arms=b.arms.map(a=>[a,a+" · "+(labels[a]||a)]);
+ const primary={Fix:"S2",P3:"S2",P4:"S4",P5:"S4",P7:"S7",P10:"VB",P13:"EH",P14:"S8",P16:"S9"};
+ const control={Fix:"S1",P13:"TH",P14:"S4",P16:"S4"};
+ choices("left",arms,primary[b.batch]);
+ choices("right",arms,control[b.batch]||"S0");
+ draw();
+}
+function draw(){
+ const {b,groups,planned}=data(), n=groups.length;
+ const weight=Number(get("price").value), l=get("left").value,r=get("right").value;
+ get("weight").textContent=weight+" ×";
+ const items=[...new Set(groups.map(g=>g.item))];
+ get("cover").innerHTML='<b class="'+(n===planned?'ok':'warn')+'">'+(n===planned?'已配齐':'部分配齐')+
+  '</b><span>'+n+' / '+planned+' 个条件</span><span>'+items.length+' 个开局或种子</span>';
+ if(!n){
+  get("bars").textContent="暂无完整配对。";
+  get("result").textContent=get("sensitivity").textContent="";
+  return;
+ }
+ const stats=b.arms.map(a=>{
+   const mean=i=>avg(groups.map(g=>g.cells[a][i]));
+   const input=mean(1), output=mean(2);
+   return {a,input,output,score:mean(0),cost:input+output*weight};
+ });
+ const largest=Math.max(1,...stats.map(s=>s.cost));
+ const base=stats.find(x=>x.a===r), focal=stats.find(x=>x.a===l);
+ const relative=x=>base.cost?(x.cost/base.cost).toFixed(2)+"×":"—";
+ get("bars").replaceChildren(...stats.map(s=>{
+   const row=document.createElement("div");
+   row.className="row grid"+(s.a===l?" picked":"");
+   row.innerHTML='<span class="name"><b>'+s.a+'</b>'+(s.a===r?' <small class="pill">基准</small>':'')+
+    '<small>'+labels[s.a]+'</small></span><span class="num score"><span class="micro">得分 </span>'+s.score.toFixed(2)+
+    '</span><span class="num"><span class="micro">输入 </span>'+fmt(s.input)+'</span><span class="num"><span class="micro">输出 </span>'+fmt(s.output)+
+    '</span><span class="track" aria-hidden="true"><i class="input" style="width:'+s.input/largest*100+'%"></i><i class="output" style="width:'+
+    s.output*weight/largest*100+'%"></i></span><span class="num relative"><span class="micro">相对基准 </span>'+relative(s)+'</span>';
+   return row;
+ }));
+ const diff=g=>g.cells[l][0]-g.cells[r][0];
+ const values=groups.map(diff), d=avg(values);
+ const sign=x=>x>0?"pos":x<0?"neg":"";
+ const count=f=>values.filter(f).length;
+ const win=count(x=>x>0),tie=count(x=>x===0);
+ get("result").innerHTML='<b>'+l+' 对 '+r+'</b>　每局分差 <b class="'+sign(d)+'">'+plus(d)+
+ '</b>　'+win+' 胜 / '+tie+' 平 / '+(n-win-tie)+' 负　加权用量 <b class="'+sign(base.cost-focal.cost)+'">'+relative(focal)+'</b>';
+ const leave=items.length<2?[]:items.map(item=>avg(groups.filter(g=>g.item!==item).map(diff)));
+ get("sensitivity").textContent=leave.length?"每次移除一个开局的全部座位与搭档，剩余配对均差为 "+
+ plus(Math.min(...leave))+" 到 "+plus(Math.max(...leave))+"。该范围只描述对开局的敏感性。":"开局少于两个，无法评估移除一个开局的影响。";
+}
+get("stamp").textContent=source.stamp+" 北京时间";
+choices("task",[["ct","CT"],["rhs","RHS"],["hanabi","Hanabi"]],"ct");
+get("task").onchange=taskChange;
+get("batch").onchange=batchChange;
+get("partner").onchange=draw;
+for(const id of ["left","right"]){
+ get(id).onchange=()=>{
+  if(get("left").value===get("right").value){
+   get(id==="left"?"right":"left").value=selected().arms.find(a=>a!==get(id).value);
+  }
+  draw();
+ };
+}
+get("price").oninput=draw;
+taskChange();
+</script>
+</html>
