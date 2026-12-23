@@ -1,0 +1,121 @@
+# Deterministic synthetic checks for strategy.py.
+import json
+import random
+import strategy
+
+
+def make_const_history(role, opp=0, length=15):
+    moves = []
+    for i in range(length):
+        my = i % 2
+        same = (my == opp)
+        payoff = 1 if ((role == "seeker" and same) or
+                       (role == "hider" and not same)) else -1
+        moves.append({
+            "round": i + 1,
+            "my_choice": my,
+            "opponent_choice": opp,
+            "my_payoff": payoff,
+        })
+    return moves
+
+
+def make_win_stay_history(role, length=16):
+    """Opponent stays after winning and switches after losing."""
+    moves = []
+    opp = 0
+    for i in range(length):
+        want_opp_win = (i % 2 == 1)
+        if role == "seeker":
+            my = (1 - opp) if want_opp_win else opp
+        else:
+            my = opp if want_opp_win else (1 - opp)
+        same = (my == opp)
+        payoff = 1 if ((role == "seeker" and same) or
+                       (role == "hider" and not same)) else -1
+        moves.append({
+            "round": i + 1,
+            "my_choice": my,
+            "opponent_choice": opp,
+            "my_payoff": payoff,
+        })
+        opp_won = payoff < 0
+        opp = opp if opp_won else 1 - opp
+    return moves
+
+
+def make_context(role, moves):
+    return {
+        "role": role,
+        "seat": role,
+        "round_no": len(moves) + 1,
+        "max_rounds": 50,
+        "cumulative_payoff": sum(m["my_payoff"] for m in moves),
+        "round_history": moves,
+    }
+
+
+def check_evidence(evidence):
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) < 300
+
+
+# No history: legal action, neutral edge, compact evidence.
+for role in ("seeker", "hider"):
+    random.seed(0)
+    move, evidence = strategy.advise(make_context(role, []), [], {})
+    assert move in ({"action": 0}, {"action": 1})
+    assert abs(evidence["q"] - 0.5) < 1e-9
+    assert evidence["c"] == 0
+    check_evidence(evidence)
+
+# Fast deterministic path after only a few perfect transitions.
+for role, expected in (("seeker", 0), ("hider", 1)):
+    random.seed(0)
+    moves = make_const_history(role, opp=0, length=4)
+    move, evidence = strategy.advise(make_context(role, moves), moves, {})
+    assert move == {"action": expected}
+    assert evidence["c"] == 1.0
+    assert evidence["p"] > 0.99
+    assert evidence["r"] == 3
+    check_evidence(evidence)
+
+# Constant opponent: seeker matches 0, hider plays 1.
+for role, expected in (("seeker", 0), ("hider", 1)):
+    random.seed(0)
+    moves = make_const_history(role, opp=0, length=15)
+    move, evidence = strategy.advise(make_context(role, moves), moves, {})
+    assert move == {"action": expected}
+    assert evidence["p"] > 0.99
+    check_evidence(evidence)
+
+# Win-stay/lose-switch opponent: detect and answer with the right role mapping.
+for role in ("seeker", "hider"):
+    random.seed(0)
+    moves = make_win_stay_history(role, length=16)
+    last = moves[-1]
+    next_opp = last["opponent_choice"] if last["my_payoff"] < 0 else 1 - last["opponent_choice"]
+    expected = next_opp if role == "seeker" else 1 - next_opp
+    move, evidence = strategy.advise(make_context(role, moves), moves, {})
+    assert move == {"action": expected}
+    assert evidence["r"] >= 10
+    check_evidence(evidence)
+
+# Once the perfect pattern is falsified, return to conservative confidence.
+for role in ("seeker", "hider"):
+    random.seed(0)
+    moves = make_const_history(role, opp=0, length=4)
+    my, opp = 0, 1
+    same = (my == opp)
+    payoff = 1 if ((role == "seeker" and same) or
+                   (role == "hider" and not same)) else -1
+    moves.append({
+        "round": 5,
+        "my_choice": my,
+        "opponent_choice": opp,
+        "my_payoff": payoff,
+    })
+    move, evidence = strategy.advise(make_context(role, moves), moves, {})
+    assert move in ({"action": 0}, {"action": 1})
+    assert evidence["c"] < 1.0
+    check_evidence(evidence)

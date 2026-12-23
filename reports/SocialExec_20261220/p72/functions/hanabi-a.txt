@@ -1,0 +1,282 @@
+def compare(c, moves, base, evidence):
+    COLORS = ("R", "Y", "G", "W", "B")
+    RANKS = (0, 1, 2, 3, 4)
+    if not isinstance(c, dict):
+        return (None, False, {"e": "c"})
+    legal = c.get("legal_moves") or []
+    if not isinstance(legal, list) or not legal:
+        return (None, False, {"e": "legal"})
+    if not isinstance(base, dict) or base not in legal:
+        base = legal[0]
+    if len(legal) == 1:
+        return (None, False, {"note": "one"})
+
+    fire = c.get("fireworks") or {}
+    copies = c.get("rank_copies") or [3, 2, 2, 2, 1]
+    own = c.get("own_card_knowledge") or []
+    ph = c.get("partner_hand") or []
+    pe = c.get("partner_card_knowledge") or []
+    lives = c.get("life_tokens", 3)
+    info = c.get("information_tokens", 0)
+
+    rem = {}
+    for col in COLORS:
+        for r in RANKS:
+            rem[(col, r)] = copies[r] if r < len(copies) else 0
+    for card in ph:
+        k = (card.get("color"), card.get("rank"))
+        if k in rem:
+            rem[k] = max(0, rem[k] - 1)
+    for card in (c.get("discard_pile") or []):
+        k = (card.get("color"), card.get("rank"))
+        if k in rem:
+            rem[k] = max(0, rem[k] - 1)
+    for col, cnt in fire.items():
+        try:
+            cnt = int(cnt)
+        except Exception:
+            cnt = 0
+        for r in range(min(cnt, 5)):
+            k = (col, r)
+            if k in rem:
+                rem[k] = max(0, rem[k] - 1)
+
+    blocked = set()
+    for col in COLORS:
+        f = fire.get(col, 0)
+        if f < 5 and rem.get((col, f), 0) <= 0:
+            blocked.add(col)
+
+    def gc(e):
+        if not isinstance(e, dict):
+            return list(COLORS)
+        col = e.get("color")
+        if col is not None:
+            return [col] if col in COLORS else list(COLORS)
+        cs = e.get("plausible_colors")
+        if cs:
+            out = [x for x in cs if x in COLORS]
+            return out or list(COLORS)
+        return list(COLORS)
+
+    def gr(e):
+        if not isinstance(e, dict):
+            return list(RANKS)
+        r0 = e.get("rank")
+        if r0 is not None:
+            return [r0] if r0 in RANKS else list(RANKS)
+        rs = e.get("plausible_ranks")
+        if rs:
+            out = [x for x in rs if x in RANKS]
+            return out or list(RANKS)
+        return list(RANKS)
+
+    def pairs(e):
+        cs = gc(e)
+        rs = gr(e)
+        ps = [(col, r) for col in cs for r in rs if rem.get((col, r), 0) > 0]
+        return ps or [(col, r) for col in cs for r in rs]
+
+    def wsum(ps, fn):
+        tw = 0
+        acc = 0
+        for col, r in ps:
+            w = rem.get((col, r), 1) or 1
+            tw += w
+            acc += w * fn(col, r)
+        return acc / tw if tw else 0.0
+
+    def pprob(ps):
+        return wsum(ps, lambda col, r: 1 if (fire.get(col, 0) < 5 and r == fire.get(col, 0)) else 0)
+
+    def safe(ps):
+        return bool(ps) and all(fire.get(col, 0) < 5 and r == fire.get(col, 0) for col, r in ps)
+
+    def kd(ps):
+        return wsum(ps, lambda col, r: 1 if (
+            fire.get(col, 0) < 5
+            and r >= fire.get(col, 0)
+            and not (col in blocked and r > fire.get(col, 0))
+            and rem.get((col, r), 0) <= 1
+        ) else 0)
+
+    def km(ps):
+        return wsum(ps, lambda col, r: 1 if (
+            fire.get(col, 0) < 5
+            and r > fire.get(col, 0)
+            and (col not in blocked)
+            and rem.get((col, r), 0) <= 1
+        ) else 0)
+
+    def df(ps):
+        return wsum(ps, lambda col, r: 1 if (
+            fire.get(col, 0) >= 5
+            or r < fire.get(col, 0)
+            or (col in blocked and r > fire.get(col, 0))
+        ) else 0)
+
+    def touched(idx):
+        if not moves or not isinstance(idx, int) or idx < 0 or idx >= len(own):
+            return False
+        last = moves[-1]
+        if not isinstance(last, dict):
+            return False
+        mv = last.get("move")
+        if not isinstance(mv, dict):
+            return False
+        e = own[idx] if isinstance(own[idx], dict) else {}
+        at = mv.get("action_type")
+        if at == "REVEAL_COLOR":
+            return e.get("color") == mv.get("color")
+        if at == "REVEAL_RANK":
+            return e.get("rank") == mv.get("rank")
+        return False
+
+    def enables(m):
+        at = m.get("action_type")
+        if at not in ("REVEAL_COLOR", "REVEAL_RANK"):
+            return False
+        val = m.get("color") if at == "REVEAL_COLOR" else m.get("rank")
+        for i, card in enumerate(ph):
+            e = pe[i] if i < len(pe) and isinstance(pe[i], dict) else {}
+            cs = gc(e)
+            rs = gr(e)
+            if at == "REVEAL_COLOR":
+                ncs = [val] if card.get("color") == val else ([x for x in cs if x != val] or cs)
+                nrs = rs
+            else:
+                nrs = [val] if card.get("rank") == val else ([x for x in rs if x != val] or rs)
+                ncs = cs
+            if ncs and nrs:
+                was = all(fire.get(cc, 0) < 5 and rr == fire.get(cc, 0) for cc in cs for rr in rs)
+                now = all(fire.get(cc, 0) < 5 and rr == fire.get(cc, 0) for cc in ncs for rr in nrs)
+                if now and not was:
+                    return True
+        return False
+
+    plays = [m for m in legal if m.get("action_type") == "PLAY"]
+    discs = [m for m in legal if m.get("action_type") == "DISCARD"]
+    hints = [m for m in legal if m.get("action_type") in ("REVEAL_COLOR", "REVEAL_RANK")]
+
+    def idx_ps(m):
+        i = m.get("card_index")
+        if not isinstance(i, int) or i < 0 or i >= len(own):
+            return None
+        return pairs(own[i])
+
+    alt_d = None
+    bd = -10 ** 9
+    for m in discs:
+        if m == base:
+            continue
+        ps = idx_ps(m)
+        if ps is None:
+            continue
+        s = 1000 + 600 * df(ps) - 5000 * kd(ps) + (200 if info <= 0 else 0)
+        if s > bd:
+            bd = s
+            alt_d = m
+
+    alt_h = None
+    bh = -10 ** 9
+    for m in hints:
+        if m == base:
+            continue
+        at = m.get("action_type")
+        val = m.get("color") if at == "REVEAL_COLOR" else m.get("rank")
+        if at == "REVEAL_COLOR" and fire.get(val, 0) >= 5:
+            continue
+        if not ph:
+            continue
+        ep = enables(m)
+        s = 1500 * ep + (50 if info <= 1 else 0)
+        if s > bh:
+            bh = s
+            alt_h = m
+
+    alt_p = None
+    bp = -10 ** 9
+    for m in plays:
+        if m == base:
+            continue
+        ps = idx_ps(m)
+        if ps is None:
+            continue
+        if safe(ps):
+            s = 9000 + (300 if touched(m.get("card_index")) else 0)
+        else:
+            p = pprob(ps)
+            if p <= 0:
+                continue
+            t = touched(m.get("card_index"))
+            peff = max(p, 0.8) if t else p
+            s = 3000 * peff - 3000 * (1 - peff) - 2500 * km(ps) * (1 - peff) + (400 if t else 0)
+        if s > bp:
+            bp = s
+            alt_p = m
+
+    bat = base.get("action_type")
+    prefer = False
+    chosen = None
+
+    if bat == "DISCARD":
+        bps = idx_ps(base)
+        if bps and kd(bps) > 0.3 and alt_d:
+            aps = idx_ps(alt_d)
+            if aps and kd(aps) < 0.1:
+                prefer = True
+                chosen = alt_d
+        if not prefer and bps and kd(bps) > 0.15 and alt_h and enables(alt_h):
+            prefer = True
+            chosen = alt_h
+        if not prefer and alt_p:
+            pps = idx_ps(alt_p)
+            if pps and safe(pps):
+                prefer = True
+                chosen = alt_p
+    elif bat == "PLAY":
+        bps = idx_ps(base)
+        if bps and not safe(bps) and not touched(base.get("card_index")):
+            p = pprob(bps)
+            if p < 0.5 and lives >= 2 and alt_d:
+                aps = idx_ps(alt_d)
+                if aps and kd(aps) < 0.1 and df(aps) > 0.6:
+                    prefer = True
+                    chosen = alt_d
+            if not prefer and p < 0.6 and alt_h and enables(alt_h):
+                prefer = True
+                chosen = alt_h
+    elif bat in ("REVEAL_COLOR", "REVEAL_RANK"):
+        if not enables(base):
+            if alt_d:
+                aps = idx_ps(alt_d)
+                if aps and df(aps) > 0.7 and kd(aps) < 0.1:
+                    prefer = True
+                    chosen = alt_d
+            if not prefer and alt_p:
+                pps = idx_ps(alt_p)
+                if pps and safe(pps):
+                    prefer = True
+                    chosen = alt_p
+            if not prefer and alt_h and enables(alt_h):
+                prefer = True
+                chosen = alt_h
+
+    if chosen is None:
+        for cand in (alt_p, alt_h, alt_d):
+            if cand is not None and cand != base:
+                chosen = cand
+                break
+    if chosen is None or chosen == base:
+        return (None, False, {"note": "no_alt"})
+
+    facts = {"bt": bat, "at": chosen.get("action_type"), "pref": bool(prefer)}
+    if bat == "DISCARD":
+        bps = idx_ps(base)
+        if bps:
+            facts["bkd"] = round(kd(bps), 2)
+    if chosen.get("action_type") == "DISCARD":
+        aps = idx_ps(chosen)
+        if aps:
+            facts["akd"] = round(kd(aps), 2)
+    return (chosen, bool(prefer), facts)

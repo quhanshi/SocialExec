@@ -1,0 +1,10 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "                if new_p == 0 and new_f == 0 and shrink <= 1 and play_help == 0:\n                    score = min(score, -250)\n                kind = \"hint\"",
+      "replace": "                if new_p == 0:\n                    scale = 0.35 if info_tokens >= 7 else 1.0\n                    score -= 190 * scale\n                    if play_help == 0:\n                        score -= 120 * scale\n                if new_p == 0 and new_f == 0 and shrink <= 1 and play_help == 0:\n                    score = min(score, -250)\n                kind = \"hint\""
+    }
+  ],
+  "note": "Penalize hints that do not enable a guaranteed play by 190 (plus 120 if they miss playable cards), with reduced penalties at 7-8 tokens."
+}

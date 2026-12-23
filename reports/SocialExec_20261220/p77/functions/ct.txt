@@ -1,0 +1,167 @@
+def compare(c, moves, base, evidence):
+    if not isinstance(base, dict) or base.get("action") != "propose":
+        return (None, False, {})
+    offer = base.get("offer")
+    if not isinstance(offer, (list, tuple)) or len(offer) != 5:
+        return (None, False, {})
+    try:
+        X0 = tuple(int(v) for v in offer)
+    except Exception:
+        return (None, False, {})
+
+    if moves is None:
+        moves = []
+    seat = c.get("seat")
+
+    opp_props = []
+    for idx, m in enumerate(moves):
+        if isinstance(m, dict) and m.get("player") != seat and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                try:
+                    opp_props.append((idx, tuple(int(v) for v in p)))
+                except Exception:
+                    pass
+    if not opp_props:
+        return (None, False, {})
+
+    board = c["board"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    own_zero = int(c["own_initial_utility"])
+
+    if any(X0[j] < 0 or X0[j] > total[j] for j in range(5)):
+        return (None, False, {})
+
+    records = signals.build_path_records(board, total)
+    cache = {}
+
+    def val(goal, h):
+        key = (goal, h)
+        if key not in cache:
+            cache[key] = signals.value_scan(records, goal, h, board)
+        return cache[key]
+
+    opp_goal = None
+    if isinstance(evidence, dict):
+        og = evidence.get("opp_goal")
+        if isinstance(og, (list, tuple)) and len(og) == 2:
+            try:
+                opp_goal = (int(og[0]), int(og[1]))
+            except Exception:
+                opp_goal = None
+    if opp_goal is None:
+        best = None
+        for g in signals.GOALS:
+            base_g = val(g, opp_init)
+            score = 0
+            for k, (_, p) in enumerate(opp_props):
+                w = 2 if k == len(opp_props) - 1 else 1
+                score += w * (val(g, p) - base_g)
+            if best is None or score > best[0]:
+                best = (score, g)
+        opp_goal = best[1] if best is not None else None
+    if opp_goal is None:
+        return (None, False, {"err": "no_goal"})
+
+    own_base_gain = val(own_goal, X0) - own_zero
+    Y0 = tuple(total[j] - X0[j] for j in range(5))
+    opp_base_val = val(opp_goal, opp_init)
+    opp_total_val = val(opp_goal, total)
+    opp_round = sum(1 for m in moves if isinstance(m, dict) and m.get("player") != seat) + 1
+    opp_demand = _required_gain(opp_total_val - opp_base_val, opp_round)
+    opp_base_gain = val(opp_goal, Y0) - opp_base_val
+
+    latest_idx, latest_p = opp_props[-1]
+    prior_own = None
+    for j in range(latest_idx - 1, -1, -1):
+        m = moves[j]
+        if isinstance(m, dict) and m.get("player") == seat and m.get("action") == "propose":
+            o = m.get("offer_for_actor")
+            if isinstance(o, (list, tuple)) and len(o) == 5:
+                try:
+                    prior_own = tuple(int(v) for v in o)
+                except Exception:
+                    prior_own = None
+            break
+
+    plausible = []
+    for g in signals.GOALS:
+        b_g = val(g, opp_init)
+        latest_gain = val(g, latest_p) - b_g
+        if latest_gain <= 0:
+            continue
+        ok = True
+        if prior_own is not None:
+            comp = tuple(total[j] - prior_own[j] for j in range(5))
+            prior_gain = val(g, comp) - b_g
+            if latest_gain + 1 < prior_gain:
+                ok = False
+        if ok:
+            plausible.append((latest_gain, g))
+    plausible.sort(reverse=True)
+    plausible = plausible[:6]
+    if not any(g == opp_goal for _, g in plausible):
+        plausible.insert(0, (0, opp_goal))
+
+    goal_info = {}
+    for _, g in plausible:
+        b_g = val(g, opp_init)
+        tot_g = val(g, total)
+        dem_g = _required_gain(tot_g - b_g, opp_round)
+        g0 = val(g, Y0) - b_g
+        goal_info[g] = (b_g, dem_g, g0)
+
+    best_cand = None
+    for i in range(5):
+        if X0[i] + 1 > total[i]:
+            continue
+        Xi_list = list(X0)
+        Xi_list[i] += 1
+        Xi = tuple(Xi_list)
+        if Xi == own_init:
+            continue
+        own_gain1 = val(own_goal, Xi) - own_zero
+        if own_gain1 <= own_base_gain:
+            continue
+        Yi = tuple(total[j] - Xi[j] for j in range(5))
+        opp_gain1 = val(opp_goal, Yi) - opp_base_val
+        if opp_gain1 < opp_demand:
+            continue
+        risk = 0
+        for _, g in plausible:
+            if g == opp_goal:
+                continue
+            b_g, dem_g, g0 = goal_info[g]
+            g1 = val(g, Yi) - b_g
+            if g0 >= dem_g and g1 < dem_g:
+                risk += 1
+        improvement = own_gain1 - own_base_gain
+        key = (own_gain1, -risk, opp_gain1)
+        if best_cand is None or key > best_cand[0]:
+            best_cand = (key, i, Xi, own_gain1, opp_gain1, risk, improvement, opp_demand)
+
+    if best_cand is None:
+        return (None, False, {"own_base": int(own_base_gain),
+                              "opp_base": int(opp_base_gain),
+                              "demand": int(opp_demand)})
+
+    _, i, Xi, own_gain1, opp_gain1, risk, improvement, dem = best_cand
+    alt = {"action": "propose", "offer": [int(v) for v in Xi]}
+    prefer = bool(risk == 0 and improvement > 0)
+    facts = {
+        "own_base": int(own_base_gain),
+        "own_alt": int(own_gain1),
+        "opp_base": int(opp_base_gain),
+        "opp_alt": int(opp_gain1),
+        "demand": int(dem),
+        "delta": int(improvement),
+        "risk": int(risk),
+        "plausible": len(plausible),
+        "color": int(i),
+        "goal": [int(opp_goal[0]), int(opp_goal[1])],
+        "uncertain": int(len(plausible) > 1)
+    }
+    return (alt, prefer, facts)

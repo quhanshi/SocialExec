@@ -1,0 +1,28 @@
+# Decision rule for repeated hide-and-seek.
+import random
+import signals
+
+
+def advise(c, moves, memory):
+    """Return a legal action and compact evidence for the decision maker."""
+    role = c.get("role", c.get("seat", "seeker"))
+    p0, info = signals.opponent_next_zero_prob(moves)
+
+    # Seeker wants to match; hider wants to mismatch.
+    sign = 1.0 if role == "seeker" else -1.0
+    alpha = 0.7
+    q0 = 0.5 + alpha * (p0 - 0.5) * sign
+    if q0 < 0.1:
+        q0 = 0.1
+    elif q0 > 0.9:
+        q0 = 0.9
+
+    action = 0 if random.random() < q0 else 1
+    evidence = {
+        "p0": round(p0, 3),
+        "q0": round(q0, 3),
+        "role": role,
+        "n": len(moves),
+    }
+    evidence.update(info)
+    return {"action": action}, evidence

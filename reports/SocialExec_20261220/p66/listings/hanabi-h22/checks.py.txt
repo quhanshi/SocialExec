@@ -1,0 +1,136 @@
+import signals
+import strategy
+
+assert signals.ranked([1, 2], float)[0][1] == 2
+fire = {"R": 1, "Y": 0, "G": 0, "W": 0, "B": 0}
+assert signals.is_playable_pair(("R", 1), fire)
+assert not signals.is_playable_pair(("Y", 1), fire)
+assert signals.knowledge_forces_playable(
+    {"color": "R", "rank": 1, "plausible_colors": ["R"], "plausible_ranks": [1]}, fire
+)
+assert not signals.knowledge_forces_playable(
+    {"color": None, "rank": None, "plausible_colors": ["R", "Y"], "plausible_ranks": [1]}, fire
+)
+
+entry = {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]}
+card = {"color": "R", "rank": 1}
+after_rank = signals.hint_updated_entry(entry, card, "REVEAL_RANK", 1)
+assert signals.get_ranks(after_rank) == [1]
+after_color = signals.hint_updated_entry(entry, card, "REVEAL_COLOR", "R")
+assert signals.get_colors(after_color) == ["R"]
+after_both = signals.hint_updated_entry(after_color, card, "REVEAL_RANK", 1)
+assert signals.knowledge_forces_playable(after_both, fire)
+
+assert signals.playable_probability([("R", 1), ("Y", 1)], fire, None) == 0.5
+
+# Safe own play beats hint and discard.
+c = {
+    "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": fire, "discard_pile": [],
+    "partner_hand": [{"color": "Y", "rank": 1}],
+    "own_card_knowledge": [
+        {"color": "R", "rank": 1, "plausible_colors": ["R"], "plausible_ranks": [1]},
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]},
+    ],
+    "partner_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]},
+    ],
+    "legal_moves": [
+        {"action_type": "PLAY", "card_index": 0},
+        {"action_type": "PLAY", "card_index": 1},
+        {"action_type": "DISCARD", "card_index": 1},
+        {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+    ],
+}
+move, ev = strategy.advise(c, [], {})
+assert move["action_type"] == "PLAY" and move["card_index"] == 0
+assert isinstance(ev, dict)
+
+c2 = dict(c)
+c2["own_card_knowledge"] = [
+    {"color": None, "rank": None, "plausible_colors": ["Y", "G"],
+     "plausible_ranks": [0, 1, 2, 3, 4]},
+]
+c2["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move2, _ = strategy.advise(c2, [], {})
+assert move2["action_type"] == "REVEAL_RANK" and move2["rank"] == 1
+
+c3 = dict(c2)
+c3["information_tokens"] = 0
+c3["own_card_knowledge"] = [
+    {"color": "Y", "rank": 1, "plausible_colors": ["Y"], "plausible_ranks": [1]},
+]
+c3["legal_moves"] = [{"action_type": "DISCARD", "card_index": 0},
+                     {"action_type": "PLAY", "card_index": 0}]
+move3, _ = strategy.advise(c3, [], {})
+assert move3["action_type"] == "DISCARD" and move3["card_index"] == 0
+
+c4 = dict(c2)
+c4["fireworks"] = dict(fire)
+c4["fireworks"]["R"] = 5
+c4["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_COLOR", "color": "R", "target_offset": 1},
+]
+move4, _ = strategy.advise(c4, [], {})
+assert move4["action_type"] == "DISCARD"
+
+c5 = dict(c2)
+c5["partner_hand"] = []
+c5["partner_card_knowledge"] = []
+c5["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move5, _ = strategy.advise(c5, [], {})
+assert move5["action_type"] == "DISCARD"
+
+# Blocked color: all R0 gone, so R3 is dead and should be discarded first.
+c6 = {
+    "seat": "P0", "round": 2, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 0, "deck_size": 5,
+    "fireworks": {"R": 0, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [
+        {"color": "R", "rank": 0}, {"color": "R", "rank": 0}, {"color": "R", "rank": 0},
+    ],
+    "partner_hand": [],
+    "own_card_knowledge": [
+        {"color": "R", "rank": 3, "plausible_colors": ["R"], "plausible_ranks": [3]},
+        {"color": "Y", "rank": 3, "plausible_colors": ["Y"], "plausible_ranks": [3]},
+    ],
+    "partner_card_knowledge": [],
+    "legal_moves": [
+        {"action_type": "DISCARD", "card_index": 0},
+        {"action_type": "DISCARD", "card_index": 1},
+    ],
+}
+move6, _ = strategy.advise(c6, [], {})
+assert move6["action_type"] == "DISCARD" and move6["card_index"] == 0
+
+# Unique rank-4 (five) is protected even though it is the older card.
+c7 = {
+    "seat": "P0", "round": 2, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 0, "deck_size": 5,
+    "fireworks": {"R": 0, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [],
+    "partner_hand": [],
+    "own_card_knowledge": [
+        {"color": "G", "rank": 4, "plausible_colors": ["G"], "plausible_ranks": [4]},
+        {"color": "Y", "rank": 1, "plausible_colors": ["Y"], "plausible_ranks": [1]},
+    ],
+    "partner_card_knowledge": [],
+    "legal_moves": [
+        {"action_type": "DISCARD", "card_index": 0},
+        {"action_type": "DISCARD", "card_index": 1},
+    ],
+}
+move7, _ = strategy.advise(c7, [], {})
+assert move7["action_type"] == "DISCARD" and move7["card_index"] == 1
+print("checks ok")

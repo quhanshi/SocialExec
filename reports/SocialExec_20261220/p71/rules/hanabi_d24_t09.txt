@@ -1,0 +1,30 @@
+def revise(c, moves, base, evidence):
+    if base.get("action_type") != "DISCARD":
+        return None
+    if c.get("life_tokens", 0) < 2:
+        return None
+
+    fireworks = c.get("fireworks", {})
+    knowledge = c.get("own_card_knowledge", [])
+    if not fireworks or not knowledge:
+        return None
+
+    # Count live colors by their next required rank.
+    needed = {}
+    for color, rank in fireworks.items():
+        needed.setdefault(rank, []).append(color)
+
+    for i, entry in enumerate(knowledge):
+        ranks = entry.get("plausible_ranks", [])
+        if len(ranks) != 1:
+            continue
+        rank = ranks[0]
+        live_colors = needed.get(rank, [])
+        if len(live_colors) < 2:
+            continue
+
+        colors = entry.get("plausible_colors", [])
+        if any(color in live_colors for color in colors):
+            return {"action_type": "PLAY", "card_index": i}
+
+    return None

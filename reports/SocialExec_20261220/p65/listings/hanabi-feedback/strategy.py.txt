@@ -1,0 +1,103 @@
+import signals
+
+
+def _hint_value(c, action_type, value, fire):
+    partner_hand = c.get("partner_hand", [])
+    entries = c.get("partner_card_knowledge", [])
+    new_playable = 0
+    new_future = 0
+    gain = 0
+    for i, card in enumerate(partner_hand):
+        entry = entries[i] if i < len(entries) else {
+            "plausible_colors": list(signals.COLORS),
+            "plausible_ranks": list(signals.RANKS),
+        }
+        after = signals.hint_updated_entry(entry, card, action_type, value)
+        before_cols = signals.get_colors(entry)
+        before_ranks = signals.get_ranks(entry)
+        after_cols = signals.get_colors(after)
+        after_ranks = signals.get_ranks(after)
+        shrink = max(0, len(before_cols) - len(after_cols))
+        shrink += max(0, len(before_ranks) - len(after_ranks))
+        gain += shrink
+        actual_play = signals.actual_playable(card, fire)
+        was = actual_play and signals.knowledge_forces_playable(entry, fire)
+        now = actual_play and signals.knowledge_forces_playable(after, fire)
+        if now and not was:
+            new_playable += 1
+        col = card.get("color")
+        rank = card.get("rank")
+        f = fire.get(col, 0)
+        if rank > f and f < 5 and shrink > 0:
+            new_future += 1
+    return new_playable, new_future, gain
+
+
+def advise(c, moves, memory):
+    fire = c.get("fireworks", {})
+    legal = c.get("legal_moves", [])
+    rem = signals.remaining_counts(c)
+    own_entries = c.get("own_card_knowledge", [])
+    tokens = c.get("information_tokens", 0)
+    lives = c.get("life_tokens", 3)
+    deck = c.get("deck_size", 0)
+
+    best = None
+    best_score = -10**9
+    best_type = ""
+
+    for move in legal:
+        atype = move.get("action_type")
+        score = -5000
+        if atype == "PLAY":
+            idx = move.get("card_index")
+            entry = own_entries[idx] if isinstance(idx, int) and 0 <= idx < len(own_entries) else {}
+            p = signals.play_probability(entry, fire, rem)
+            if p >= 0.999:
+                score = 2000
+            else:
+                reward = 200.0
+                if lives <= 1:
+                    penalty = 10000.0
+                elif lives == 2:
+                    penalty = 3000.0
+                else:
+                    penalty = 1200.0
+                if deck <= 0 and lives > 1:
+                    penalty *= 0.7
+                score = p * reward - (1.0 - p) * penalty
+        elif atype == "DISCARD":
+            idx = move.get("card_index")
+            entry = own_entries[idx] if isinstance(idx, int) and 0 <= idx < len(own_entries) else {}
+            val = signals.card_value(entry, fire, rem)
+            score = 10.0 - val
+            if tokens <= 2:
+                score += 8.0
+        elif atype in ("REVEAL_COLOR", "REVEAL_RANK"):
+            value = move.get("color") if atype == "REVEAL_COLOR" else move.get("rank")
+            new_p, new_f, gain = _hint_value(c, atype, value, fire)
+            if new_p > 0:
+                score = 500.0 + 100.0 * new_p + 15.0 * new_f + 2.0 * gain
+            elif tokens >= 4 and new_f > 0 and gain >= 3:
+                score = 80.0 + 10.0 * new_f + gain
+            elif tokens >= 6 and gain >= 2:
+                score = 20.0 + gain
+            else:
+                score = -60.0
+        if score > best_score:
+            best_score = score
+            best = move
+            best_type = str(atype)
+
+    if best is None:
+        best = legal[0] if legal else {"action_type": "DISCARD", "card_index": 0}
+
+    memory["last_type"] = best_type
+    evidence = {
+        "rule": "safe_play>useful_hint>discard>risk",
+        "chosen": best_type,
+        "score": int(round(best_score)) if best_score > -10**8 else -9999,
+        "tokens": tokens,
+        "lives": lives,
+    }
+    return best, evidence

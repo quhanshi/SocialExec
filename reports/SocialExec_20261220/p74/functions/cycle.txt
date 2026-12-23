@@ -1,0 +1,112 @@
+def compare(c, moves, base, evidence):
+    role = c.get("role", "seeker")
+    n = len(moves)
+    base_action = base["action"]
+    alt_action = 1 - base_action
+    alt = {"action": alt_action}
+
+    preds = [
+        ("c0", lambda last, prev: 0),
+        ("c1", lambda last, prev: 1),
+        ("rep", lambda last, prev: last["opponent_choice"]),
+        ("alt", lambda last, prev: 1 - last["opponent_choice"]),
+        ("cpy", lambda last, prev: last["my_choice"]),
+        ("ant", lambda last, prev: 1 - last["my_choice"]),
+        ("ws", lambda last, prev: last["opponent_choice"] if last["my_payoff"] < 0 else 1 - last["opponent_choice"]),
+        ("rw", lambda last, prev: 1 - last["opponent_choice"] if last["my_payoff"] < 0 else last["opponent_choice"]),
+        ("l2cpy", lambda last, prev: prev["my_choice"] if prev is not None else None),
+        ("l2ant", lambda last, prev: 1 - prev["my_choice"] if prev is not None else None),
+        ("l2rep", lambda last, prev: prev["opponent_choice"] if prev is not None else None),
+        ("l2alt", lambda last, prev: 1 - prev["opponent_choice"] if prev is not None else None),
+    ]
+
+    p0 = 0.5
+    our_conf = 0.0
+    rel = 0.5
+    sum_w = 0.0
+    top_name = "none"
+
+    if n >= 2:
+        decay = 0.85
+        total = [0.0] * len(preds)
+        correct = [0.0] * len(preds)
+        for t in range(1, n):
+            last = moves[t - 1]
+            prev = moves[t - 2] if t >= 2 else None
+            actual = moves[t]["opponent_choice"]
+            w = decay ** (n - 1 - t)
+            for i, (_, f) in enumerate(preds):
+                p = f(last, prev)
+                if p is not None:
+                    total[i] += w
+                    if p == actual:
+                        correct[i] += w
+
+        prior = 1.5
+        accs = []
+        weights = []
+        for i in range(len(preds)):
+            acc = (correct[i] + prior * 0.5) / (total[i] + prior) if total[i] > 0 else 0.5
+            accs.append(acc)
+            skill = max(0.0, acc - 0.5)
+            weight = (skill ** 2.0) * min(total[i], 10.0) * 6.0
+            weights.append(weight)
+
+        last = moves[-1]
+        prev = moves[-2] if n >= 2 else None
+        num = 1.0 * 0.5
+        den = 1.0
+        sum_w_acc = 0.0
+        for i, (_, f) in enumerate(preds):
+            p = f(last, prev)
+            if p is not None and weights[i] > 0.0:
+                w = weights[i]
+                num += w * (1.0 if p == 0 else 0.0)
+                den += w
+                sum_w += w
+                sum_w_acc += w * accs[i]
+        p0 = num / den
+        if p0 < 0.02:
+            p0 = 0.02
+        elif p0 > 0.98:
+            p0 = 0.98
+        rel = sum_w_acc / sum_w if sum_w > 0.0 else 0.5
+        our_conf = max(0.0, 2.0 * (rel - 0.5)) * min(1.0, n / 8.0)
+        if sum_w > 0.0:
+            best_i = max(range(len(preds)), key=lambda i: weights[i])
+            top_name = preds[best_i][0]
+
+    if n >= 2:
+        edge = 2.0 * p0 - 1.0
+        if role == "seeker":
+            desired = 0 if edge > 0 else 1
+        else:
+            desired = 1 if edge > 0 else 0
+    else:
+        desired = base_action
+
+    prefer = False
+    if desired != base_action and n >= 2:
+        base_conf = evidence.get("c", 0.0)
+        base_r = evidence.get("r", 0)
+        if base_conf >= 0.99 and base_r >= 3:
+            prefer = False
+        else:
+            if our_conf > base_conf + 0.15 and our_conf > 0.25:
+                prefer = True
+            elif base_conf < 0.2 and our_conf > 0.3:
+                prefer = True
+
+    facts = {
+        "p0": round(p0, 3),
+        "oc": round(our_conf, 2),
+        "bp": round(evidence.get("p", 0.5), 3),
+        "bc": round(evidence.get("c", 0.0), 2),
+        "des": desired,
+        "ba": base_action,
+        "alt": alt_action,
+        "n": n,
+        "top": top_name,
+        "rel": round(rel, 2),
+    }
+    return alt, prefer, facts

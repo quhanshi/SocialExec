@@ -1,0 +1,192 @@
+# Reusable calculations for repeated hide-and-seek.
+
+# Weak aggregate priors for relative 2-step context:
+# key = (own previous-vs-last relation, older opponent relation, newer opponent relation)
+# values = (same-as-my-last prior, different-from-my-last prior), scaled down.
+REL2_PRIOR = {
+    (0, 0, 0): (306 / 400.0, 392 / 400.0),
+    (0, 0, 1): (530 / 400.0, 486 / 400.0),
+    (0, 1, 0): (410 / 400.0, 559 / 400.0),
+    (0, 1, 1): (418 / 400.0, 310 / 400.0),
+    (1, 0, 0): (247 / 400.0, 448 / 400.0),
+    (1, 0, 1): (946 / 400.0, 398 / 400.0),
+    (1, 1, 0): (383 / 400.0, 1252 / 400.0),
+    (1, 1, 1): (409 / 400.0, 244 / 400.0),
+}
+
+
+def ranked(options, value):
+    """Return (score, option) pairs, highest first, preserving order on ties."""
+    return sorted(((value(o), o) for o in options), key=lambda pair: -pair[0])
+
+
+def seeker_opening_prior(past):
+    """Return (predicted opponent action, prior_name) for early seeker rounds.
+
+    Uses only aggregate population evidence, not game identity. With no history,
+    the weak const-1 prior is used. Otherwise, early seeker histories tended to
+    show the opponent opposing our previous action.
+    """
+    if not past:
+        return 1, "const1_prior"
+    last = past[-1]
+    pred = 1 - int(last["my_choice"])
+    return pred, "oppose_my_prior"
+
+
+def _context_key(past, kind):
+    n = len(past)
+    if kind == "opp1":
+        if n < 1:
+            return None
+        return (past[-1]["opponent_choice"],)
+    if kind == "opp2":
+        if n < 2:
+            return None
+        return (past[-2]["opponent_choice"], past[-1]["opponent_choice"])
+    if kind == "own_opp":
+        if n < 1:
+            return None
+        return (past[-1]["my_choice"], past[-1]["opponent_choice"])
+    return None
+
+
+def _rel2_key(past):
+    n = len(past)
+    if n < 2:
+        return None
+    ref = past[-1]["my_choice"]
+    own = 0 if past[-2]["my_choice"] == ref else 1
+    older = 0 if past[-2]["opponent_choice"] == ref else 1
+    newer = 0 if past[-1]["opponent_choice"] == ref else 1
+    return (own, older, newer)
+
+
+def _markov_prediction(past, kind):
+    key_now = _context_key(past, kind)
+    if key_now is None:
+        return None
+    counts = {}
+    for i in range(1, len(past)):
+        sub = past[:i]
+        key = _context_key(sub, kind)
+        if key is None:
+            continue
+        nxt = past[i]["opponent_choice"]
+        c = counts.setdefault(key, [0, 0])
+        c[nxt] += 1
+    c0, c1 = counts.get(key_now, (0, 0))
+    if c0 == c1:
+        return None
+    return 1 if c1 > c0 else 0
+
+
+def _rel2_prediction(past):
+    key = _rel2_key(past)
+    if key is None:
+        return None
+    counts = {}
+    for i in range(2, len(past)):
+        sub = past[:i]
+        k = _rel2_key(sub)
+        if k is None:
+            continue
+        ref = sub[-1]["my_choice"]
+        nxt = past[i]["opponent_choice"]
+        c = counts.setdefault(k, [0, 0])
+        if nxt == ref:
+            c[0] += 1
+        else:
+            c[1] += 1
+    same, diff = counts.get(key, [0, 0])
+    ps, pd = REL2_PRIOR.get(key, (0.0, 0.0))
+    same += ps
+    diff += pd
+    ref = past[-1]["my_choice"]
+    if same > diff:
+        return ref
+    if diff > same:
+        return 1 - ref
+    return None
+
+
+def predict_models(past):
+    """Return dict model_name -> predicted opponent next action, or omit unavailable."""
+    n = len(past)
+    preds = {"const0": 0, "const1": 1}
+    if n >= 1:
+        last = past[-1]
+        o = last["opponent_choice"]
+        m = last["my_choice"]
+        p = last["my_payoff"]
+        preds["repeat_opp"] = o
+        preds["switch_opp"] = 1 - o
+        preds["copy_my"] = m
+        preds["oppose_my"] = 1 - m
+        # Opponent won when my payoff is negative.
+        preds["wsls_opp"] = o if p < 0 else 1 - o
+        for w, name in ((3, "freq3"), (5, "freq5")):
+            recent = [h["opponent_choice"] for h in past[-w:]]
+            ones = sum(recent)
+            if ones * 2 > len(recent):
+                preds[name] = 1
+            elif ones * 2 < len(recent):
+                preds[name] = 0
+            else:
+                preds[name] = o
+    if n >= 2:
+        preds["period2"] = past[-2]["opponent_choice"]
+    if n >= 3:
+        preds["period3"] = past[-3]["opponent_choice"]
+    if n >= 4:
+        preds["period4"] = past[-4]["opponent_choice"]
+    for kind in ("opp1", "opp2", "own_opp"):
+        p = _markov_prediction(past, kind)
+        if p is not None:
+            preds["markov_" + kind] = p
+    p = _rel2_prediction(past)
+    if p is not None:
+        preds["rel2_prior"] = p
+    return preds
+
+
+def evaluate_models(history, window=12, min_samples=3):
+    """Return dict name -> (correct, total, smoothed_score) over recent window."""
+    n = len(history)
+    if n == 0:
+        return {}
+    start = max(0, n - window)
+    counts = {}
+    for i in range(start + 1, n + 1):
+        past = history[: i - 1]
+        actual = history[i - 1]["opponent_choice"]
+        preds = predict_models(past)
+        for name, pred in preds.items():
+            if pred is None:
+                continue
+            c = counts.setdefault(name, [0, 0])
+            c[1] += 1
+            if pred == actual:
+                c[0] += 1
+    result = {}
+    for name, (correct, total) in counts.items():
+        if total >= min_samples:
+            score = (correct + 1.0) / (total + 2.0)
+            result[name] = (correct, total, score)
+    return result
+
+
+def best_prediction(history, window=12, min_samples=3, threshold=0.62):
+    """Return (model_name, predicted_action, score, total) for best model, or None."""
+    evals = evaluate_models(history, window, min_samples)
+    if not evals:
+        return None
+    best_name = max(evals.keys(), key=lambda k: (evals[k][2], evals[k][1], k))
+    correct, total, score = evals[best_name]
+    if score <= threshold:
+        return None
+    preds = predict_models(history)
+    pred = preds.get(best_name)
+    if pred is None:
+        return None
+    return best_name, pred, score, total

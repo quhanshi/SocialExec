@@ -1,0 +1,173 @@
+def compare(c, moves, base, evidence):
+    import signals
+    COLORS, RANKS = signals.COLORS, signals.RANKS
+    fire = c.get("fireworks", {})
+    legal = c.get("legal_moves", [])
+    if not legal:
+        return (None, False, {"n": "no_legal"})
+    rem = signals.remaining_counts(c)
+    ph = c.get("partner_hand", []) or []
+    pe = c.get("partner_card_knowledge", []) or []
+    oe = c.get("own_card_knowledge", []) or []
+    lives = c.get("life_tokens", 3)
+    info = c.get("information_tokens", 0)
+    deck = c.get("deck_size", 0)
+    vis = {}
+    for card in ph:
+        k = (card.get("color"), card.get("rank"))
+        vis[k] = vis.get(k, 0) + 1
+    blocked = set()
+    for col in COLORS:
+        f = fire.get(col, 0)
+        if f < 5 and rem.get((col, f), 0) + vis.get((col, f), 0) <= 0:
+            blocked.add(col)
+
+    def cval(col, rank):
+        f = fire.get(col, 0)
+        if f >= 5 or rank < f or (col in blocked and rank > f):
+            return 0
+        if rank == f:
+            return 1500
+        v = 45 + (rank - f) * 2
+        if rem.get((col, rank), 0) <= 1:
+            v += 55
+        if rank == 4:
+            v += 20
+        return v
+
+    op = [signals.possible_identities(e, rem) for e in oe]
+    def scost(pairs):
+        if not pairs:
+            return 50
+        tw = ws = 0
+        for col, rank in pairs:
+            w = rem.get((col, rank), 1) or 1
+            ws += w * cval(col, rank)
+            tw += w
+        return ws / tw if tw else 50
+    costs = [scost(p) for p in op]
+    n_own = len(costs)
+    safe = set()
+    for i, e in enumerate(oe):
+        if signals.knowledge_forces_playable(e, fire):
+            safe.add(i)
+        elif op[i] and all(signals.is_playable_pair(p, fire) for p in op[i]):
+            safe.add(i)
+
+    def alldead(cols, ranks):
+        if not cols or not ranks:
+            return False
+        for cc in cols:
+            for rr in ranks:
+                f2 = fire.get(cc, 0)
+                if f2 < 5 and rr >= f2 and not (cc in blocked and rr > f2):
+                    return False
+        return True
+
+    def hint_resp(atype, val):
+        new_safe = new_dead = gain = 0
+        for i, card in enumerate(ph):
+            e = pe[i] if i < len(pe) and pe[i] else {
+                "plausible_colors": list(COLORS),
+                "plausible_ranks": list(RANKS),
+            }
+            col, rank = card.get("color"), card.get("rank")
+            f = fire.get(col, 0)
+            bp = signals.knowledge_forces_playable(e, fire)
+            ae = signals.hint_updated_entry(e, card, atype, val)
+            ap = signals.knowledge_forces_playable(ae, fire)
+            if ap and not bp:
+                new_safe += 1
+            cb, rb = signals.get_colors(e), signals.get_ranks(e)
+            ca, ra = signals.get_colors(ae), signals.get_ranks(ae)
+            bs, asz = len(cb) * len(rb), len(ca) * len(ra)
+            if asz < bs:
+                gain += bs - asz
+            if alldead(ca, ra) and not alldead(cb, rb) and not bp:
+                new_dead += 1
+        s = 1400 * new_safe + 180 * new_dead + 8 * gain
+        if new_safe == 0 and new_dead == 0 and gain == 0:
+            s -= 600
+        s -= 120 if info <= 1 else (40 if info <= 2 else 0)
+        if deck == 0:
+            s += 100 if new_safe else -400
+        elif new_safe:
+            s += 60 * new_safe
+        if lives <= 1 and new_safe:
+            s += 200
+        return s, new_safe, new_dead, gain
+
+    def ev(m):
+        at = m.get("action_type")
+        if at == "PLAY":
+            idx = m.get("card_index")
+            if not isinstance(idx, int) or idx >= len(op):
+                return -5000, {"k": "bad"}
+            p = signals.playable_probability(op[idx], fire, rem)
+            if idx in safe:
+                v = 1500 + (100 if any(r == 4 and fire.get(cl, 0) == 4 for cl, r in op[idx]) else 0)
+                if deck > 0:
+                    v += 30
+                return v, {"k": "safe", "p": round(p, 2), "i": idx}
+            th = 0.78 if lives >= 3 else (0.9 if lives == 2 else 2.0)
+            if any(fire.get(cl, 0) < 5 and r >= fire.get(cl, 0) and rem.get((cl, r), 0) <= 1 for cl, r in op[idx]):
+                th = min(0.99, th + 0.05)
+            v = 100 + (p - th) * 3000
+            if deck == 0 and lives >= 2 and p >= 0.55:
+                v += 50
+            return v, {"k": "risk", "p": round(p, 2), "i": idx}
+        if at == "DISCARD":
+            idx = m.get("card_index")
+            if not isinstance(idx, int) or idx >= len(costs):
+                return -3000, {"k": "bad"}
+            v = 80 - costs[idx] + (n_own - idx) * 1.5
+            if info <= 0:
+                v += 40
+            if deck == 0 and costs[idx] > 20:
+                v -= 80
+            return v, {"k": "disc", "c": round(costs[idx], 1), "i": idx}
+        if at in ("REVEAL_COLOR", "REVEAL_RANK"):
+            val = m.get("color") if at == "REVEAL_COLOR" else m.get("rank")
+            if at == "REVEAL_COLOR" and fire.get(val, 0) >= 5:
+                return -6000, {"k": "h_comp"}
+            if not ph:
+                return -6000, {"k": "h_empty"}
+            s, ns, nd, g = hint_resp(at, val)
+            return s, {"k": "hint", "ns": ns, "nd": nd, "g": g}
+        return -9000, {"k": "unk"}
+
+    bs, bf = ev(base)
+    ba, bas, baf = None, -10**9, None
+    for m in legal:
+        if m == base:
+            continue
+        if (m.get("action_type") == base.get("action_type") and
+            m.get("card_index") == base.get("card_index") and
+            m.get("color") == base.get("color") and
+            m.get("rank") == base.get("rank")):
+            continue
+        s, f = ev(m)
+        if s > bas:
+            bas, ba, baf = s, m, f
+    if ba is None:
+        return (None, False, {"n": "no_alt", "bs": round(bs, 1)})
+    diff = bas - bs
+    prefer = False
+    if baf.get("k") == "hint" and baf.get("ns", 0) > 0 and bf.get("k") != "safe" and bas > bs + 100:
+        prefer = True
+    if bf.get("k") == "hint" and bf.get("ns", 0) == 0 and bf.get("g", 0) == 0 and bas > bs + 200:
+        prefer = True
+    if bas > bs + 150 and bf.get("k") != "safe":
+        prefer = True
+    if bf.get("k") == "safe" and baf.get("k") != "safe":
+        prefer = False
+    if deck == 0 and bf.get("k") == "hint" and bf.get("ns", 0) == 0 and bas > bs + 50:
+        prefer = True
+    unc = "low" if abs(diff) > 300 else ("med" if abs(diff) > 100 else "high")
+    facts = {
+        "b": {"k": bf.get("k"), "s": round(bs, 1), "p": bf.get("p"), "ns": bf.get("ns"), "g": bf.get("g")},
+        "a": {"k": baf.get("k"), "s": round(bas, 1), "p": baf.get("p"), "ns": baf.get("ns"), "g": baf.get("g")},
+        "d": round(diff, 1), "pr": prefer, "u": unc, "t": info, "l": lives, "dk": deck
+    }
+    facts = {k: v for k, v in facts.items() if v is not None}
+    return (ba, prefer, facts)

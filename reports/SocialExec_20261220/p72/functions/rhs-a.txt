@@ -1,0 +1,126 @@
+def compare(c, moves, base, evidence):
+    role = c.get("role", "seeker")
+    n = len(moves)
+    base_action = base.get("action", 0)
+    alt_action = 1 - base_action
+    alt_dict = {"action": alt_action}
+
+    if n < 3:
+        return alt_dict, False, {
+            "base": base_action, "alt": alt_action, "p0": 0.5,
+            "ev_base": 0.0, "ev_alt": 0.0, "imp": 0.0, "m": 0,
+            "pat": "none", "cred": 0.0, "unc": 1.0, "keep": "few_rounds"
+        }
+
+    def ctx_my_out(ms, idx):
+        r = ms[idx-1]
+        return (r["my_choice"], 1 if r["my_payoff"] > 0 else 0)
+
+    def ctx_my_opp(ms, idx):
+        r = ms[idx-1]
+        return (r["my_choice"], r["opponent_choice"])
+
+    def ctx_my_eq(ms, idx):
+        r = ms[idx-1]
+        return (r["my_choice"], 1 if r["my_choice"] == r["opponent_choice"] else 0)
+
+    def ctx_out_opp(ms, idx):
+        r = ms[idx-1]
+        return (1 if r["my_payoff"] > 0 else 0, r["opponent_choice"])
+
+    def ctx_two_my(ms, idx):
+        if idx < 2: return None
+        return (ms[idx-1]["my_choice"], ms[idx-2]["my_choice"])
+
+    def ctx_my_prevout(ms, idx):
+        if idx < 2: return None
+        return (ms[idx-1]["my_choice"], 1 if ms[idx-2]["my_payoff"] > 0 else 0)
+
+    patterns = [
+        ("my_out", ctx_my_out), ("my_opp", ctx_my_opp), ("my_eq", ctx_my_eq),
+        ("out_opp", ctx_out_opp), ("two_my", ctx_two_my), ("my_prevout", ctx_my_prevout)
+    ]
+
+    def eval_pattern(ctx_func):
+        total_imp = 0.0
+        m = 0
+        for t in range(2, n):
+            counts = {}
+            for s in range(1, t):
+                cval = ctx_func(moves, s)
+                if cval is None: continue
+                y = 1 if moves[s]["opponent_choice"] == 0 else 0
+                arr = counts.setdefault(cval, [0, 0])
+                arr[y] += 1
+            c_cur = ctx_func(moves, t)
+            if c_cur is None:
+                p0 = 0.5
+            else:
+                arr = counts.get(c_cur, [0, 0])
+                tot = arr[0] + arr[1]
+                p0 = (arr[1] + 1.0) / (tot + 2.0)
+            y_act = 1 if moves[t]["opponent_choice"] == 0 else 0
+            total_imp += 0.25 - (p0 - y_act) ** 2
+            m += 1
+        counts = {}
+        for s in range(1, n):
+            cval = ctx_func(moves, s)
+            if cval is None: continue
+            y = 1 if moves[s]["opponent_choice"] == 0 else 0
+            arr = counts.setdefault(cval, [0, 0])
+            arr[y] += 1
+        c_next = ctx_func(moves, n)
+        if c_next is None:
+            p0_next, n_next = 0.5, 0
+        else:
+            arr = counts.get(c_next, [0, 0])
+            tot = arr[0] + arr[1]
+            p0_next = (arr[1] + 1.0) / (tot + 2.0)
+            n_next = tot
+        return total_imp, m, p0_next, n_next
+
+    best = None
+    for name, func in patterns:
+        imp, m, p0_next, n_next = eval_pattern(func)
+        if best is None or imp > best[0]:
+            best = (imp, m, p0_next, n_next, name)
+
+    imp, m, p0_next, n_next, pat_name = best
+    cred = imp / (0.25 * m) if m > 0 else 0.0
+
+    sign = 1.0 if role == "seeker" else -1.0
+    def ev(action):
+        val = sign * (2.0 * p0_next - 1.0)
+        return val if action == 0 else -val
+    base_ev = ev(base_action)
+    alt_ev = ev(alt_action)
+    diff = alt_ev - base_ev
+
+    base_conf = evidence.get("c", 0.0) if isinstance(evidence, dict) else 0.0
+    base_r = evidence.get("r", 0) if isinstance(evidence, dict) else 0
+    strong_base = (base_conf >= 0.9) or (base_r >= 4)
+
+    if strong_base:
+        min_imp, min_cred, min_diff = 0.3, 0.25, 0.5
+    else:
+        min_imp, min_cred, min_diff = 0.15, 0.15, 0.15
+
+    prefer = False
+    keep_reason = "weak"
+    if m >= 4 and imp > min_imp and cred > min_cred and n_next >= 1 and diff > min_diff:
+        prefer = True
+        keep_reason = "credible"
+    elif m < 4: keep_reason = "few_pred"
+    elif imp <= min_imp: keep_reason = "low_imp"
+    elif cred <= min_cred: keep_reason = "low_cred"
+    elif n_next < 1: keep_reason = "no_context"
+    elif diff <= min_diff: keep_reason = "ev_margin"
+
+    unc = max(0.0, min(1.0, 1.0 - cred))
+    facts = {
+        "base": base_action, "alt": alt_action,
+        "p0": round(p0_next, 3), "ev_base": round(base_ev, 3), "ev_alt": round(alt_ev, 3),
+        "imp": round(imp, 3), "m": m, "pat": pat_name, "cred": round(cred, 2),
+        "unc": round(unc, 2), "keep": keep_reason, "strong": 1 if strong_base else 0
+    }
+    return alt_dict, prefer, facts

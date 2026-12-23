@@ -1,0 +1,242 @@
+def compare(c, moves, base, evidence):
+    board = c["board"]
+    seat = c["seat"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    own_zero = int(c["own_initial_utility"])
+    incoming = c.get("incoming_offer_for_me")
+    incoming = tuple(int(v) for v in incoming) if incoming is not None else None
+    can_accept = bool(c.get("can_accept"))
+    records = signals.build_path_records(board, total)
+    cache = {}
+
+    def val(goal, h):
+        h = tuple(int(v) for v in h)
+        key = (tuple(int(v) for v in goal), h)
+        if key not in cache:
+            cache[key] = signals.value_scan(records, key[0], h, board)
+        return cache[key]
+
+    def comp(x):
+        return tuple(total[i] - x[i] for i in range(5))
+
+    def legal(x):
+        return len(x) == 5 and all(0 <= int(x[i]) <= total[i] for i in range(5))
+
+    def required(max_gain, rnd):
+        if max_gain <= 0:
+            return 0
+        b = 50 * ((max_gain + 199) // 200)
+        return max(0, b - 50 * max(0, rnd - 1))
+
+    ev = evidence if isinstance(evidence, dict) else {}
+    base = base if isinstance(base, dict) else {}
+    base_act = base.get("action")
+
+    opp_goal = ev.get("opp_goal")
+    if isinstance(opp_goal, (list, tuple)) and len(opp_goal) == 2:
+        try:
+            opp_goal = (int(opp_goal[0]), int(opp_goal[1]))
+        except Exception:
+            opp_goal = None
+    else:
+        opp_goal = None
+
+    opp_props = []
+    for m in moves:
+        if isinstance(m, dict) and m.get("player") != seat and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                try:
+                    opp_props.append(tuple(int(v) for v in p))
+                except Exception:
+                    pass
+
+    if opp_goal is None and opp_props:
+        best = None
+        for g in signals.GOALS:
+            b0 = val(g, opp_init)
+            sc = 0
+            for p in opp_props[-5:]:
+                d = val(g, p) - b0
+                sc += d if d >= 0 else 3 * d - 1000
+            if best is None or sc > best[0]:
+                best = (sc, g)
+        opp_goal = best[1] if best is not None else None
+
+    opp_base = val(opp_goal, opp_init) if opp_goal is not None else None
+    opp_round = sum(1 for m in moves if isinstance(m, dict) and m.get("player") != seat) + 1
+    opp_demand = required(val(opp_goal, total) - opp_base, opp_round) if opp_goal is not None else 0
+    own_demand = ev.get("demand")
+    if not isinstance(own_demand, int):
+        own_demand = required(val(own_goal, total) - own_zero, int(c.get("round", 1)))
+
+    ev_cred = bool(ev.get("credible", False))
+    ev_prop = None
+    if isinstance(ev.get("propose"), (list, tuple)) and len(ev["propose"]) == 5:
+        try:
+            x = tuple(int(v) for v in ev["propose"])
+            if legal(x):
+                ev_prop = x
+        except Exception:
+            ev_prop = None
+
+    def prop_eval(x):
+        own_gain = val(own_goal, x) - own_zero
+        ug = None
+        if opp_goal is not None:
+            ug = val(opp_goal, comp(x)) - opp_base
+            short = max(0, opp_demand - ug)
+            cred = short == 0
+            risk = 0 if cred else 25 + min(100, short // 2)
+        else:
+            cred = bool(ev_cred and ev_prop is not None and x == ev_prop)
+            risk = 0 if cred else 25
+        delay = 1 if cred else 4
+        return own_gain, ug, cred, own_gain - delay - risk
+
+    def eval_base():
+        if base_act == "accept" and can_accept and incoming is not None:
+            g = val(own_goal, incoming) - own_zero
+            return g, None, True, g
+        if base_act == "withdraw":
+            return 0, None, True, 0
+        if base_act == "propose":
+            try:
+                x = tuple(int(v) for v in base.get("offer", []))
+            except Exception:
+                return None
+            if legal(x) and x != own_init:
+                g, ug, cr, net = prop_eval(x)
+                return g, ug, cr, net
+        return None
+
+    base_gain, base_ug, base_cred, base_score = eval_base()
+    base_offer = None
+    if base_act == "propose":
+        try:
+            x = tuple(int(v) for v in base.get("offer", []))
+            if legal(x):
+                base_offer = x
+        except Exception:
+            pass
+
+    raw = set()
+    seeds = [total, own_init]
+    if ev_prop is not None:
+        seeds.append(ev_prop)
+    if base_offer is not None:
+        seeds.append(base_offer)
+    if incoming is not None:
+        seeds.append(incoming)
+    for h in signals.heuristic_candidates(total, own_init):
+        try:
+            seeds.append(tuple(int(v) for v in h))
+        except Exception:
+            pass
+    for m in moves[-6:]:
+        if isinstance(m, dict) and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                try:
+                    pt = tuple(int(v) for v in p)
+                    seeds.append(comp(pt) if m.get("player") != seat else pt)
+                except Exception:
+                    pass
+
+    def put(x):
+        try:
+            xt = tuple(int(v) for v in x)
+        except Exception:
+            return
+        if legal(xt):
+            raw.add(xt)
+
+    for s in seeds:
+        put(s)
+    prod = 1
+    for v in total:
+        prod *= v + 1
+    if prod <= 800:
+        for x in signals.allocations(total, prod):
+            raw.add(x)
+    else:
+        for s in list(raw):
+            for i in range(5):
+                y = list(s); y[i] = min(total[i], y[i] + 1); put(y)
+                y = list(s); y[i] = max(0, y[i] - 1); put(y)
+            for i in range(5):
+                for j in range(5):
+                    if i != j and s[i] > 0 and s[j] < total[j]:
+                        y = list(s); y[i] -= 1; y[j] += 1; put(y)
+
+    best_prop = None
+    for x in raw:
+        if x == own_init:
+            continue
+        if can_accept and incoming is not None and x == incoming:
+            continue
+        if base_act == "propose" and base_offer is not None and x == base_offer:
+            continue
+        og, ug, cr, net = prop_eval(x)
+        if og <= 0:
+            continue
+        key = (net, og, ug if ug is not None else -10**9, 1 if cr else 0)
+        if best_prop is None or key > best_prop[0]:
+            best_prop = (key, x, og, ug, cr, net)
+
+    alts = []
+    if base_act != "withdraw":
+        alts.append((0, "withdraw", 0, None, True, {"action": "withdraw"}))
+    if can_accept and incoming is not None and base_act != "accept":
+        ig = val(own_goal, incoming) - own_zero
+        alts.append((ig, "accept", ig, None, True, {"action": "accept"}))
+    if best_prop is not None:
+        _, x, og, ug, cr, net = best_prop
+        alts.append((net, "propose", og, ug, cr, {"action": "propose", "offer": [int(v) for v in x]}))
+
+    alt = None
+    alt_score = alt_gain = alt_ug = alt_cred = alt_act = None
+    for sc, act, g, ug, cr, dec in alts:
+        if alt is None or sc > alt_score:
+            alt_score, alt_act, alt_gain, alt_ug, alt_cred, alt = sc, act, g, ug, cr, dec
+
+    prefer = False
+    if alt is not None and base_score is not None:
+        if alt_act == "accept" and base_act == "propose":
+            prefer = alt_score >= base_score and alt_gain is not None and alt_gain > 0
+        elif alt_act == "propose" and base_act in ("accept", "propose"):
+            prefer = bool(alt_cred) and alt_score >= base_score + 50
+        elif alt_act == "withdraw" and base_act == "propose":
+            prefer = base_score < -5 and alt_score >= base_score + 5
+        elif alt_act == "propose" and base_act == "withdraw":
+            prefer = bool(alt_cred) and alt_score >= 10
+        elif alt_act == "accept" and base_act == "withdraw":
+            prefer = alt_score > 0
+        else:
+            prefer = alt_score >= base_score + 10
+
+    facts = {
+        "base": base_act,
+        "alt": alt_act,
+        "bnet": int(base_score) if base_score is not None else None,
+        "anet": int(alt_score) if alt_score is not None else None,
+        "bg": int(base_gain) if base_gain is not None else None,
+        "ag": int(alt_gain) if alt_gain is not None else None,
+        "bug": int(base_ug) if base_ug is not None else None,
+        "aug": int(alt_ug) if alt_ug is not None else None,
+        "bcred": bool(base_cred) if base_cred is not None else None,
+        "acred": bool(alt_cred) if alt_cred is not None else None,
+        "og": list(opp_goal) if opp_goal is not None else None,
+        "od": int(opp_demand),
+        "odm": int(own_demand),
+        "n": len(raw),
+        "unc": 0 if opp_goal is not None else 1,
+        "pref": bool(prefer),
+    }
+
+    if alt is None:
+        return None, False, facts
+    return alt, bool(prefer), facts

@@ -1,0 +1,207 @@
+@@FILE strategy.py
+# Decision rule for repeated hide-and-seek: memory-one fingerprint + expert mix.
+import random
+import signals
+
+
+def _ctx(m):
+    return (m["my_choice"], m["opponent_choice"])
+
+
+def _memory_one(moves):
+    """Recency-weighted table over previous (my, opp) -> next opp choice,
+    with a rolling backtest measuring how reliable the mapping is."""
+    n = len(moves)
+    if n < 2:
+        return 0.5, 0.0, 0.5
+    decay = 0.85
+    table = {}
+    hits = 0.0
+    total = 0.0
+    for t in range(1, n):
+        c = _ctx(moves[t - 1])
+        actual = moves[t]["opponent_choice"]
+        if c in table:
+            w0, w1 = table[c]
+            if w0 + w1 > 0.0:
+                pred = 0 if w0 >= w1 else 1
+                w = decay ** (n - 1 - t)
+                total += w
+                if pred == actual:
+                    hits += w
+        if c not in table:
+            table[c] = [0.0, 0.0]
+        table[c][0] *= decay
+        table[c][1] *= decay
+        table[c][actual] += 1.0
+    c = _ctx(moves[-1])
+    if c not in table:
+        return 0.5, 0.0, 0.5
+    w0, w1 = table[c]
+    s = w0 + w1
+    if s <= 0.0:
+        return 0.5, 0.0, 0.5
+    p0 = w0 / s
+    agree = max(p0, 1.0 - p0)
+    sample_conf = min(1.0, s / 3.0) * max(0.0, (agree - 0.5) * 2.0)
+    acc = hits / total if total > 0.0 else 0.5
+    acc_conf = max(0.0, (acc - 0.5) * 2.0)
+    conf = sample_conf * (0.35 + 0.65 * acc_conf)
+    return p0, min(1.0, conf), acc
+
+
+def advise(c, moves, memory):
+    role = c.get("role", c.get("seat", "seeker"))
+    n = len(moves)
+    p0_base, info = signals.opponent_next_zero_prob(moves)
+    p0_ctx, conf_ctx, acc_ctx = _memory_one(moves)
+
+    # Blend the expert ensemble with the memory-one fingerprint when confident.
+    if conf_ctx > 0.0:
+        mix = min(0.8, conf_ctx)
+        p0 = p0_base * (1.0 - mix) + p0_ctx * mix
+    else:
+        p0 = p0_base
+
+    # Baseline evidence confidence from best predictor accuracy and weight.
+    acc_base = info.get("acc", 0.5)
+    wsum = info.get("wsum", 0.0)
+    conf_base = max(0.0, (acc_base - 0.5) * 2.0) * min(1.0, wsum / 2.0)
+    conf = max(conf_ctx, conf_base)
+
+    # Weak recent memory-one backtest signals a possible regime change.
+    if conf_ctx > 0.0 and acc_ctx < 0.5:
+        conf *= max(0.4, 2.0 * acc_ctx)
+
+    target = p0 if role == "seeker" else 1.0 - p0
+    strength = 0.4 + 0.6 * conf
+    q0 = 0.5 + (target - 0.5) * strength
+    lo = 0.06 if conf >= 0.65 else 0.10
+    q0 = min(1.0 - lo, max(lo, q0))
+
+    action = 0 if random.random() < q0 else 1
+    evidence = {
+        "p0": round(p0, 3),
+        "q0": round(q0, 3),
+        "c": round(conf, 2),
+        "mc": round(conf_ctx, 2),
+        "a": round(acc_ctx, 2),
+        "n": n,
+    }
+    return {"action": action}, evidence
+
+@@FILE checks.py
+import json
+import random
+import signals
+import strategy
+
+
+def make_hist(pairs, role="seeker"):
+    h = []
+    for i, (m, o) in enumerate(pairs):
+        if role == "seeker":
+            pay = 1 if m == o else -1
+        else:
+            pay = -1 if m == o else 1
+        h.append({"round": i + 1, "my_choice": m,
+                  "opponent_choice": o, "my_payoff": pay})
+    return h
+
+
+def ctx(role, h):
+    return {"role": role, "seat": role, "round_no": len(h) + 1,
+            "max_rounds": 50, "cumulative_payoff": 0, "round_history": h}
+
+
+# Constant opponent that always plays 0: seeker should strongly favour 0.
+pairs = [(i % 2, 0) for i in range(12)]
+h = make_hist(pairs, "seeker")
+random.seed(1)
+move, ev_const = strategy.advise(ctx("seeker", h), h, {})
+assert move in ({"action": 0}, {"action": 1})
+assert ev_const["q0"] > 0.7
+assert ev_const["mc"] > 0.5
+assert len(json.dumps(ev_const, separators=(",", ":"))) < 300
+
+random.seed(1)
+move_h, ev_h = strategy.advise(ctx("hider", h), h, {})
+assert ev_h["q0"] < 0.3
+
+random.seed(0)
+move0, ev0 = strategy.advise(ctx("seeker", []), [], {})
+assert move0 in ({"action": 0}, {"action": 1})
+assert abs(ev0["q0"] - 0.5) < 0.1
+assert ev0["c"] == 0.0
+
+# Chaotic/blocky opponent gives mixed context responses -> low fingerprint conf.
+pairs_rand = [(0, (i // 2) % 2) for i in range(20)]
+hr = make_hist(pairs_rand, "seeker")
+_, ev_rand = strategy.advise(ctx("seeker", hr), hr, {})
+assert ev_rand["mc"] < 0.35
+assert ev_const["mc"] > ev_rand["mc"]
+
+# Arbitrary memory-one mapping: all contexts -> 1 except (1,1) -> 0.
+mapping = {(0, 0): 1, (0, 1): 1, (1, 0): 1, (1, 1): 0}
+pairs_map = []
+o = 0
+for t in range(14):
+    m = t % 2
+    if t > 0:
+        o = mapping[pairs_map[-1]]
+    pairs_map.append((m, o))
+hm = make_hist(pairs_map, "seeker")
+expected_next = mapping[pairs_map[-1]]
+random.seed(3)
+_, ev_map = strategy.advise(ctx("seeker", hm), hm, {})
+if expected_next == 0:
+    assert ev_map["q0"] > 0.6
+else:
+    assert ev_map["q0"] < 0.4
+
+# Regime change: 10 rounds of 0, then 10 rounds of 1 -> adapt toward 1.
+pairs_switch = [(i % 2, 0) for i in range(10)] + [(i % 2, 1) for i in range(10)]
+hs = make_hist(pairs_switch, "hider")
+random.seed(4)
+_, ev_sw = strategy.advise(ctx("hider", hs), hs, {})
+# Opponent now plays 1; hider should favour 0 (mismatch), so q0 is high.
+assert ev_sw["q0"] > 0.55
+
+# End-to-end: opponent counters our previous action; seeker should exploit.
+def simulate_counter(role="seeker", rounds=40):
+    random.seed(42)
+    hist = []
+    our_last = None
+    for t in range(rounds):
+        mv, ev = strategy.advise(ctx(role, hist), hist, {})
+        a = mv["action"]
+        o = 0 if t == 0 else 1 - our_last
+        our_last = a
+        pay = (1 if a == o else -1) if role == "seeker" else (-1 if a == o else 1)
+        hist.append({"round": t + 1, "my_choice": a,
+                     "opponent_choice": o, "my_payoff": pay})
+    return sum(x["my_payoff"] for x in hist)
+
+
+assert simulate_counter("seeker", 40) > 10
+
+# Random histories remain safe for both seats and evidence stays compact.
+for seed in range(5):
+    random.seed(seed)
+    hist = []
+    for t in range(8):
+        m = random.randint(0, 1)
+        o = random.randint(0, 1)
+        pay = 1 if m == o else -1
+        hist.append({"round": t + 1, "my_choice": m,
+                     "opponent_choice": o, "my_payoff": pay})
+    for role in ("seeker", "hider"):
+        mv, ev = strategy.advise(ctx(role, hist), hist, {})
+        assert mv in ({"action": 0}, {"action": 1})
+        assert 0.0 <= ev["q0"] <= 1.0
+        assert 0.0 <= ev["c"] <= 1.0
+        assert len(json.dumps(ev, separators=(",", ":"))) < 300
+
+@@FILE GUIDE.md
+The advisor learns a recency-weighted fingerprint mapping each previous joint action `(my_choice, opponent_choice)` to the opponent's next choice, so arbitrary memory-one rules (repeat, alternate, win-stay, counter-me, etc.) are exploited quickly. A rolling backtest of that mapping sets its confidence; weak recent accuracy damps it for fast regime-change adaptation. This estimate is blended with the existing `signals` expert ensemble, and play is mixed with a floor so our own actions never become too predictable. Works identically for seeker and hider. Risk: a non-memory-one or very noisy opponent leaves us near uniform, which is acceptable.
+@@END

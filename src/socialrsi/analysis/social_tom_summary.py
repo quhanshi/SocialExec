@@ -237,6 +237,9 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
         if arm == "frozen_policy" and (not task.get("program_sha256") or
                                        task["program_sha256"] != manifest.get("frozen_program_sha256")):
             raise BatchValidationError(f"Missing or mixed frozen policy for {key}")
+        expected = manifest.get("initial_workspace_sha256") if arm == "socialexec" else None
+        if task.get("initial_workspace_sha256") != expected:
+            raise BatchValidationError(f"Missing or mixed initial workspace for {key}")
         seen.add((pair_key, arm))
         first = groups.setdefault(pair_key, task)
         for field in _PAIRED_FIELDS:
@@ -255,6 +258,8 @@ def _validate_manifest_and_tasks(manifest: dict[str, Any], valid_rows: dict[str,
             raise BatchValidationError(f"Invalid model-free episode accounting for {key}")
         if row.get("program_sha256") != task.get("program_sha256"):
             raise BatchValidationError(f"Frozen policy differs from episode for {key}")
+        if row.get("initial_workspace_sha256") != task.get("initial_workspace_sha256"):
+            raise BatchValidationError(f"Initial workspace differs from episode for {key}")
         for field in (*_PAIRED_FIELDS, "record_key", "pair_key", "smoke_probe_bash", "arm", "arm_alias"):
             if field not in task or field not in row or row[field] != task[field]:
                 raise BatchValidationError(
@@ -442,6 +447,9 @@ def _summarize_snapshot(
                 for turn in candidate["turns"]
             ):
                 raise ValueError("Trace uses a different frozen program")
+            if any(turn.get("audit", {}).get("initial_workspace_sha256") != r.get("initial_workspace_sha256")
+                   for turn in candidate["turns"]):
+                raise ValueError("Trace uses a different initial workspace")
             bench = r["benchmark"]
             term = f"{bench}_terminal"
             if not events or events[-1]["kind"] != term or sum(e["kind"] == term for e in events) != 1:

@@ -1,0 +1,7 @@
+# Decision guide
+
+`advise` returns a native move dict plus compact evidence. It computes a Pareto frontier of chip-cost vectors per board cell (BFS from the start), so utility of any holding is evaluated cheaply as `50*sum(holding) + max over reachable cells of (distance_reward - 50*steps)`. It infers the opponent's likely goal from their past proposals and proposes an allocation that leaves both players enough gain per a concession schedule (start ~50% of max gain, fall 10% per round). It accepts an incoming offer when its gain meets the current demand; otherwise it proposes or withdraws.
+
+Assumptions: utility is linear as described; the opponent's proposals reveal their goal approximately; large pools use random sampling of allocations.
+
+Failure modes: misleading opponent proposals can misidentify their goal; BFS/frontier caps approximate very large chip spaces; a very short action horizon can favor earlier acceptance or withdrawal.

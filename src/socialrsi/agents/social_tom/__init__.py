@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from socialrsi.workspace.initial import InitialWorkspace
+
 from socialrsi.agents.social_tom.cac_hanabi import CACHanabiAgent
 from socialrsi.agents.social_tom.hypothetical_minds import HypotheticalMindsAgent
 from socialrsi.agents.social_tom.methods import (
@@ -56,9 +58,12 @@ def build_social_tom_agent(
     review_options: ReviewOptions | None = None,
     actor_seed: int = 0,
     program: FrozenProgram | None = None,
+    initial_workspace: InitialWorkspace | None = None,
 ) -> Any:
     """Instantiate an episode-scoped evaluated-seat agent for the requested method."""
     resolved = resolve_method_id(method_id, benchmark=benchmark)
+    if initial_workspace is not None and (resolved != METHOD_SOCIALEXEC or control_revision is not None):
+        raise ValueError("An initial workspace requires standard SocialExec without a control revision")
     if control_revision in (16, 17, 18):
         allowed = (METHOD_SOCIALEXEC, METHOD_SOCIALEXEC_DOMAIN) if control_revision == 16 else (METHOD_SOCIALEXEC_DOMAIN,)
         if (resolved not in allowed
@@ -87,7 +92,7 @@ def build_social_tom_agent(
     if resolved == METHOD_HYPOTHETICAL_MINDS:
         return HypotheticalMindsAgent(**common)
     if resolved in WORKSPACE_METHODS or resolved == METHOD_DOMAIN_TOOLS:
-        return SocialExecWorkspaceAgent(
+        agent = SocialExecWorkspaceAgent(
             method_id=resolved,
             episode_key=episode_key,
             seat_name=seat_name,
@@ -98,6 +103,9 @@ def build_social_tom_agent(
             control_revision=control_revision,
             benchmark=benchmark,
         )
+        if initial_workspace is not None:
+            agent.workspace.install_initial(initial_workspace, benchmark)
+        return agent
     if resolved == METHOD_CAC_HANABI:
         return CACHanabiAgent(**common)
     raise ValueError(f"Unsupported method_id {resolved!r}")

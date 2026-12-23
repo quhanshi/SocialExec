@@ -1,0 +1,14 @@
+def revise(c, moves, base, evidence):
+    if c.get("role") != "hider" or evidence.get("top") != "none":
+        return None
+    if len(moves) < 3:
+        return None
+
+    opp = [m.get("opponent_choice") for m in moves[-3:]]
+    if opp[0] == opp[1] or opp[1] == opp[2] or opp[0] != opp[2]:
+        return None
+
+    action = opp[-1]  # hider opposes the alternating forecast
+    if base.get("action") == action:
+        return None
+    return {"action": action}

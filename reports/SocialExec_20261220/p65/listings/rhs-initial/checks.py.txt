@@ -1,0 +1,44 @@
+# Deterministic synthetic checks for signals and strategy.
+import json
+import random
+import signals
+import strategy
+
+assert signals.ranked([1, 2], float)[0][1] == 2
+
+# Constant opponent 0 should become predictable.
+moves_const = [
+    {"round": i + 1, "my_choice": i % 2, "opponent_choice": 0, "my_payoff": 0}
+    for i in range(12)
+]
+p0, info = signals.opponent_next_zero_prob(moves_const)
+assert p0 > 0.6
+assert info["wsum"] > 0
+
+# Alternating opponent: last was 1, so next should lean toward 0.
+moves_alt = [
+    {"round": i + 1, "my_choice": 0, "opponent_choice": i % 2, "my_payoff": 0}
+    for i in range(12)
+]
+p0_alt, _ = signals.opponent_next_zero_prob(moves_alt)
+assert p0_alt > 0.5
+
+# No history means no bias.
+p0_empty, _ = signals.opponent_next_zero_prob([])
+assert p0_empty == 0.5
+
+# Strategy returns a legal action and small evidence for both roles.
+random.seed(0)
+for role in ("seeker", "hider"):
+    c = {
+        "role": role,
+        "seat": role,
+        "round_no": 1,
+        "max_rounds": 50,
+        "cumulative_payoff": 0,
+        "round_history": [],
+    }
+    move, evidence = strategy.advise(c, [], {})
+    assert move in ({"action": 0}, {"action": 1})
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) < 320

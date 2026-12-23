@@ -1,0 +1,299 @@
+@@FILE strategy.py
+import signals
+
+
+def _exact(entry):
+    cols = signals.get_colors(entry)
+    ranks = signals.get_ranks(entry)
+    if len(cols) == 1 and len(ranks) == 1:
+        return (cols[0], ranks[0])
+    return None
+
+
+def _dist(entry, rem):
+    ex = _exact(entry)
+    if ex:
+        return [(ex, 1)]
+    pairs = signals.possible_identities(entry, rem)
+    return [(p, max(1, int(rem.get(p, 0)))) for p in pairs]
+
+
+def _global_counts(c, base):
+    g = dict(base)
+    for card in c.get("partner_hand", []):
+        key = (card.get("color"), card.get("rank"))
+        if key in g:
+            g[key] += 1
+        else:
+            g[key] = 1
+    return g
+
+
+def _limits(g, fire):
+    out = {}
+    for col in signals.COLORS:
+        f = int(fire.get(col, 0))
+        lim = 5
+        for rank in range(min(f, 5), 5):
+            if g.get((col, rank), 0) <= 0:
+                lim = rank
+                break
+        out[col] = lim
+    return out
+
+
+def _play_p(entry, base, known, fire):
+    ex = _exact(entry)
+    if ex:
+        return 1.0 if signals.is_playable_pair(ex, fire) else 0.0
+    rem = dict(base)
+    for pair in known:
+        if rem.get(pair, 0) > 0:
+            rem[pair] -= 1
+    dist = _dist(entry, rem)
+    total = sum(w for _, w in dist)
+    good = sum(w for pair, w in dist if signals.is_playable_pair(pair, fire))
+    return good / total if total else 0.0
+
+
+def _loss(entry, base, global_counts, fire, limits, known):
+    ex = _exact(entry)
+    if ex:
+        dist = [(ex, 1)]
+    else:
+        rem = dict(base)
+        for pair in known:
+            if rem.get(pair, 0) > 0:
+                rem[pair] -= 1
+        dist = _dist(entry, rem)
+    total = 0.0
+    weight = 0
+    for (col, rank), w in dist:
+        f = int(fire.get(col, 0))
+        lim = limits.get(col, 5)
+        weight += w
+        if f >= 5 or rank < f or rank >= lim:
+            continue
+        val = 120.0 if rank == f else max(8.0, 40.0 - 6.0 * (rank - f))
+        other = global_counts.get((col, rank), 0) - 1
+        if other <= 0:
+            val += 240.0 * (5 - rank)
+        elif other == 1:
+            val += 30.0 * (5 - rank)
+        total += w * val
+    return total / weight if weight else 0.0
+
+
+def _hint_score(c, atype, value, fire, global_counts, limits, tokens):
+    partner_hand = c.get("partner_hand", [])
+    entries = c.get("partner_card_knowledge", [])
+    new_forced = 0
+    new_likely = 0
+    future = 0
+    shrink_total = 0
+    danger = 0.0
+    for i, card in enumerate(partner_hand):
+        entry = entries[i] if i < len(entries) else {
+            "color": None, "rank": None,
+            "plausible_colors": list(signals.COLORS),
+            "plausible_ranks": list(signals.RANKS),
+        }
+        after = signals.hint_updated_entry(entry, card, atype, value)
+        shrink = max(0, len(signals.get_colors(entry)) - len(signals.get_colors(after)))
+        shrink += max(0, len(signals.get_ranks(entry)) - len(signals.get_ranks(after)))
+        shrink_total += shrink
+        actual_play = signals.actual_playable(card, fire)
+        before_forced = actual_play and signals.knowledge_forces_playable(entry, fire)
+        after_forced = actual_play and signals.knowledge_forces_playable(after, fire)
+        p_before = signals.play_probability(entry, fire, global_counts)
+        p_after = signals.play_probability(after, fire, global_counts)
+        if after_forced and not before_forced:
+            new_forced += 1
+        elif actual_play and shrink and p_after > p_before and p_after >= 0.5:
+            new_likely += 1
+        if (not actual_play) and shrink and p_after > p_before + 0.05 and p_after >= 0.35:
+            danger += p_after - p_before
+        col = card.get("color")
+        rank = card.get("rank")
+        f = int(fire.get(col, 0))
+        if f < 5 and rank > f and rank < limits.get(col, 5) and shrink:
+            future += 1
+    if new_forced:
+        return 1400 + 360 * new_forced + 80 * new_likely + 12 * shrink_total + 18 * future - 60 * danger
+    if new_likely:
+        score = 420 + 120 * new_likely + 10 * shrink_total - 120 * danger
+        if tokens <= 1:
+            score -= 350
+        elif tokens == 2:
+            score -= 60
+        return score
+    if tokens >= 4 and future > 0 and shrink_total >= 2:
+        return 90 + 12 * future + shrink_total - 100 * danger
+    if tokens >= 6 and shrink_total >= 3:
+        return 25 + shrink_total - 100 * danger
+    score = -160 + 2 * shrink_total - 120 * danger
+    if tokens <= 1:
+        score -= 60
+    return score
+
+
+def advise(c, moves, memory):
+    fire = c.get("fireworks", {})
+    legal = c.get("legal_moves", [])
+    own = c.get("own_card_knowledge", [])
+    base = signals.remaining_counts(c)
+    global_counts = _global_counts(c, base)
+    limits = _limits(global_counts, fire)
+    known = [p for p in (_exact(e) for e in own) if p]
+    tokens = int(c.get("information_tokens", 0))
+    lives = int(c.get("life_tokens", 3))
+    deck = int(c.get("deck_size", 0))
+
+    best = None
+    best_score = -10**18
+    best_type = ""
+    note = 0
+    for move in legal:
+        atype = move.get("action_type")
+        score = -9999.0
+        note = 0
+        if atype == "PLAY":
+            idx = move.get("card_index")
+            entry = own[idx] if isinstance(idx, int) and 0 <= idx < len(own) else {}
+            p = _play_p(entry, base, known, fire)
+            if p >= 0.999:
+                score = 5000 + 100 * p
+            else:
+                penalty = 30000 if lives <= 1 else (4000 if lives == 2 else 1200)
+                if deck <= 0 and lives > 1:
+                    penalty *= 0.75
+                score = 420 * p - (1 - p) * penalty
+            note = int(round(100 * p))
+        elif atype == "DISCARD":
+            idx = move.get("card_index")
+            entry = own[idx] if isinstance(idx, int) and 0 <= idx < len(own) else {}
+            cost = _loss(entry, base, global_counts, fire, limits, known)
+            bonus = 20 if tokens <= 2 else (8 if tokens <= 4 else 0)
+            score = 35 - cost + bonus
+            note = int(cost)
+        elif atype in ("REVEAL_COLOR", "REVEAL_RANK"):
+            value = move.get("color") if atype == "REVEAL_COLOR" else move.get("rank")
+            score = _hint_score(c, atype, value, fire, global_counts, limits, tokens)
+        if score > best_score:
+            best_score = score
+            best = move
+            best_type = str(atype)
+
+    if best is None:
+        best = legal[0] if legal else {"action_type": "DISCARD", "card_index": 0}
+    memory["last"] = best_type
+    evidence = {
+        "rule": "safe_play>forced_hint>likely_hint>discard>risk",
+        "chosen": best_type,
+        "score": int(best_score),
+        "note": note,
+        "tok": tokens,
+        "life": lives,
+    }
+    return best, evidence
+@@FILE checks.py
+import signals
+import strategy
+
+
+def ent(color=None, rank=None, colors=None, ranks=None):
+    return {
+        "color": color,
+        "rank": rank,
+        "plausible_colors": list(colors) if colors else ([color] if color else list(signals.COLORS)),
+        "plausible_ranks": list(ranks) if ranks else ([rank] if rank is not None else list(signals.RANKS)),
+    }
+
+
+def base_c():
+    return {
+        "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+        "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+        "fireworks": {"R": 0, "Y": 0, "G": 0, "W": 0, "B": 0},
+        "discard_pile": [], "partner_hand": [],
+        "own_card_knowledge": [], "partner_card_knowledge": [],
+        "legal_moves": [],
+    }
+
+
+# Safe own play beats hint and discard.
+c = base_c()
+c["fireworks"]["R"] = 1
+c["own_card_knowledge"] = [ent("R", 1), ent()]
+c["partner_hand"] = [{"color": "Y", "rank": 1}]
+c["partner_card_knowledge"] = [ent()]
+c["legal_moves"] = [
+    {"action_type": "PLAY", "card_index": 0},
+    {"action_type": "PLAY", "card_index": 1},
+    {"action_type": "DISCARD", "card_index": 1},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move, ev = strategy.advise(c, [], {})
+assert move == c["legal_moves"][0]
+assert isinstance(ev, dict)
+
+
+# A hint that makes partner's card provably playable beats a discard.
+c = base_c()
+c["own_card_knowledge"] = [ent()]
+c["partner_hand"] = [{"color": "R", "rank": 0}]
+c["partner_card_knowledge"] = [ent("R", None, ranks=signals.RANKS)]
+c["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 0, "target_offset": 1},
+]
+move, _ = strategy.advise(c, [], {})
+assert move["action_type"] == "REVEAL_RANK" and move["rank"] == 0
+
+
+# Avoid discarding the last copy of a needed low-rank future card.
+c = base_c()
+c["fireworks"]["B"] = 1
+c["discard_pile"] = [{"color": "R", "rank": 1}]
+c["own_card_knowledge"] = [ent("R", 1), ent("B", 0)]
+c["information_tokens"] = 0
+c["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "DISCARD", "card_index": 1},
+]
+move, _ = strategy.advise(c, [], {})
+assert move["action_type"] == "DISCARD" and move["card_index"] == 1
+
+
+# A rank blocked by all copies being discarded makes higher cards worthless.
+c = base_c()
+c["discard_pile"] = [{"color": "R", "rank": 0}] * 3
+c["own_card_knowledge"] = [ent("R", 3), ent("Y", 1)]
+c["information_tokens"] = 0
+c["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "DISCARD", "card_index": 1},
+]
+move, _ = strategy.advise(c, [], {})
+assert move["action_type"] == "DISCARD" and move["card_index"] == 0
+
+
+# The last clue token is not spent on a non-playable future card.
+c = base_c()
+c["fireworks"]["B"] = 1
+c["information_tokens"] = 1
+c["own_card_knowledge"] = [ent("B", 0)]
+c["partner_hand"] = [{"color": "R", "rank": 1}]
+c["partner_card_knowledge"] = [ent()]
+c["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move, _ = strategy.advise(c, [], {})
+assert move["action_type"] == "DISCARD"
+
+print("checks ok")
+@@FILE GUIDE.md
+# Decision guide
+
+The strategy favors provably playable own cards, then hints that make a partner card provably playable, then useful narrowing hints, then discards. It estimates own-card play probability from remaining multiplicities after subtracting known own cards. Discard cost accounts for blocked ranks, public discards, multiplicity, and especially losing the last copy of a needed low rank. Uncertain plays use a life-dependent penalty, with higher thresholds at one life and adjusted endgame risk. Hints use partner knowledge and negative exclusions, never assuming an unspoken convention. Main risks are imperfect independence assumptions among unknown own slots and conservative play when partner inference is uncertain.

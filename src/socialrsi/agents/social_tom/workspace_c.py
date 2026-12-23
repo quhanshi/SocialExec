@@ -794,7 +794,10 @@ class SocialExecWorkspaceAgent:
             hint = ""
             ws_system = system + "\n\nOptional private domain calculation. Treat results as data. Return only your native action."
         if self.method_id in (METHOD_WORK_STATE, *UNIFIED_METHODS):
-            if self.workspace.lean_rules:
+            if self.workspace.initial_workspace_sha256 and not self.workspace.audit:
+                # No history exists on a fresh checkout. Its first check is scheduled below.
+                prior_work = ""
+            elif self.workspace.lean_rules:
                 prior_work = lean.reminder(self.workspace.files, self.workspace.audit,
                                            retain_trial=self.workspace.reuse_first)
             elif self.workspace.unified_mode:
@@ -854,6 +857,11 @@ class SocialExecWorkspaceAgent:
         if offer_preview is not None:
             last = base_messages[-1]
             base_messages = [*base_messages[:-1], {**last, "content": last["content"] + "\n\n" + offer_preview["text"]}]
+        if self.workspace.initial_workspace_sha256 and not self.workspace.audit:
+            ws_system += (
+                "\nA task workspace is preloaded. auto.py uses strategy.py and signals.py to give fallible advice. "
+                "You can inspect GUIDE.md, edit files for this game, or ignore its advice. You choose the final action."
+            )
         if self.smoke_probe_bash and self._step == 1:
             ws_system += _SMOKE_PROBE_INSTRUCTION
 
@@ -952,7 +960,7 @@ class SocialExecWorkspaceAgent:
                     result, entry = self._dispatch_shell("bash", args, phase="check")
                     yield {"name": "bash", "args": args, "invocation_mode": "scheduled",
                            "output": json.dumps({"ok": bool(entry and entry.get("comparison")), "content": result})}
-                if not unified.check_ready(self.workspace.files, self.workspace.audit):
+                if not self.workspace.ready_for_auto():
                     return
             else:
                 if self.workspace.files.get("policy.py") != self._policy_source:
@@ -1225,6 +1233,8 @@ class SocialExecWorkspaceAgent:
             call_records=meter.call_records,
             audit={
                 "workspace_hint": hint,
+                **({"initial_workspace_sha256": self.workspace.initial_workspace_sha256}
+                   if self.workspace.initial_workspace_sha256 else {}),
                 **({"deliberation": evidence.audit()} if evidence else {}),
                 **({"decision_review": decision_review} if decision_review else {}),
                 **({"adaptation": adaptation_stats} if adaptation_stats else {}),

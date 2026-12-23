@@ -1,0 +1,367 @@
+@@FILE strategy.py
+import signals
+
+DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+
+def _required_gain(max_gain, round_no):
+    if max_gain <= 0:
+        return 0
+    base = 50 * ((max_gain + 199) // 200)
+    return max(0, base - 50 * max(0, round_no - 1))
+
+
+def _complement(total, holding):
+    return tuple(total[i] - holding[i] for i in range(5))
+
+
+def _path_reqs(board, goal, max_extra=2, limit=12, include_prefix=False):
+    start = (2, 2)
+    gr = (int(goal[0]), int(goal[1]))
+    d0 = abs(start[0] - gr[0]) + abs(start[1] - gr[1])
+    zero = (0, 0, 0, 0, 0)
+    if d0 == 0:
+        return ([zero], [zero]) if include_prefix else [zero]
+    max_len = min(8, d0 + max_extra)
+    goal_set = set()
+    all_set = set()
+
+    def dfs(r, c, visited, req, depth):
+        if include_prefix:
+            all_set.add(req)
+        if (r, c) == gr:
+            goal_set.add(req)
+            return
+        if depth >= max_len:
+            return
+        if depth + abs(r - gr[0]) + abs(c - gr[1]) > max_len:
+            return
+        for dr, dc in DIRS:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < 5 and 0 <= nc < 5 and (nr, nc) not in visited:
+                col = int(board[nr][nc])
+                lst = list(req)
+                lst[col] += 1
+                visited.add((nr, nc))
+                dfs(nr, nc, visited, tuple(lst), depth + 1)
+                visited.remove((nr, nc))
+
+    dfs(start[0], start[1], {start}, zero, 0)
+    gres = sorted(goal_set, key=lambda x: (sum(x), x))[:limit]
+    if include_prefix:
+        ares = sorted(all_set, key=lambda x: (sum(x), x))[:max(limit, 20)]
+        return gres, ares
+    return gres
+
+
+def advise(c, moves, memory):
+    board = c["board"]
+    seat = c["seat"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = (int(c["own_goal"][0]), int(c["own_goal"][1]))
+    own_zero = int(c["own_initial_utility"])
+    own_round = int(c["round"])
+
+    records = signals.build_path_records(board, total)
+    own_cache = {}
+    opp_cache = {}
+
+    def own_val(h):
+        h = tuple(int(v) for v in h)
+        if h not in own_cache:
+            own_cache[h] = signals.value_scan(records, own_goal, h, board)
+        return own_cache[h]
+
+    def opp_val(g, h):
+        h = tuple(int(v) for v in h)
+        key = (g, h)
+        if key not in opp_cache:
+            opp_cache[key] = signals.value_scan(records, g, h, board)
+        return opp_cache[key]
+
+    incoming = c.get("incoming_offer_for_me")
+    incoming = tuple(int(v) for v in incoming) if incoming is not None else None
+    can_accept = bool(c.get("can_accept"))
+
+    opp_props = []
+    for m in moves:
+        if m.get("player") != seat and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                p = tuple(int(v) for v in p)
+                if all(0 <= p[i] <= total[i] for i in range(5)):
+                    opp_props.append(p)
+    if incoming is not None:
+        pcur = _complement(total, incoming)
+        if all(0 <= pcur[i] <= total[i] for i in range(5)):
+            opp_props.append(pcur)
+    opp_props = opp_props[-6:]
+
+    own_offers_all = []
+    rejected = []
+    for idx, m in enumerate(moves):
+        if m.get("player") == seat and m.get("action") == "propose":
+            o = m.get("offer_for_actor")
+            if isinstance(o, (list, tuple)) and len(o) == 5:
+                o = tuple(int(v) for v in o)
+                if all(0 <= o[i] <= total[i] for i in range(5)):
+                    own_offers_all.append(o)
+                    if idx < len(moves) - 1 or can_accept:
+                        rejected.append(o)
+    rejected = rejected[-6:]
+    previous_own_offers = set(own_offers_all)
+
+    scores = {}
+    for g in signals.GOALS:
+        base = opp_val(g, opp_init)
+        sc = 0
+        for k, p in enumerate(opp_props):
+            w = 2 if k == len(opp_props) - 1 else 1
+            gain = opp_val(g, p) - base
+            sc += w * (gain if gain >= 0 else 4 * gain - 5000)
+        for o in rejected:
+            y = _complement(total, o)
+            gain = opp_val(g, y) - base
+            if gain > 50:
+                sc -= 2 * (gain - 50)
+        scores[g] = sc
+
+    if not opp_props:
+        plausible = [(g, 1) for g in signals.GOALS]
+        no_infer = True
+    else:
+        ranked = sorted(((scores[g], g) for g in signals.GOALS), reverse=True)
+        top = ranked[0][0]
+        plausible = []
+        for sc, g in ranked:
+            if sc >= top - 250 and len(plausible) < 4:
+                plausible.append((g, 1))
+            elif len(plausible) >= 4:
+                break
+        no_infer = False
+
+    opp_round = sum(1 for m in moves if m.get("player") != seat) + (1 if incoming is not None else 0)
+    base_map = {}
+    demand_map = {}
+    for g, _ in plausible:
+        base = opp_val(g, opp_init)
+        base_map[g] = base
+        max_gain = opp_val(g, total) - base
+        demand_map[g] = _required_gain(max_gain, opp_round)
+
+    candidates = set()
+
+    def add(x):
+        if x is None:
+            return
+        x = tuple(int(v) for v in x)
+        if len(x) == 5 and all(0 <= x[i] <= total[i] for i in range(5)):
+            candidates.add(x)
+
+    add(own_init)
+    add(total)
+    for x in signals.heuristic_candidates(total, own_init):
+        add(x)
+    for p in opp_props:
+        add(_complement(total, p))
+
+    own_goal_reqs, own_all_reqs = _path_reqs(board, own_goal, max_extra=2, limit=8, include_prefix=True)
+    for r in own_all_reqs:
+        add(r)
+        if all(r[i] <= total[i] for i in range(5)):
+            rem = tuple(total[i] - r[i] for i in range(5))
+            add(tuple(r[i] + rem[i] // 2 for i in range(5)))
+    for r in own_goal_reqs:
+        if all(r[i] <= total[i] for i in range(5)):
+            add(r)
+            for i in range(5):
+                if r[i] < total[i]:
+                    x = list(r)
+                    x[i] += 1
+                    add(tuple(x))
+
+    if not no_infer:
+        for g, _ in plausible:
+            opp_reqs = _path_reqs(board, g, max_extra=1, limit=6)
+            for s in opp_reqs:
+                if not all(s[i] <= total[i] for i in range(5)):
+                    continue
+                x0 = _complement(total, s)
+                add(x0)
+                for i in range(5):
+                    if s[i] < total[i]:
+                        x = list(x0)
+                        x[i] -= 1
+                        if x[i] >= 0:
+                            add(tuple(x))
+                for r in own_goal_reqs:
+                    if all(r[i] + s[i] <= total[i] for i in range(5)):
+                        surplus = tuple(total[i] - r[i] - s[i] for i in range(5))
+                        add(r)
+                        add(tuple(r[i] + surplus[i] // 2 for i in range(5)))
+
+    cred_items = []
+    fallback_items = []
+    for x in candidates:
+        if x == own_init or x in previous_own_offers:
+            continue
+        og = own_val(x) - own_zero
+        if og <= 0:
+            continue
+        y = _complement(total, x)
+        if no_infer:
+            count = 0
+            gain_sum = 0
+            for g, _ in plausible:
+                gain = opp_val(g, y) - base_map[g]
+                gain_sum += gain
+                if gain >= demand_map[g]:
+                    count += 1
+            item = (og, count, gain_sum, x)
+            thresh = max(2, len(plausible) // 5)
+            if count >= thresh:
+                cred_items.append(item)
+            if count >= 1:
+                fallback_items.append(item)
+        else:
+            gains = []
+            dems = []
+            for g, _ in plausible:
+                gains.append(opp_val(g, y) - base_map[g])
+                dems.append(demand_map[g])
+            top_gain = gains[0]
+            top_dem = dems[0]
+            avg_gain = sum(gains) / len(gains)
+            avg_dem = sum(dems) / len(dems)
+            min_gain = min(gains)
+            slack = avg_gain - avg_dem
+            credible = (top_gain >= top_dem) and (slack >= 0) and (min_gain >= -50 or slack >= 100)
+            item = (og, slack, min_gain, avg_gain, x)
+            if credible:
+                cred_items.append(item)
+            if slack >= -100 and min_gain >= -150:
+                fallback_items.append(item)
+
+    chosen = None
+    chosen_cred = False
+    chosen_gain = 0
+    if cred_items:
+        max_og = max(it[0] for it in cred_items)
+        near = [it for it in cred_items if it[0] >= max_og - 50]
+        if no_infer:
+            chosen = max(near, key=lambda it: (it[1], it[0], it[2]))
+        else:
+            chosen = max(near, key=lambda it: (it[1], it[0], it[3]))
+        chosen_cred = True
+        chosen_gain = chosen[0]
+    elif fallback_items and not previous_own_offers:
+        max_og = max(it[0] for it in fallback_items)
+        near = [it for it in fallback_items if it[0] >= max_og - 50]
+        if no_infer:
+            chosen = max(near, key=lambda it: (it[1], it[0]))
+        else:
+            chosen = max(near, key=lambda it: (it[1], it[0]))
+        chosen_cred = False
+        chosen_gain = chosen[0]
+
+    prop_x = None
+    if chosen is not None:
+        prop_x = chosen[3] if no_infer else chosen[4]
+
+    incoming_gain = own_val(incoming) - own_zero if incoming is not None else None
+    own_max_gain = own_val(total) - own_zero
+    own_demand = _required_gain(own_max_gain, own_round)
+    remaining = int(c.get("max_actions", 100)) - int(c.get("actions_elapsed", 0))
+
+    evidence = {
+        "g": int(chosen_gain),
+        "in": int(incoming_gain) if incoming_gain is not None else None,
+        "d": int(own_demand),
+        "og": list(plausible[0][0]) if (not no_infer and plausible) else None,
+        "p": list(prop_x) if prop_x is not None else None,
+        "cr": bool(chosen_cred),
+    }
+
+    accept = False
+    if can_accept and incoming is not None and incoming_gain is not None and incoming_gain > 0:
+        better = (prop_x is not None and chosen_cred and chosen_gain > incoming_gain + 50)
+        if incoming_gain >= own_max_gain - 50:
+            accept = True
+        elif remaining <= 2:
+            accept = True
+        elif incoming_gain >= own_demand and not (prop_x is not None and chosen_cred and chosen_gain > incoming_gain + 100):
+            accept = True
+        elif not better:
+            accept = True
+
+    if accept:
+        memory["last"] = "accept"
+        return {"action": "accept"}, evidence
+
+    if prop_x is not None and prop_x != own_init and chosen_gain > 0 and prop_x not in previous_own_offers:
+        offer = [int(v) for v in prop_x]
+        if all(0 <= offer[i] <= total[i] for i in range(5)):
+            memory["last"] = "propose"
+            memory["offer"] = offer
+            return {"action": "propose", "offer": offer}, evidence
+
+    memory["last"] = "withdraw"
+    return {"action": "withdraw"}, evidence
+@@FILE checks.py
+import signals
+import strategy
+
+board = [[0] * 5 for _ in range(5)]
+records = signals.build_path_records(board, [4, 0, 0, 0, 0])
+assert signals.value_scan(records, (0, 0), (0, 0, 0, 0, 0), board) == 0
+assert signals.value_scan(records, (0, 0), (2, 0, 0, 0, 0), board) == 200
+assert signals.value_scan(records, (0, 0), (5, 0, 0, 0, 0), board) == 950
+assert strategy._complement((4, 0, 0, 0, 0), (2, 0, 0, 0, 0)) == (2, 0, 0, 0, 0)
+assert strategy._required_gain(700, 1) == 200 and strategy._required_gain(700, 5) == 0
+assert strategy._path_reqs(board, (0, 0), max_extra=0)[0] == (2, 0, 0, 0, 0)
+
+def base_c(seat="P0", incoming=None, can_accept=False):
+    return {
+        "seat": seat,
+        "round": 1,
+        "board": board,
+        "color_names": ["a", "b", "c", "d", "e"],
+        "own_goal": [0, 0],
+        "own_initial_chips": [2, 0, 0, 0, 0],
+        "opponent_initial_chips": [2, 0, 0, 0, 0],
+        "total_chip_pool": [4, 0, 0, 0, 0],
+        "own_initial_utility": 200,
+        "incoming_offer_for_me": incoming,
+        "can_accept": can_accept,
+        "actions_elapsed": 0,
+        "max_actions": 100,
+    }
+
+for seat in ("P0", "P1"):
+    move, ev = strategy.advise(base_c(seat), [], {})
+    assert isinstance(move, dict) and isinstance(ev, dict)
+    assert move.get("action") in ("propose", "accept", "withdraw")
+    if move.get("action") == "propose":
+        offer = move["offer"]
+        assert len(offer) == 5 and all(0 <= offer[i] <= 4 for i in range(5))
+        assert offer != [2, 0, 0, 0, 0]
+
+move, ev = strategy.advise(base_c("P0", incoming=[4, 0, 0, 0, 0], can_accept=True), [], {})
+assert move == {"action": "accept"}, move
+
+move, ev = strategy.advise(base_c("P1", incoming=[4, 0, 0, 0, 0], can_accept=True), [], {})
+assert move == {"action": "accept"}, move
+
+mem = {}
+move, ev = strategy.advise(base_c("P0"), [], mem)
+assert isinstance(mem.get("last"), str)
+assert len(str(ev)) < 300
+@@FILE GUIDE.md
+# Decision guide
+
+`advise` computes exact reachable utility from chip holdings using the supplied board planner. It infers likely opponent goals from their proposals and rejection history, keeps a small set of plausible goals when evidence is weak, and searches cooperative allocations that preserve opponent margin. It prefers a large own gain, concedes at most one chip when that improves agreement odds, accepts offers meeting the current threshold, and withdraws rather than repeating rejected or unprofitable offers.
+
+Risks: misleading proposals can misrank goals; exhaustive allocation search is bounded to path-based candidates; large chip pools may slow exact scans.
+@@END

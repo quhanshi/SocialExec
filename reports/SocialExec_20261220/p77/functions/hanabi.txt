@@ -1,0 +1,157 @@
+def compare(c, moves, base, evidence):
+    from collections import deque
+    if not isinstance(base, dict) or base.get("action_type") != "DISCARD":
+        return None, False, {}
+    if not isinstance(c, dict):
+        return None, False, {}
+    legal = c.get("legal_moves") or []
+    if not isinstance(legal, list):
+        return None, False, {}
+    discard_moves = [m for m in legal if isinstance(m, dict) and m.get("action_type") == "DISCARD"]
+    if len(discard_moves) < 2:
+        return None, False, {}
+    b_idx = base.get("card_index")
+    if not isinstance(b_idx, int):
+        return None, False, {}
+    own_entries = c.get("own_card_knowledge") or []
+    n_own = len(own_entries)
+    if n_own == 0:
+        return None, False, {}
+    rem = signals.remaining_counts(c)
+    fireworks = c.get("fireworks") or {}
+    partner_hand = c.get("partner_hand") or []
+    partner_counts = {}
+    for card in partner_hand:
+        if isinstance(card, dict):
+            p = (card.get("color"), card.get("rank"))
+            partner_counts[p] = partner_counts.get(p, 0) + 1
+    blocked = set()
+    for col in signals.COLORS:
+        f = fireworks.get(col, 0)
+        if f >= 5:
+            continue
+        if rem.get((col, f), 0) + partner_counts.get((col, f), 0) <= 0:
+            blocked.add(col)
+    def is_obsolete(pair):
+        col, rank = pair
+        f = fireworks.get(col, 0)
+        if f >= 5 or rank < f:
+            return True
+        return col in blocked
+    def is_unsafe(pair):
+        if is_obsolete(pair):
+            return False
+        col, rank = pair
+        if fireworks.get(col, 0) >= 5 or rank < fireworks.get(col, 0):
+            return False
+        return rem.get(pair, 0) + partner_counts.get(pair, 0) == 1
+    slot_options = []
+    for j in range(n_own):
+        entry = own_entries[j] if j < len(own_entries) else {}
+        slot_options.append(signals.possible_identities(entry, rem))
+    def feasible(forced_slot, forced_pair):
+        if forced_pair not in slot_options[forced_slot]:
+            return False
+        opts = []
+        for j in range(n_own):
+            if j == forced_slot:
+                opts.append([forced_pair])
+            else:
+                opts.append([p for p in slot_options[j] if rem.get(p, 0) > 0])
+        for o in opts:
+            if not o:
+                return False
+        pair_set = set()
+        for o in opts:
+            pair_set.update(o)
+        pair_list = list(pair_set)
+        if not pair_list:
+            return False
+        pid = {p: i for i, p in enumerate(pair_list)}
+        src = 0
+        slot0 = 1
+        pair0 = 1 + n_own
+        sink = pair0 + len(pair_list)
+        N = sink + 1
+        graph = [[] for _ in range(N)]
+        def add(u, v, cap):
+            graph[u].append([v, cap, len(graph[v])])
+            graph[v].append([u, 0, len(graph[u]) - 1])
+        for j in range(n_own):
+            add(src, slot0 + j, 1)
+            for p in opts[j]:
+                if rem.get(p, 0) > 0:
+                    add(slot0 + j, pair0 + pid[p], 1)
+        for p, i in pid.items():
+            add(pair0 + i, sink, rem.get(p, 0))
+        flow = 0
+        while flow < n_own:
+            parent = [-1] * N
+            pe = [-1] * N
+            dq = deque([src])
+            parent[src] = src
+            while dq and parent[sink] == -1:
+                u = dq.popleft()
+                for ei, e in enumerate(graph[u]):
+                    v, cap, rev = e
+                    if cap > 0 and parent[v] == -1:
+                        parent[v] = u
+                        pe[v] = ei
+                        if v == sink:
+                            break
+                        dq.append(v)
+            if parent[sink] == -1:
+                break
+            v = sink
+            while v != src:
+                u = parent[v]
+                ei = pe[v]
+                e = graph[u][ei]
+                e[1] -= 1
+                graph[v][e[2]][1] += 1
+                v = u
+            flow += 1
+        return flow == n_own
+    def slot_level(j):
+        pairs = slot_options[j]
+        if not pairs:
+            return 2, 0, 0
+        unsafe_possible = 0
+        live_possible = 0
+        for p in pairs:
+            if is_obsolete(p) or rem.get(p, 0) <= 0:
+                continue
+            if not feasible(j, p):
+                continue
+            live_possible += 1
+            if is_unsafe(p):
+                unsafe_possible += 1
+        if unsafe_possible > 0:
+            return 2, unsafe_possible, live_possible
+        if live_possible > 0:
+            return 1, 0, live_possible
+        return 0, 0, 0
+    discard_indices = {}
+    for m in discard_moves:
+        idx = m.get("card_index")
+        if isinstance(idx, int) and 0 <= idx < n_own and idx not in discard_indices:
+            discard_indices[idx] = m
+    if b_idx not in discard_indices:
+        return None, False, {}
+    base_level, base_unsafe, base_live = slot_level(b_idx)
+    candidates = []
+    for idx in sorted(discard_indices):
+        if idx == b_idx:
+            continue
+        lvl, uns, liv = slot_level(idx)
+        if lvl <= 1 and lvl < base_level:
+            candidates.append((lvl, uns, liv, -idx, idx))
+    if not candidates:
+        return None, False, {"base": [b_idx, base_level, base_unsafe, base_live], "abstain": True, "uncert": "no_strictly_safer"}
+    candidates.sort()
+    best_level, best_unsafe, best_live, _, best_idx = candidates[0]
+    alt_move = discard_indices.get(best_idx)
+    if not isinstance(alt_move, dict) or alt_move.get("action_type") != "DISCARD" or alt_move == base:
+        return None, False, {"abstain": True, "reason": "alt_missing"}
+    facts = {"base": [b_idx, base_level, base_unsafe, base_live], "cand": [best_idx, best_level, best_unsafe, best_live], "prefer": True, "uncert": "joint_feas_exact_model"}
+    return alt_move, True, facts

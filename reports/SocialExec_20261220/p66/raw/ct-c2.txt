@@ -1,0 +1,275 @@
+@@FILE strategy.py
+import signals
+
+
+def _comp(t, h):
+    return tuple(t[i] - h[i] for i in range(5))
+
+
+def _demand_frac(r):
+    return max(0.15, min(0.60, 0.60 - 0.05 * (r - 1)))
+
+
+def advise(c, moves, memory):
+    board = c["board"]
+    seat = c["seat"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    own_zero = int(c["own_initial_utility"])
+    own_round = int(c["round"])
+
+    frontiers, vcache = {}, {}
+
+    def get_f(g):
+        g = (int(g[0]), int(g[1]))
+        fd = frontiers.get(g)
+        if fd is None:
+            fd = signals.build_frontier(board, g)
+            frontiers[g] = fd
+        return fd
+
+    def val(g, h):
+        g = (int(g[0]), int(g[1]))
+        h = tuple(int(v) for v in h)
+        k = (g, h)
+        v = vcache.get(k)
+        if v is None:
+            v = signals.value_from_frontier(get_f(g), h)
+            vcache[k] = v
+        return v
+
+    own_f = get_f(own_goal)
+
+    def oval(h):
+        h = tuple(int(v) for v in h)
+        k = (own_goal, h)
+        v = vcache.get(k)
+        if v is None:
+            v = signals.value_from_frontier(own_f, h)
+            vcache[k] = v
+        return v
+
+    def reaches(g, h):
+        flist, _ = get_f(g)
+        for cell, cvs in flist:
+            if cell == g:
+                for cv, _s in cvs:
+                    if all(cv[i] <= h[i] for i in range(5)):
+                        return True
+        return False
+
+    opp_props, last_own = [], None
+    for m in moves:
+        if m.get("action") == "propose":
+            o = m.get("offer_for_actor")
+            if isinstance(o, (list, tuple)) and len(o) == 5:
+                t = tuple(int(v) for v in o)
+                if m.get("player") == seat:
+                    last_own = t
+                else:
+                    opp_props.append(t)
+
+    incoming = c.get("incoming_offer_for_me")
+    incoming = tuple(int(v) for v in incoming) if incoming is not None else None
+    inc_gain = oval(incoming) - own_zero if incoming is not None else None
+    can_accept = bool(c.get("can_accept"))
+    opp_bid = _comp(total, incoming) if incoming is not None else None
+    if not opp_props and opp_bid is not None:
+        opp_props = [opp_bid]
+    has_bid = opp_bid is not None
+
+    # Ensemble of plausible opponent goals
+    if opp_props:
+        scores, n = {}, len(opp_props)
+        for g in signals.GOALS:
+            g = (int(g[0]), int(g[1]))
+            iu = val(g, opp_init)
+            tu = val(g, total)
+            span = tu - iu if tu - iu > 0 else 1
+            sc = 0.0
+            for i, h in enumerate(opp_props):
+                w = 2.0 if i == n - 1 else 1.0
+                frac = (val(g, h) - iu) / span
+                if reaches(g, h):
+                    frac *= 1.4
+                if frac < 0:
+                    frac *= 2.0
+                sc += w * frac
+            scores[g] = sc
+        best_sc = max(scores.values())
+        cand = sorted(((sc, g) for g, sc in scores.items()), reverse=True)
+        ens, tw = [], 0.0
+        for sc, g in cand:
+            if len(ens) >= 6 or sc <= 0:
+                break
+            if not ens or sc >= 0.55 * best_sc:
+                ens.append((g, sc)); tw += sc
+        if not ens:
+            ens = [(cand[0][1], 1.0)]; tw = 1.0
+        ensemble = [(g, sc / tw) for g, sc in ens]
+    else:
+        n_goals = len(signals.GOALS)
+        ensemble = [((int(g[0]), int(g[1])), 1.0 / n_goals) for g in signals.GOALS]
+
+    ens_data = []
+    for g, wgt in ensemble:
+        iu = val(g, opp_init)
+        if opp_bid is not None:
+            span = val(g, opp_bid) - iu
+        else:
+            span = val(g, total) - iu
+        if span < 0:
+            span = 0
+        ens_data.append((g, wgt, iu, span))
+
+    own_max = oval(total) - own_zero
+    if own_max < 0:
+        own_max = 0
+    demand = _demand_frac(own_round) * own_max
+    opp_round = sum(1 for m in moves if m.get("player") != seat and m.get("action") == "propose") + 1
+    alpha = max(0.20, 0.90 - 0.05 * (opp_round - 1)) if has_bid else 0.10
+
+    ev = {"demand": int(demand), "inc_gain": int(inc_gain) if inc_gain is not None else None,
+          "alpha": round(alpha, 2)}
+
+    if can_accept and incoming is not None and inc_gain is not None:
+        if inc_gain >= demand and inc_gain > 0:
+            memory["last"] = "accept"; ev["why"] = "accept_demand"
+            return {"action": "accept"}, ev
+        if int(c.get("max_actions", 100)) - int(c.get("actions_elapsed", 0)) <= 4 and inc_gain > 0:
+            memory["last"] = "accept"; ev["why"] = "accept_late"
+            return {"action": "accept"}, ev
+
+    size = 1
+    for v in total:
+        size *= (v + 1)
+    limit = (4000 if has_bid else 800)
+    if size < limit:
+        limit = size
+    top, alt = [], None
+    for x in signals.allocations(total, limit):
+        if x == own_init:
+            continue
+        gx = oval(x) - own_zero
+        if gx <= 0:
+            continue
+        y = _comp(total, x)
+        prob, margin = 0.0, 0.0
+        for g, wgt, iu, span in ens_data:
+            thr = iu + alpha * span
+            vy = val(g, y)
+            if vy >= thr:
+                prob += wgt
+            margin += wgt * (vy - thr)
+        sc = gx + 0.1 * min(margin, 600.0)
+        if prob >= 0.5:
+            top.append((sc, prob, gx, x))
+            if len(top) > 10:
+                top.sort(key=lambda t: -t[0]); top = top[:8]
+        if alt is None or (prob, gx) > (alt[1], alt[2]):
+            alt = (sc, prob, gx, x)
+    top.sort(key=lambda t: -t[0])
+
+    chosen = None
+    for t in top:
+        if t[3] != last_own:
+            chosen = t; break
+    if chosen is None and alt is not None and alt[1] >= 0.2 and alt[3] != last_own:
+        chosen = alt
+    if chosen is None and top:
+        chosen = top[0]
+
+    if chosen is not None and incoming is not None and chosen[3] == incoming:
+        memory["last"] = "accept"; ev["why"] = "match_incoming"
+        return {"action": "accept"}, ev
+
+    if chosen is not None and can_accept and inc_gain is not None and inc_gain > 0 and chosen[2] <= inc_gain:
+        memory["last"] = "accept"; ev["why"] = "best_le_incoming"
+        return {"action": "accept"}, ev
+
+    if chosen is not None and chosen[2] > 0:
+        x = chosen[3]
+        offer = [int(v) for v in x]
+        if all(0 <= offer[i] <= total[i] for i in range(5)) and tuple(offer) != own_init:
+            ev["gain"] = int(chosen[2]); ev["prob"] = round(float(chosen[1]), 2)
+            memory["last"] = "propose"
+            return {"action": "propose", "offer": offer}, ev
+
+    if can_accept and incoming is not None and inc_gain is not None and inc_gain > 0:
+        memory["last"] = "accept"; ev["why"] = "fallback_accept"
+        return {"action": "accept"}, ev
+    memory["last"] = "withdraw"; ev["why"] = "withdraw"
+    return {"action": "withdraw"}, ev
+@@FILE checks.py
+import json
+import signals
+import strategy
+
+board = [[0] * 5 for _ in range(5)]
+
+assert strategy._comp((4, 0, 0, 0, 0), (2, 0, 0, 0, 0)) == (2, 0, 0, 0, 0)
+assert strategy._demand_frac(1) == 0.6
+assert strategy._demand_frac(20) == 0.15
+
+
+def base_c(**kw):
+    c = {
+        "seat": "P0", "round": 1, "board": board,
+        "color_names": list("abcde"),
+        "own_goal": [0, 0],
+        "own_initial_chips": [2, 0, 0, 0, 0],
+        "opponent_initial_chips": [2, 0, 0, 0, 0],
+        "total_chip_pool": [4, 0, 0, 0, 0],
+        "own_initial_utility": 200,
+        "incoming_offer_for_me": None,
+        "can_accept": False,
+        "actions_elapsed": 0, "max_actions": 100,
+    }
+    c.update(kw)
+    return c
+
+
+# Opening move for both seats must produce valid output.
+for seat in ("P0", "P1"):
+    mv, ev = strategy.advise(base_c(seat=seat), [], {})
+    assert isinstance(mv, dict) and isinstance(ev, dict)
+    assert mv["action"] in ("propose", "accept", "withdraw")
+    if mv["action"] == "propose":
+        o = mv["offer"]
+        assert isinstance(o, list) and len(o) == 5
+        assert all(0 <= o[i] <= 4 for i in range(5))
+        assert o != [2, 0, 0, 0, 0]
+    assert len(json.dumps(ev)) < 300
+
+# Incoming holding reaching the goal with full pool meets demand -> accept.
+moves = [{"id": 1, "player": "P1", "action": "propose", "offer_for_actor": [0, 0, 0, 0, 0]}]
+mv, ev = strategy.advise(
+    base_c(can_accept=True, incoming_offer_for_me=[4, 0, 0, 0, 0]), moves, {})
+assert mv["action"] == "accept", mv
+
+# Marginal incoming gain (3 chips => gain 100) is below early demand -> not accept.
+mv, ev = strategy.advise(
+    base_c(can_accept=True, incoming_offer_for_me=[3, 0, 0, 0, 0]),
+    [{"id": 1, "player": "P1", "action": "propose", "offer_for_actor": [1, 0, 0, 0, 0]}], {})
+assert mv["action"] != "accept", mv
+
+# Proposal must respect pool bounds and never equal own initial holding.
+mv, ev = strategy.advise(base_c(round=2, incoming_offer_for_me=None, can_accept=False), [], {})
+if mv["action"] == "propose":
+    o = mv["offer"]
+    assert all(0 <= o[i] <= 4 for i in range(5))
+    assert o != [2, 0, 0, 0, 0]
+assert len(json.dumps(ev)) < 300
+
+# Values from frontier behave as expected on a uniform board.
+assert signals.value_from_frontier(
+    signals.build_frontier(board, (0, 0)), (4, 0, 0, 0, 0)) == 900
+@@FILE GUIDE.md
+# Approach
+
+`advise` computes a Pareto frontier of chip-cost vectors per cell once per goal, then evaluates any holding in O(cells*frontier). It infers an ensemble of plausible opponent goals from their past proposals, weighting recent bids and rewarding holdings that efficiently reach the goal (fewer/needed chips). Candidate counters are scored by own gain plus a generosity margin relative to the opponent's standing bid, requiring weighted ensemble acceptance probability. A concession schedule lets demands and opponent thresholds relax over rounds. Repeats of our last offer are avoided; matching the incoming holding is acceptance.
+
+Risks: ensemble can misidentify goals with misleading bids; BFS cap approximates huge chip spaces; very large pools use random sampling.
+@@END

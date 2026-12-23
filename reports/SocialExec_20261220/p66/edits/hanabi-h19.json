@@ -1,0 +1,20 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "    touched = _fresh_hint_targets(c, moves)\n\n    best = None",
+      "replace": "    touched = _fresh_hint_targets(c, moves)\n    fresh_best_p = 0.0\n    fresh_best_idx = None\n    for move in legal:\n        if move.get(\"action_type\") == \"PLAY\":\n            idx = move.get(\"card_index\")\n            if isinstance(idx, int) and idx in touched and 0 <= idx < len(own_entries):\n                p = signals.play_probability(own_entries[idx], fire, rem)\n                if p > fresh_best_p:\n                    fresh_best_p = p\n                    fresh_best_idx = idx\n\n    best = None"
+    },
+    {
+      "file": "strategy.py",
+      "find": "                if isinstance(idx, int) and idx in touched and lives >= 2 and p > 0.0:\n                    score += 120.0 if len(touched) == 1 else 60.0",
+      "replace": "                is_touched = isinstance(idx, int) and idx in touched\n                if is_touched and lives >= 2 and p > 0.0:\n                    score += 120.0 if len(touched) == 1 else 60.0\n                    if fresh_best_p >= 0.22 and idx == fresh_best_idx:\n                        score = 9000.0\n                elif (not is_touched) and lives >= 2 and touched and fresh_best_p >= 0.22:\n                    score -= 300.0"
+    },
+    {
+      "file": "strategy.py",
+      "find": "        \"tokens\": tokens,\n        \"lives\": lives,",
+      "replace": "        \"tokens\": tokens,\n        \"lives\": lives,\n        \"fresh_signal\": round(fresh_best_p, 2),"
+    }
+  ],
+  "note": "Fresh hint: if >=2 lives and best touched play prob >=0.22, override to 9000 (below certain plays); penalize non-touched uncertain plays; record fresh_signal."
+}

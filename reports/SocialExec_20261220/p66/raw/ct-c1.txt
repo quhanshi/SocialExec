@@ -1,0 +1,271 @@
+@@FILE strategy.py
+import signals
+
+
+def _required_gain(max_gain, round_no):
+    """Concession schedule: demand about a quarter of the available gain, falling 50 per round."""
+    if max_gain <= 0:
+        return 0
+    base = 50 * ((max_gain + 199) // 200)
+    return max(0, base - 50 * max(0, round_no - 1))
+
+
+def _complement(total, holding):
+    return tuple(total[i] - holding[i] for i in range(5))
+
+
+def advise(c, moves, memory):
+    board = c["board"]
+    seat = c["seat"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    own_zero = int(c["own_initial_utility"])
+    own_round = int(c["round"])
+
+    records = signals.build_path_records(board, total)
+    own_spec = signals.make_table(records, own_goal, total, board)
+
+    def own_value(h):
+        return signals.query(own_spec, records, own_goal, h, board)
+
+    value_cache = {}
+
+    def value_for(goal, holding):
+        key = (goal, holding)
+        if key not in value_cache:
+            value_cache[key] = signals.value_scan(records, goal, holding, board)
+        return value_cache[key]
+
+    # Collect opponent proposals to infer their goal.
+    opp_props = []
+    for idx, m in enumerate(moves):
+        if m.get("player") != seat and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                opp_props.append((idx, tuple(int(v) for v in p)))
+
+    opp_goal = None
+    if opp_props:
+        best = None
+        for g in signals.GOALS:
+            base = value_for(g, opp_init)
+            score = 0
+            for k, (idx, p) in enumerate(opp_props):
+                w = 2 if k == len(opp_props) - 1 else 1
+                gain = value_for(g, p) - base
+                score += w * (gain if gain >= 0 else 4 * gain - 5000)
+                prev_x = None
+                for j in range(idx - 1, -1, -1):
+                    m = moves[j]
+                    if m.get("player") == seat and m.get("action") == "propose":
+                        o = m.get("offer_for_actor")
+                        if o is not None:
+                            prev_x = tuple(int(v) for v in o)
+                        break
+                if prev_x is not None:
+                    diff = value_for(g, p) - value_for(g, _complement(total, prev_x))
+                    score += w * (diff if diff >= 0 else 2 * diff - 3000)
+            if best is None or score > best[0]:
+                best = (score, g)
+        opp_goal = best[1]
+
+    opp_value = None
+    if opp_goal is not None:
+        opp_spec = signals.make_table(records, opp_goal, total, board)
+
+        def opp_value(h):
+            return signals.query(opp_spec, records, opp_goal, h, board)
+
+    own_max_gain = own_value(total) - own_zero
+    own_demand = _required_gain(own_max_gain, own_round)
+    opp_round = sum(1 for m in moves if m.get("player") != seat) + 1
+
+    prop_x = None
+    prop_gain = 0
+    prop_likely = False
+
+    if opp_goal is not None:
+        opp_base = opp_value(opp_init)
+        opp_demand = _required_gain(opp_value(total) - opp_base, opp_round)
+        likes = []          # ug >= opp_demand (credible, potentially acceptable)
+        best_strict = None  # ug > 0
+        best_any = None     # ug >= 0
+        for x in signals.allocations(total, 20000):
+            if x == own_init:
+                continue
+            uo = own_value(x) - own_zero
+            if uo <= 0:
+                continue
+            y = _complement(total, x)
+            ug = opp_value(y) - opp_base
+            if ug >= opp_demand:
+                likes.append((uo, ug, x))
+            if ug > 0 and (best_strict is None or (uo, ug) > (best_strict[0], best_strict[1])):
+                best_strict = (uo, ug, x)
+            if ug >= 0 and (best_any is None or (uo, ug) > (best_any[0], best_any[1])):
+                best_any = (uo, ug, x)
+
+        chosen = None
+        if likes:
+            max_uo = max(t[0] for t in likes)
+            # Allow a small affordable concession (<=100 utility) to improve the
+            # counterparty's gain and make the deal robust, rather than over-claiming.
+            near = [t for t in likes if t[0] >= max_uo - 100]
+            chosen = max(near, key=lambda t: (t[1], t[0]))
+            prop_likely = True
+        elif best_strict is not None:
+            chosen = best_strict
+            prop_likely = True
+        elif best_any is not None:
+            chosen = best_any
+            prop_likely = False
+        if chosen is not None:
+            prop_gain, _, prop_x = chosen
+    else:
+        best = None
+        for x in signals.allocations(total, 5000):
+            if x == own_init:
+                continue
+            uo = own_value(x) - own_zero
+            if uo <= 0:
+                continue
+            y = _complement(total, x)
+            count = 0
+            for g in signals.GOALS:
+                base = value_for(g, opp_init)
+                demand_g = _required_gain(value_for(g, total) - base, 1)
+                if value_for(g, y) - base >= demand_g:
+                    count += 1
+            if count > 0 and (best is None or (uo, count) > (best[0], best[1])):
+                best = (uo, count, x)
+        if best is not None:
+            prop_gain, _, prop_x = best
+            prop_likely = True
+
+    incoming = c.get("incoming_offer_for_me")
+    incoming = tuple(int(v) for v in incoming) if incoming is not None else None
+    incoming_gain = own_value(incoming) - own_zero if incoming is not None else None
+    can_accept = bool(c.get("can_accept"))
+
+    evidence = {
+        "own_gain": int(prop_gain),
+        "incoming_gain": int(incoming_gain) if incoming_gain is not None else None,
+        "demand": int(own_demand),
+        "opp_goal": list(opp_goal) if opp_goal is not None else None,
+        "propose": list(prop_x) if prop_x is not None else None,
+        "credible": bool(prop_likely),
+    }
+
+    if can_accept and incoming is not None and incoming_gain is not None:
+        better_exists = prop_x is not None and prop_gain >= incoming_gain + 100
+        if incoming_gain >= own_demand and not better_exists:
+            memory["last"] = "accept"
+            return {"action": "accept"}, evidence
+        if prop_x is None and incoming_gain > 0:
+            memory["last"] = "accept"
+            return {"action": "accept"}, evidence
+
+    if prop_x is not None and prop_x != own_init and prop_gain > 0:
+        offer = [int(v) for v in prop_x]
+        if all(0 <= offer[i] <= total[i] for i in range(5)):
+            memory["last"] = "propose"
+            return {"action": "propose", "offer": offer}, evidence
+
+    memory["last"] = "withdraw"
+    return {"action": "withdraw"}, evidence
+@@FILE checks.py
+import signals
+import strategy
+
+# Basic helper / value sanity checks.
+board0 = [[0] * 5 for _ in range(5)]
+records = signals.build_path_records(board0, [4, 0, 0, 0, 0])
+assert signals.value_scan(records, (0, 0), (0, 0, 0, 0, 0), board0) == 0
+assert signals.value_scan(records, (0, 0), (2, 0, 0, 0, 0), board0) == 200
+assert signals.value_scan(records, (0, 0), (5, 0, 0, 0, 0), board0) == 950
+
+allocs = list(signals.allocations([1, 1, 0, 0, 0], 10))
+assert len(allocs) == 4 and (1, 1, 0, 0, 0) in allocs
+assert strategy._complement((4, 0, 0, 0, 0), (2, 0, 0, 0, 0)) == (2, 0, 0, 0, 0)
+assert strategy._required_gain(700, 1) == 200 and strategy._required_gain(700, 5) == 0
+
+# Two-color board: upper-left reachable with color 0, lower-right with color 1.
+board = [
+    [0, 0, 0, 0, 1],
+    [0, 0, 0, 0, 1],
+    [0, 0, 0, 1, 1],
+    [1, 1, 1, 1, 1],
+    [1, 1, 1, 1, 1],
+]
+# own_init [2,2] -> goal (0,0) value 300; opp_init [2,3] -> goal (4,4) value 400.
+recs = signals.build_path_records(board, [4, 5, 0, 0, 0])
+assert signals.value_scan(recs, (0, 0), (2, 2, 0, 0, 0), board) == 300
+assert signals.value_scan(recs, (4, 4), (2, 3, 0, 0, 0), board) == 400
+
+base_c = {
+    "seat": "P0",
+    "round": 2,
+    "board": board,
+    "color_names": ["a", "b", "c", "d", "e"],
+    "own_goal": [0, 0],
+    "own_initial_chips": [2, 2, 0, 0, 0],
+    "opponent_initial_chips": [2, 3, 0, 0, 0],
+    "total_chip_pool": [4, 5, 0, 0, 0],
+    "own_initial_utility": 300,
+    "incoming_offer_for_me": None,
+    "can_accept": False,
+    "actions_elapsed": 1,
+    "max_actions": 100,
+}
+# Opponent's proposal [0,5] reveals their goal is (4,4).
+moves = [
+    {"id": 0, "player": "P0", "action": "propose", "offer_for_actor": [2, 2, 0, 0, 0]},
+    {"id": 1, "player": "P1", "action": "propose", "offer_for_actor": [0, 5, 0, 0, 0]},
+]
+move, evidence = strategy.advise(base_c, moves, {})
+assert move.get("action") == "propose"
+# Small affordable concession: [4,0] (uo 600, ug 550) beats [4,1] (uo 650, ug 500).
+assert move.get("offer") == [4, 0, 0, 0, 0], move
+assert evidence.get("opp_goal") == [4, 4]
+assert isinstance(evidence, dict) and len(str(evidence)) < 300
+
+# Late round: own demand decays to zero, but a marginal incoming offer (gain 50)
+# must be rejected when a much better proposal exists.
+c_late = dict(base_c)
+c_late["round"] = 6
+c_late["incoming_offer_for_me"] = [3, 1, 0, 0, 0]
+c_late["can_accept"] = True
+move, evidence = strategy.advise(c_late, moves, {})
+assert move.get("action") == "propose", move
+assert move.get("offer") == [4, 0, 0, 0, 0], move
+
+# A genuinely good incoming offer is accepted.
+c_good = dict(base_c)
+c_good["round"] = 6
+c_good["incoming_offer_for_me"] = [4, 0, 0, 0, 0]
+c_good["can_accept"] = True
+move, evidence = strategy.advise(c_good, moves, {})
+assert move.get("action") == "accept", move
+
+# Both seats must produce legal moves from the same policy.
+c_p1 = dict(base_c)
+c_p1["seat"] = "P1"
+move, evidence = strategy.advise(c_p1, [], {})
+assert move.get("action") in ("propose", "accept", "withdraw")
+if move.get("action") == "propose":
+    offer = move["offer"]
+    assert len(offer) == 5
+    assert all(0 <= offer[i] <= base_c["total_chip_pool"][i] for i in range(5))
+    assert offer != base_c["own_initial_chips"]
+assert isinstance(evidence, dict)
+@@FILE GUIDE.md
+# Decision guide
+
+`advise` returns a native move dict plus compact evidence. It computes reachable utility for chip holdings on the 5x5 board and infers the opponent's likely goal from their proposals.
+
+Proposal ranking keeps the credible initial opening and counter logic, but now allows a small affordable concession (up to 100 utility) to improve the counterparty's gain, avoiding over-claiming an unneeded chip. Strictly mutually beneficial offers are tried before zero-surplus fallbacks. Incoming offers are accepted when they meet our concession demand and no meaningfully better counter-offer exists, preventing premature acceptance of marginal gains.
+
+Assumptions: utility is as described and proposals are pool-bounded. Risks: misleading proposals can misidentify the opponent's goal; large pools make allocation search approximate; short horizons can favor early settlement.
+@@END

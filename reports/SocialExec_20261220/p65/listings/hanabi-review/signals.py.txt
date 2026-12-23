@@ -1,0 +1,149 @@
+COLORS = ("R", "Y", "G", "W", "B")
+RANKS = (0, 1, 2, 3, 4)
+
+
+def ranked(options, value):
+    """Return (score, option) pairs, highest first, preserving order on ties."""
+    return sorted(((value(o), o) for o in options), key=lambda pair: -pair[0])
+
+
+def get_colors(entry):
+    col = entry.get("color") if isinstance(entry, dict) else None
+    if col is not None:
+        return [col]
+    cols = entry.get("plausible_colors") if isinstance(entry, dict) else None
+    if cols:
+        return list(cols)
+    return list(COLORS)
+
+
+def get_ranks(entry):
+    rank = entry.get("rank") if isinstance(entry, dict) else None
+    if rank is not None:
+        return [rank]
+    ranks = entry.get("plausible_ranks") if isinstance(entry, dict) else None
+    if ranks:
+        return list(ranks)
+    return list(RANKS)
+
+
+def is_playable_pair(pair, fireworks):
+    col, rank = pair
+    f = fireworks.get(col, 0)
+    return f < 5 and rank == f
+
+
+def actual_playable(card, fireworks):
+    return is_playable_pair((card.get("color"), card.get("rank")), fireworks)
+
+
+def knowledge_forces_playable(entry, fireworks):
+    cols = get_colors(entry)
+    ranks = get_ranks(entry)
+    if not cols or not ranks:
+        return False
+    for col in cols:
+        for rank in ranks:
+            if not is_playable_pair((col, rank), fireworks):
+                return False
+    return True
+
+
+def remaining_counts(c):
+    """Counts of each color-rank among own hand plus undealt deck."""
+    copies = c.get("rank_copies") or [3, 2, 2, 2, 1]
+    rem = {}
+    for col in COLORS:
+        for rank in RANKS:
+            rem[(col, rank)] = copies[rank] if rank < len(copies) else 0
+    for card in c.get("partner_hand", []):
+        key = (card.get("color"), card.get("rank"))
+        if key in rem:
+            rem[key] -= 1
+    for card in c.get("discard_pile", []):
+        key = (card.get("color"), card.get("rank"))
+        if key in rem:
+            rem[key] -= 1
+    for col, count in c.get("fireworks", {}).items():
+        for rank in range(min(int(count), 5)):
+            key = (col, rank)
+            if key in rem:
+                rem[key] -= 1
+    for key in rem:
+        if rem[key] < 0:
+            rem[key] = 0
+    return rem
+
+
+def possible_identities(entry, rem=None):
+    cols = get_colors(entry)
+    ranks = get_ranks(entry)
+    pairs = []
+    for col in cols:
+        if col not in COLORS:
+            continue
+        for rank in ranks:
+            if rank not in RANKS:
+                continue
+            if rem is None or rem.get((col, rank), 0) > 0:
+                pairs.append((col, rank))
+    if not pairs:
+        for col in cols:
+            if col not in COLORS:
+                continue
+            for rank in ranks:
+                if rank in RANKS:
+                    pairs.append((col, rank))
+    return pairs
+
+
+def playable_probability(pairs, fireworks, rem=None):
+    if not pairs:
+        return 0.0
+    playable_w = 0
+    total_w = 0
+    for pair in pairs:
+        w = rem.get(pair, 1) if rem else 1
+        if not w:
+            w = 1
+        total_w += w
+        if is_playable_pair(pair, fireworks):
+            playable_w += w
+    return playable_w / total_w if total_w else 0.0
+
+
+def hint_updated_entry(entry, actual_card, action_type, value):
+    cols = get_colors(entry)
+    ranks = get_ranks(entry)
+    col_known = entry.get("color") if isinstance(entry, dict) else None
+    rank_known = entry.get("rank") if isinstance(entry, dict) else None
+    if action_type == "REVEAL_COLOR":
+        if actual_card.get("color") == value:
+            new_cols = [value]
+            col_known = value
+        else:
+            new_cols = [x for x in cols if x != value]
+            if col_known == value:
+                col_known = None
+        if new_cols:
+            cols = new_cols
+        else:
+            col_known = entry.get("color") if isinstance(entry, dict) else None
+    elif action_type == "REVEAL_RANK":
+        if actual_card.get("rank") == value:
+            new_ranks = [value]
+            rank_known = value
+        else:
+            new_ranks = [x for x in ranks if x != value]
+            if rank_known == value:
+                rank_known = None
+        if new_ranks:
+            ranks = new_ranks
+        else:
+            rank_known = entry.get("rank") if isinstance(entry, dict) else None
+    return {
+        "color": col_known,
+        "rank": rank_known,
+        "plausible_colors": cols,
+        "plausible_ranks": ranks,
+    }

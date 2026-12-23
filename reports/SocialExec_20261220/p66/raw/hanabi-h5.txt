@@ -1,0 +1,520 @@
+@@FILE strategy.py
+import signals
+
+COLORS = signals.COLORS
+RANKS = signals.RANKS
+
+
+def _global_rem(c):
+    """Copies of each identity still in play (own + partner + deck)."""
+    copies = c.get("rank_copies") or [3, 2, 2, 2, 1]
+    rem = {}
+    for col in COLORS:
+        for rank in RANKS:
+            rem[(col, rank)] = copies[rank] if rank < len(copies) else 0
+    for card in c.get("discard_pile", []):
+        key = (card.get("color"), card.get("rank"))
+        if key in rem:
+            rem[key] -= 1
+    for col, count in c.get("fireworks", {}).items():
+        for rank in range(min(int(count), 5)):
+            key = (col, rank)
+            if key in rem:
+                rem[key] -= 1
+    for key in rem:
+        if rem[key] < 0:
+            rem[key] = 0
+    return rem
+
+
+def _blocked_colors(fire, g_rem):
+    blocked = set()
+    for col in COLORS:
+        f = fire.get(col, 0)
+        if f >= 5:
+            continue
+        if g_rem.get((col, f), 0) <= 0:
+            blocked.add(col)
+    return blocked
+
+
+def _is_dead(col, rank, fire, blocked):
+    f = fire.get(col, 0)
+    if f >= 5:
+        return True
+    if rank < f:
+        return True
+    if col in blocked and rank > f:
+        return True
+    return False
+
+
+def _entry_all_dead(entry, fire, blocked):
+    cols = signals.get_colors(entry)
+    ranks = signals.get_ranks(entry)
+    if not cols or not ranks:
+        return False
+    for col in cols:
+        for rank in ranks:
+            if not _is_dead(col, rank, fire, blocked):
+                return False
+    return True
+
+
+def _discard_cost(col, rank, fire, g_rem, rem, blocked):
+    if _is_dead(col, rank, fire, blocked):
+        return 0
+    f = fire.get(col, 0)
+    g = g_rem.get((col, rank), 0)
+    if rank == f:
+        return 2000
+    base = 80 + (rank - f) * 12
+    if rank == 4:
+        base += 90
+    if g <= 1:
+        base += 250
+    elif g <= 2:
+        base += 70
+    r = rem.get((col, rank), 0)
+    partner_has = max(0, g - r)
+    if partner_has >= 1:
+        base = int(base * 0.6)
+    return base
+
+
+def _slot_cost(pairs, fire, g_rem, rem, blocked):
+    if not pairs:
+        return 60
+    total_w = 0
+    weighted = 0
+    for col, rank in pairs:
+        w = rem.get((col, rank), 1) or 1
+        weighted += w * _discard_cost(col, rank, fire, g_rem, rem, blocked)
+        total_w += w
+    return weighted / total_w if total_w else 60
+
+
+def _slot_narrow(entry):
+    cols = signals.get_colors(entry)
+    ranks = signals.get_ranks(entry)
+    if len(cols) <= 1 or len(ranks) <= 1:
+        return True
+    return len(cols) <= 2 and len(ranks) <= 2
+
+
+def _hint_value(c, action_type, value, fire, g_rem, blocked):
+    partner_hand = c.get("partner_hand", [])
+    entries = c.get("partner_card_knowledge", [])
+    new_playable = new_future = useful_shrink = protect = new_dead = 0
+    for i, card in enumerate(partner_hand):
+        entry = entries[i] if i < len(entries) and entries[i] else {
+            "plausible_colors": list(COLORS), "plausible_ranks": list(RANKS)}
+        col, rank = card.get("color"), card.get("rank")
+        was_playable = signals.knowledge_forces_playable(entry, fire)
+        after = signals.hint_updated_entry(entry, card, action_type, value)
+        now_playable = signals.knowledge_forces_playable(after, fire)
+        was_dead = _entry_all_dead(entry, fire, blocked)
+        now_dead = _entry_all_dead(after, fire, blocked)
+        if now_playable and not was_playable:
+            new_playable += 1
+        if now_dead and not was_dead:
+            new_dead += 1
+        if _is_dead(col, rank, fire, blocked):
+            continue
+        shrink = max(0, len(signals.get_colors(entry)) - len(signals.get_colors(after)))
+        shrink += max(0, len(signals.get_ranks(entry)) - len(signals.get_ranks(after)))
+        useful_shrink += shrink
+        if shrink > 0:
+            if rank > fire.get(col, 0):
+                new_future += 1
+            if g_rem.get((col, rank), 0) <= 1 and rank >= fire.get(col, 0):
+                protect += 1
+    return new_playable, new_future, useful_shrink, protect, new_dead
+
+
+def _risky_score(c, pairs, fire, g_rem, rem, narrow, clue_directed):
+    p = signals.playable_probability(pairs, fire, rem)
+    if p <= 0:
+        return -500
+    lives = c.get("life_tokens", 3)
+    deck = c.get("deck_size", 0)
+    if lives >= 3:
+        threshold = 0.72
+    elif lives == 2:
+        threshold = 0.88
+    else:
+        threshold = 0.98
+    critical = False
+    for col, rank in pairs:
+        f = fire.get(col, 0)
+        if f < 5 and rank >= f and g_rem.get((col, rank), 0) <= 1:
+            critical = True
+            break
+    if critical:
+        threshold = min(0.99, threshold + 0.08)
+    score = 100 + (p - threshold) * 3000
+    if narrow:
+        score += 600
+    if clue_directed:
+        score += 150
+    if deck == 0 and lives >= 2 and p >= 0.5:
+        score += 60
+    return score
+
+
+def _recent_partner_hint(c, moves):
+    if not moves:
+        return None
+    seat = c.get("seat")
+    for m in reversed(moves):
+        if not isinstance(m, dict):
+            return None
+        if m.get("player") == seat:
+            return None
+        mv = m.get("move") if isinstance(m.get("move"), dict) else m
+        at = mv.get("action_type")
+        if at in ("REVEAL_COLOR", "REVEAL_RANK"):
+            return mv
+        return None
+    return None
+
+
+def advise(c, moves, memory):
+    fire = c.get("fireworks", {})
+    legal = c.get("legal_moves", [])
+    rem = signals.remaining_counts(c)
+    g_rem = _global_rem(c)
+    blocked = _blocked_colors(fire, g_rem)
+    own_entries = c.get("own_card_knowledge", [])
+    own_pairs = [signals.possible_identities(e, rem) for e in own_entries]
+    info_tokens = c.get("information_tokens", 0)
+    lives = c.get("life_tokens", 3)
+    deck = c.get("deck_size", 0)
+    partner_hand = c.get("partner_hand", [])
+    recent_hint = _recent_partner_hint(c, moves)
+
+    safe_indices = set()
+    for i, entry in enumerate(own_entries):
+        if signals.knowledge_forces_playable(entry, fire):
+            safe_indices.add(i)
+            continue
+        pairs = own_pairs[i]
+        if pairs and all(signals.is_playable_pair(p, fire) for p in pairs):
+            safe_indices.add(i)
+
+    slot_costs = [_slot_cost(pairs, fire, g_rem, rem, blocked) for pairs in own_pairs]
+    narrow_flags = [_slot_narrow(e) for e in own_entries]
+    n_own = len(slot_costs)
+
+    hint_count = memory.get("hint_count", 0)
+    play_count = memory.get("play_count", 0)
+    last_hint_sig = memory.get("last_hint_sig")
+
+    best = None
+    best_score = -10**12
+    best_kind = "unknown"
+
+    for move in legal:
+        atype = move.get("action_type")
+        score = -10**9
+        kind = "unknown"
+        if atype == "PLAY":
+            idx = move.get("card_index")
+            if idx in safe_indices:
+                score = 3000
+                kind = "safe_play"
+                if isinstance(idx, int) and idx < len(own_pairs):
+                    for col, rank in own_pairs[idx]:
+                        if rank == 4 and fire.get(col, 0) == 4:
+                            score += 200
+                            break
+            elif isinstance(idx, int) and idx < len(own_pairs):
+                narrow = narrow_flags[idx] if idx < len(narrow_flags) else False
+                clue_dir = bool(recent_hint) and narrow
+                score = _risky_score(c, own_pairs[idx], fire, g_rem, rem, narrow, clue_dir)
+                kind = "risky_play"
+            else:
+                score = -1500
+                kind = "unknown_play"
+        elif atype == "DISCARD":
+            idx = move.get("card_index")
+            if isinstance(idx, int) and idx < len(slot_costs):
+                score = 80 - slot_costs[idx] + (n_own - idx) * 1.5
+                if info_tokens <= 0:
+                    score += 40
+                kind = "discard"
+            else:
+                score = -1000
+                kind = "discard_unknown"
+        elif atype in ("REVEAL_COLOR", "REVEAL_RANK"):
+            value = move.get("color") if atype == "REVEAL_COLOR" else move.get("rank")
+            sig = f"{atype}:{value}"
+            if atype == "REVEAL_COLOR" and fire.get(value, 0) >= 5:
+                score = -6000
+                kind = "hint_complete_color"
+            elif not partner_hand:
+                score = -6000
+                kind = "hint_empty_partner"
+            else:
+                new_p, new_f, shrink, prot, new_dead = _hint_value(
+                    c, atype, value, fire, g_rem, blocked)
+                score = 40 + 1400 * new_p + 45 * new_f + 6 * shrink + 25 * prot + 80 * new_dead
+                if new_p >= 2:
+                    score += 400
+                if info_tokens <= 1:
+                    score -= 30
+                if new_p == 0 and new_f == 0 and new_dead == 0 and shrink <= 1:
+                    score = min(score, -250)
+                if sig == last_hint_sig:
+                    score -= 300
+                if hint_count >= 3 and hint_count > 2 * play_count:
+                    score -= 100
+                kind = "hint"
+        if score > best_score:
+            best_score = score
+            best = move
+            best_kind = kind
+
+    if best is None:
+        best = legal[0] if legal else {"action_type": "DISCARD", "card_index": 0}
+
+    if best_kind == "hint":
+        memory["hint_count"] = hint_count + 1
+        at = best.get("action_type")
+        v = best.get("color") if at == "REVEAL_COLOR" else best.get("rank")
+        memory["last_hint_sig"] = f"{at}:{v}"
+    elif best_kind in ("safe_play", "risky_play"):
+        memory["play_count"] = play_count + 1
+        memory["last_hint_sig"] = None
+    memory["last_kind"] = best_kind
+
+    evidence = {
+        "rule": "safe>multi_hint>risky>hint>discard",
+        "chosen": best.get("action_type"),
+        "why": best_kind,
+        "safe": len(safe_indices),
+        "score": int(best_score) if best_score > -10**8 else -9999,
+        "tok": info_tokens,
+        "lives": lives,
+        "deck": deck,
+    }
+    return best, evidence
+@@FILE checks.py
+import json
+import signals
+import strategy
+
+assert signals.ranked([1, 2], float)[0][1] == 2
+fire = {"R": 1, "Y": 0, "G": 0, "W": 0, "B": 0}
+assert signals.is_playable_pair(("R", 1), fire)
+assert not signals.is_playable_pair(("Y", 1), fire)
+assert signals.knowledge_forces_playable(
+    {"color": "R", "rank": 1, "plausible_colors": ["R"], "plausible_ranks": [1]}, fire
+)
+assert not signals.knowledge_forces_playable(
+    {"color": None, "rank": None, "plausible_colors": ["R", "Y"], "plausible_ranks": [1]}, fire
+)
+
+entry = {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]}
+card = {"color": "R", "rank": 1}
+after_rank = signals.hint_updated_entry(entry, card, "REVEAL_RANK", 1)
+assert signals.get_ranks(after_rank) == [1]
+after_color = signals.hint_updated_entry(entry, card, "REVEAL_COLOR", "R")
+assert signals.get_colors(after_color) == ["R"]
+after_both = signals.hint_updated_entry(after_color, card, "REVEAL_RANK", 1)
+assert signals.knowledge_forces_playable(after_both, fire)
+assert signals.playable_probability([("R", 1), ("Y", 1)], fire, None) == 0.5
+
+# Safe own play beats hint and discard.
+c = {
+    "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": fire, "discard_pile": [],
+    "partner_hand": [{"color": "Y", "rank": 1}],
+    "own_card_knowledge": [
+        {"color": "R", "rank": 1, "plausible_colors": ["R"], "plausible_ranks": [1]},
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]},
+    ],
+    "partner_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]},
+    ],
+    "legal_moves": [
+        {"action_type": "PLAY", "card_index": 0},
+        {"action_type": "PLAY", "card_index": 1},
+        {"action_type": "DISCARD", "card_index": 1},
+        {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+    ],
+}
+move, ev = strategy.advise(c, [], {})
+assert move["action_type"] == "PLAY" and move["card_index"] == 0
+assert isinstance(ev, dict)
+
+c2 = dict(c)
+c2["own_card_knowledge"] = [
+    {"color": None, "rank": None, "plausible_colors": ["Y", "G"],
+     "plausible_ranks": [0, 1, 2, 3, 4]},
+]
+c2["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move2, _ = strategy.advise(c2, [], {})
+assert move2["action_type"] == "REVEAL_RANK" and move2["rank"] == 1
+
+c3 = dict(c2)
+c3["information_tokens"] = 0
+c3["own_card_knowledge"] = [
+    {"color": "Y", "rank": 1, "plausible_colors": ["Y"], "plausible_ranks": [1]},
+]
+c3["legal_moves"] = [{"action_type": "DISCARD", "card_index": 0},
+                     {"action_type": "PLAY", "card_index": 0}]
+move3, _ = strategy.advise(c3, [], {})
+assert move3["action_type"] == "DISCARD" and move3["card_index"] == 0
+
+c4 = dict(c2)
+c4["fireworks"] = dict(fire)
+c4["fireworks"]["R"] = 5
+c4["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_COLOR", "color": "R", "target_offset": 1},
+]
+move4, _ = strategy.advise(c4, [], {})
+assert move4["action_type"] == "DISCARD"
+
+c5 = dict(c2)
+c5["partner_hand"] = []
+c5["partner_card_knowledge"] = []
+c5["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move5, _ = strategy.advise(c5, [], {})
+assert move5["action_type"] == "DISCARD"
+
+# Blocked color: all R0 gone, so R3 is dead and should be discarded first.
+c6 = {
+    "seat": "P0", "round": 2, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 0, "deck_size": 5,
+    "fireworks": {"R": 0, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [
+        {"color": "R", "rank": 0}, {"color": "R", "rank": 0}, {"color": "R", "rank": 0},
+    ],
+    "partner_hand": [],
+    "own_card_knowledge": [
+        {"color": "R", "rank": 3, "plausible_colors": ["R"], "plausible_ranks": [3]},
+        {"color": "Y", "rank": 3, "plausible_colors": ["Y"], "plausible_ranks": [3]},
+    ],
+    "partner_card_knowledge": [],
+    "legal_moves": [
+        {"action_type": "DISCARD", "card_index": 0},
+        {"action_type": "DISCARD", "card_index": 1},
+    ],
+}
+move6, _ = strategy.advise(c6, [], {})
+assert move6["action_type"] == "DISCARD" and move6["card_index"] == 0
+
+# Unique rank-4 (five) is protected even though it is the older card.
+c7 = {
+    "seat": "P0", "round": 2, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 0, "deck_size": 5,
+    "fireworks": {"R": 0, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [],
+    "partner_hand": [],
+    "own_card_knowledge": [
+        {"color": "G", "rank": 4, "plausible_colors": ["G"], "plausible_ranks": [4]},
+        {"color": "Y", "rank": 1, "plausible_colors": ["Y"], "plausible_ranks": [1]},
+    ],
+    "partner_card_knowledge": [],
+    "legal_moves": [
+        {"action_type": "DISCARD", "card_index": 0},
+        {"action_type": "DISCARD", "card_index": 1},
+    ],
+}
+move7, _ = strategy.advise(c7, [], {})
+assert move7["action_type"] == "DISCARD" and move7["card_index"] == 1
+
+# Global remaining includes partner cards (R not blocked if partner holds all R0).
+c_g = {
+    "rank_copies": [3, 2, 2, 2, 1],
+    "fireworks": {"R": 0, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [],
+    "partner_hand": [{"color": "R", "rank": 0}] * 3,
+}
+g_rem = strategy._global_rem(c_g)
+assert g_rem[("R", 0)] == 3
+assert "R" not in strategy._blocked_colors(c_g["fireworks"], g_rem)
+
+# Clue-directed narrow risky play with spare lives, not on one life.
+c_clue = {
+    "seat": "P0", "round": 2, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": {"R": 1, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [],
+    "partner_hand": [{"color": "G", "rank": 2}],
+    "own_card_knowledge": [
+        {"color": None, "rank": 1, "plausible_colors": ["R", "Y"],
+         "plausible_ranks": [1]},
+    ],
+    "partner_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": list(signals.RANKS)},
+    ],
+    "legal_moves": [
+        {"action_type": "PLAY", "card_index": 0},
+        {"action_type": "DISCARD", "card_index": 0},
+    ],
+}
+moves = [{"id": 1, "player": "P1",
+          "move": {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+          "misfire": False}]
+move_c, _ = strategy.advise(c_clue, moves, {})
+assert move_c["action_type"] == "PLAY"
+c_clue1 = dict(c_clue); c_clue1["life_tokens"] = 1
+move_c1, _ = strategy.advise(c_clue1, moves, {})
+assert move_c1["action_type"] == "DISCARD"
+
+# Hint that makes partner's card provably playable is preferred, memory serializes.
+c_hint = {
+    "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": {"R": 1, "Y": 0, "G": 0, "W": 0, "B": 0},
+    "discard_pile": [],
+    "partner_hand": [{"color": "R", "rank": 1}],
+    "own_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": list(signals.RANKS)},
+    ],
+    "partner_card_knowledge": [
+        {"color": "R", "rank": None, "plausible_colors": ["R"],
+         "plausible_ranks": list(signals.RANKS)},
+    ],
+    "legal_moves": [
+        {"action_type": "DISCARD", "card_index": 0},
+        {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+    ],
+}
+mem = {}
+move_h, _ = strategy.advise(c_hint, [], mem)
+assert move_h["action_type"] == "REVEAL_RANK"
+json.dumps(mem)
+assert mem.get("hint_count") == 1
+print("checks ok")
+@@FILE GUIDE.md
+# Decision guide
+
+`advise` returns one exact legal move plus compact evidence. A separate
+`_global_rem` tracks copies still in play including partner cards, so
+blocked colors and critical (sole-copy) cards are judged correctly; own-card
+play probability still uses the signals library's own+deck counts. Policy
+order: provably playable card > hint enabling multiple partner plays >
+probability-gated risky play (threshold rises as lives fall, bonus for
+narrow/clue-directed cards) > useful hint (rewarding new playable, future,
+dead reveals, penalising repeats/spam) > cheapest discard (dead, duplicate,
+or partner-covered first). Memory records hint counts to curb hint spam.
+
+Risks: partner style is assumed conservative; probability weights are
+heuristic.
+@@END

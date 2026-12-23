@@ -1,0 +1,153 @@
+import signals
+
+
+def _slot_cost(pairs, fire, rem):
+    """Expected lost value if we discard this slot. Higher = more valuable."""
+    if not pairs:
+        return 50
+    total_w = 0
+    weighted = 0
+    for col, rank in pairs:
+        w = rem.get((col, rank), 1) or 1
+        f = fire.get(col, 0)
+        if f >= 5 or rank < f:
+            cost = 0
+        elif rank == f:
+            cost = 1200
+        else:
+            cost = 45 + (rank - f) * 2
+            if rem.get((col, rank), 0) == 1:
+                cost += 30
+            if rank == 4:
+                cost += 15
+        weighted += w * cost
+        total_w += w
+    return weighted / total_w if total_w else 50
+
+
+def _hint_value(c, action_type, value, fire, rem):
+    partner_hand = c.get("partner_hand", [])
+    entries = c.get("partner_card_knowledge", [])
+    new_playable = 0
+    new_future = 0
+    useful_shrink = 0
+    for i, card in enumerate(partner_hand):
+        entry = entries[i] if i < len(entries) else {
+            "plausible_colors": list(signals.COLORS),
+            "plausible_ranks": [0, 1, 2, 3, 4],
+        }
+        actual_col = card.get("color")
+        actual_rank = card.get("rank")
+        f_actual = fire.get(actual_col, 0)
+        dead = (f_actual >= 5) or (actual_rank < f_actual)
+        after = signals.hint_updated_entry(entry, card, action_type, value)
+        before_cols = signals.get_colors(entry)
+        before_ranks = signals.get_ranks(entry)
+        after_cols = signals.get_colors(after)
+        after_ranks = signals.get_ranks(after)
+        shrink = max(0, len(before_cols) - len(after_cols))
+        shrink += max(0, len(before_ranks) - len(after_ranks))
+        was_playable = signals.knowledge_forces_playable(entry, fire)
+        now_playable = signals.knowledge_forces_playable(after, fire)
+        if now_playable and not was_playable:
+            new_playable += 1
+        if dead:
+            continue
+        useful_shrink += shrink
+        if f_actual < 5 and actual_rank >= f_actual and shrink > 0:
+            new_future += 1
+    return new_playable, new_future, useful_shrink
+
+
+def _risky_play_score(c, pairs, fire, rem):
+    p = signals.playable_probability(pairs, fire, rem)
+    lives = c.get("life_tokens", 3)
+    deck = c.get("deck_size", 0)
+    threshold = 0.75 + 0.1 * max(0, 3 - lives)
+    score = 60 + (p - threshold) * 2000
+    if deck == 0 and lives >= 2 and p >= 0.5:
+        score += 80
+    return score
+
+
+def advise(c, moves, memory):
+    fire = c.get("fireworks", {})
+    legal = c.get("legal_moves", [])
+    rem = signals.remaining_counts(c)
+    own_entries = c.get("own_card_knowledge", [])
+    own_pairs = [signals.possible_identities(e, rem) for e in own_entries]
+    info_tokens = c.get("information_tokens", 0)
+
+    safe_indices = set()
+    maybe_indices = set()
+    for i, pairs in enumerate(own_pairs):
+        if pairs and all(signals.is_playable_pair(p, fire) for p in pairs):
+            safe_indices.add(i)
+        elif not pairs and signals.knowledge_forces_playable(own_entries[i], fire):
+            safe_indices.add(i)
+        elif any(signals.is_playable_pair(p, fire) for p in pairs):
+            maybe_indices.add(i)
+
+    slot_costs = [_slot_cost(pairs, fire, rem) for pairs in own_pairs]
+
+    best = None
+    best_score = -10**12
+    best_type = ""
+    best_kind = ""
+
+    for move in legal:
+        atype = move.get("action_type")
+        kind = "unknown"
+        score = -10**9
+        if atype == "PLAY":
+            idx = move.get("card_index")
+            if idx in safe_indices:
+                score = 3000
+                kind = "safe_play"
+            elif isinstance(idx, int) and idx < len(own_pairs):
+                score = _risky_play_score(c, own_pairs[idx], fire, rem)
+                kind = "risky_play"
+            else:
+                score = -1500
+                kind = "unknown_play"
+        elif atype == "DISCARD":
+            idx = move.get("card_index")
+            cost = slot_costs[idx] if isinstance(idx, int) and idx < len(slot_costs) else 100
+            score = 60 - cost
+            kind = "discard"
+        elif atype in ("REVEAL_COLOR", "REVEAL_RANK"):
+            value = move.get("color") if atype == "REVEAL_COLOR" else move.get("rank")
+            if atype == "REVEAL_COLOR" and fire.get(value, 0) >= 5:
+                score = -5000
+                kind = "hint_complete_color"
+            elif not c.get("partner_hand"):
+                score = -5000
+                kind = "hint_empty_partner"
+            else:
+                new_p, new_f, shrink = _hint_value(c, atype, value, fire, rem)
+                score = 30 + 800 * new_p + 40 * new_f + 5 * shrink
+                if info_tokens <= 1:
+                    score -= 20
+                if new_p == 0 and new_f == 0 and shrink <= 1:
+                    score = min(score, -200)
+                kind = "hint"
+        if score > best_score:
+            best_score = score
+            best = move
+            best_type = str(atype)
+            best_kind = kind
+
+    if best is None:
+        best = legal[0] if legal else {"action_type": "DISCARD", "card_index": 0}
+
+    memory["last_type"] = best_type
+    evidence = {
+        "rule": "safe_play>hint>discard>risky_play",
+        "chosen": best_type,
+        "why": best_kind,
+        "safe_own": len(safe_indices),
+        "score": int(best_score) if best_score > -10**8 else -9999,
+        "tokens": info_tokens,
+        "lives": c.get("life_tokens"),
+    }
+    return best, evidence

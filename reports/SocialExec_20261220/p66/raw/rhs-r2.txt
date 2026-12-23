@@ -1,0 +1,155 @@
+@@FILE strategy.py
+# Decision rule for repeated hide-and-seek.
+import random
+import signals
+
+
+def _preds(prev):
+    po = prev["opponent_choice"]
+    pm = prev["my_choice"]
+    opp_won = prev.get("my_payoff", 0) < 0
+    win_stay = po if opp_won else 1 - po
+    win_switch = 1 - po if opp_won else po
+    return (0, 1, po, 1 - po, pm, 1 - pm, win_stay, win_switch)
+
+
+def _best_recent(moves):
+    n = len(moves)
+    if n < 3:
+        return -1, 0.0, 0
+    start = max(1, n - 8)
+    W = n - start
+    k = len(signals.NAMES)
+    correct = [0] * k
+    for t in range(start, n):
+        preds = _preds(moves[t - 1])
+        actual = moves[t]["opponent_choice"]
+        for i, p in enumerate(preds):
+            if p == actual:
+                correct[i] += 1
+    best_i = max(range(k), key=lambda i: correct[i])
+    acc = correct[best_i] / W
+    streak = 0
+    for t in range(n - 1, 0, -1):
+        if _preds(moves[t - 1])[best_i] == moves[t]["opponent_choice"]:
+            streak += 1
+        else:
+            break
+    conf = max(0.0, (acc - 0.5) * 2.0)
+    if streak >= 3:
+        conf = max(conf, 0.9)
+    elif streak >= 2:
+        conf = max(conf, 0.7)
+    if streak == 0:
+        conf *= 0.5
+    top = [i for i in range(k) if correct[i] == correct[best_i]]
+    if len(top) > 1:
+        nxt = _preds(moves[-1])
+        if any(nxt[i] != nxt[best_i] for i in top):
+            conf *= 0.7
+    if W < 4:
+        conf *= W / 4.0
+    return best_i, min(1.0, conf), streak
+
+
+def advise(c, moves, memory):
+    role = c.get("role", c.get("seat", "seeker"))
+    p0, info = signals.opponent_next_zero_prob(moves)
+    n = len(moves)
+    best_i, conf, streak = _best_recent(moves)
+
+    if best_i >= 0 and n > 0:
+        bp = _preds(moves[-1])[best_i]
+        bp0 = 1.0 if bp == 0 else 0.0
+        if conf > 0.5:
+            mix = min(0.9, (conf - 0.5) * 2.0)
+            p0 = p0 * (1.0 - mix) + bp0 * mix
+
+    target = p0 if role == "seeker" else 1.0 - p0
+    strength = 0.4 + 0.6 * conf
+    q0 = 0.5 + (target - 0.5) * strength
+    lo = 0.03 if conf >= 0.6 else 0.08
+    q0 = min(1.0 - lo, max(lo, q0))
+
+    action = 0 if random.random() < q0 else 1
+    evidence = {
+        "p0": round(p0, 3),
+        "q0": round(q0, 3),
+        "c": round(conf, 2),
+        "s": streak,
+        "r": signals.NAMES[best_i] if best_i >= 0 else "none",
+        "n": n,
+    }
+    return {"action": action}, evidence
+@@FILE checks.py
+import json
+import random
+import signals
+import strategy
+
+
+def make_hist(pairs, role="seeker"):
+    h = []
+    for i, (m, o) in enumerate(pairs):
+        if role == "seeker":
+            pay = 1 if m == o else -1
+        else:
+            pay = -1 if m == o else 1
+        h.append({"round": i + 1, "my_choice": m,
+                  "opponent_choice": o, "my_payoff": pay})
+    return h
+
+
+def ctx(role, h):
+    return {"role": role, "seat": role, "round_no": len(h) + 1,
+            "max_rounds": 50, "cumulative_payoff": 0, "round_history": h}
+
+
+pairs = [(i % 2, 0) for i in range(12)]
+h = make_hist(pairs, "seeker")
+random.seed(1)
+move, ev_const = strategy.advise(ctx("seeker", h), h, {})
+assert move in ({"action": 0}, {"action": 1})
+assert ev_const["q0"] > 0.8
+assert ev_const["c"] > 0.5
+assert ev_const["r"] != "none"
+assert len(json.dumps(ev_const, separators=(",", ":"))) < 300
+
+random.seed(1)
+move_h, ev_h = strategy.advise(ctx("hider", h), h, {})
+assert ev_h["q0"] < 0.2
+
+random.seed(0)
+empty = ctx("seeker", [])
+move0, ev0 = strategy.advise(empty, [], {})
+assert move0 in ({"action": 0}, {"action": 1})
+assert abs(ev0["q0"] - 0.5) < 0.1
+assert ev0["c"] == 0.0
+
+pairs_miss = pairs + [(0, 1)]
+hm = make_hist(pairs_miss, "seeker")
+random.seed(2)
+move_m, ev_m = strategy.advise(ctx("seeker", hm), hm, {})
+assert ev_m["c"] < ev_const["c"]
+
+for seed in range(5):
+    random.seed(seed)
+    hist = []
+    for t in range(6):
+        m = random.randint(0, 1)
+        o = random.randint(0, 1)
+        pay = 1 if m == o else -1
+        hist.append({"round": t + 1, "my_choice": m,
+                     "opponent_choice": o, "my_payoff": pay})
+    for role in ("seeker", "hider"):
+        c = ctx(role, hist)
+        mv, ev = strategy.advise(c, hist, {})
+        assert mv in ({"action": 0}, {"action": 1})
+        assert 0.0 <= ev["q0"] <= 1.0
+        assert 0.0 <= ev["c"] <= 1.0
+        enc = json.dumps(ev, separators=(",", ":"))
+        assert len(enc) < 300
+@@FILE GUIDE.md
+# Guide
+
+`advise` keeps the existing weighted expert mix as a baseline, then backtests all eight predictors on the last eight completed rounds only. The best recent rule gets a confidence from recent accuracy and trailing hit streak; a recent miss halves it, ties that disagree lower it, and short samples scale it down. When confident, the baseline is sharpened toward that rule's next prediction, so the seeker matches and the hider mismatches decisively. When uncertain, play stays near uniform. Risk: an opponent that switches regime quickly can briefly mislead the confidence estimate; the moderation and recent-miss damping limit damage.

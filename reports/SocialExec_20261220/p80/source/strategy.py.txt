@@ -1,0 +1,45 @@
+# Model-based prediction with sliding-window validation and a seeker-only opening prior.
+import random
+import signals
+
+
+def advise(c, moves, memory):
+    """Predict opponent's next bit from validated behavioral models; play best response.
+
+    Main signal: sliding-window accuracy of simple and context-conditioned predictors.
+    If no model is reliably better than chance, hiders keep the uniform random fallback;
+    seekers use a small population-calibrated opening prior for the first five rounds.
+    """
+    role = c.get("role")
+    history = moves if isinstance(moves, list) else c.get("round_history", [])
+    best = signals.best_prediction(history)
+
+    if best is not None:
+        model_name, opp_pred, score, total = best
+        if role == "seeker":
+            action = opp_pred
+        else:
+            action = 1 - opp_pred
+        evidence = {
+            "mode": "model",
+            "model": model_name,
+            "pred": int(opp_pred),
+            "score": round(float(score), 3),
+            "total": int(total),
+        }
+    elif role == "seeker" and len(history) <= 4:
+        # Opening calibration only for the seeker. Early population evidence favors
+        # opposing our previous action; with no history, a weak const-1 prior.
+        opp_pred, prior_name = signals.seeker_opening_prior(history)
+        action = opp_pred
+        evidence = {
+            "mode": "opening_prior",
+            "prior": prior_name,
+            "pred": int(opp_pred),
+            "n": int(len(history)),
+        }
+    else:
+        action = random.randint(0, 1)
+        evidence = {"mode": "random"}
+
+    return {"action": int(action)}, evidence

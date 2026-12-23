@@ -136,6 +136,7 @@ class ShellWorkspace:
         self.episode, self.seat, self.max_calls = episode, seat, max_calls
         self.backend = ShellBackend() if backend is None else backend
         self.files = ShellFiles()
+        self.initial_workspace_sha256 = None
         self._runs = deque(maxlen=3)
         self._previous = None
         self._hint = ""
@@ -321,6 +322,19 @@ class ShellWorkspace:
         self.audit: list[dict] = []
         self.rejections: list[dict] = []
 
+    def install_initial(self, template, benchmark):
+        """Clone a verified starter before the first turn. Never inherit another seat's state."""
+        if not self.unified_mode or self.round != -1 or self.files or self.audit:
+            raise ValueError("Install only into a fresh unified workspace")
+        self.files = template.checkout(benchmark)
+        self.initial_workspace_sha256 = template.sha256
+
+    def ready_for_auto(self):
+        # An explicitly installed template starts on the first decision. After that
+        # normal error handling, version checks and manual re-enabling apply.
+        return (unified.check_ready(self.files, self.audit)
+                or (self.initial_workspace_sha256 is not None and not self.audit and unified.AUTO in self.files))
+
     def manifest(self):
         protocol = PROTOCOL if not self.game_mode else "socialexec_game_v1_" + self.game_mode
         if self.with_trials:
@@ -341,6 +355,8 @@ class ShellWorkspace:
         if self.api_reference:
             revision = self.reference_revision
         return {"protocol": protocol,
+                **({"initial_workspace_sha256": self.initial_workspace_sha256}
+                   if self.initial_workspace_sha256 is not None else {}),
                 **({"bind_rules": True, "revision": revision,
                     "candidate_limit": 10} if self.bind_rules else {}),
                 **({"parallel_rules": True} if self.parallel_rules else {}),

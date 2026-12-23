@@ -1,0 +1,48 @@
+import signals
+import strategy
+
+board = [[0] * 5 for _ in range(5)]
+m = signals.Model(board, [4, 0, 0, 0, 0])
+assert m.index((2, 0, 0, 0, 0)) == 2
+assert m.value((0, 0), (0, 0, 0, 0, 0)) == 0
+assert m.value((0, 0), (2, 0, 0, 0, 0)) == 200
+assert m.value((0, 0), (4, 0, 0, 0, 0)) == 900
+
+m5 = signals.Model(board, [5, 0, 0, 0, 0])
+assert m5.value((0, 0), (5, 0, 0, 0, 0)) == 950
+
+allocs = list(signals.allocations((1, 1, 0, 0, 0), 10))
+assert len(allocs) == 4
+assert (0, 0, 0, 0, 0) in allocs
+assert (1, 1, 0, 0, 0) in allocs
+
+cands = signals.heuristic_candidates((2, 0, 0, 0, 0), (1, 0, 0, 0, 0))
+assert (2, 0, 0, 0, 0) in cands
+assert (1, 0, 0, 0, 0) in cands
+
+c = {
+    "seat": "P0",
+    "round": 1,
+    "board": board,
+    "color_names": ["a", "b", "c", "d", "e"],
+    "own_goal": [0, 0],
+    "own_initial_chips": [2, 0, 0, 0, 0],
+    "opponent_initial_chips": [2, 0, 0, 0, 0],
+    "total_chip_pool": [4, 0, 0, 0, 0],
+    "own_initial_utility": 200,
+    "incoming_offer_for_me": None,
+    "can_accept": False,
+    "actions_elapsed": 0,
+    "max_actions": 100,
+}
+memory = {}
+move, evidence = strategy.advise(c, [], memory)
+assert isinstance(move, dict)
+assert isinstance(evidence, dict)
+assert move["action"] in ("propose", "accept", "withdraw")
+assert memory["last"] == move["action"]
+if move["action"] == "propose":
+    offer = move["offer"]
+    assert isinstance(offer, list) and len(offer) == 5
+    assert offer != c["own_initial_chips"]
+    assert all(0 <= offer[i] <= c["total_chip_pool"][i] for i in range(5))

@@ -1,0 +1,58 @@
+def revise(c, moves, base, evidence):
+    if base.get("action_type") != "DISCARD":
+        return None
+    own = c.get("own_card_knowledge") or []
+    i = base.get("card_index")
+    if i is None or not (0 <= i < len(own)):
+        return None
+
+    fw = c.get("fireworks") or {}
+
+    def sets(e):
+        cs = e.get("plausible_colors")
+        if cs is None:
+            cs = [e.get("color")] if e.get("color") is not None else []
+        rs = e.get("plausible_ranks")
+        if rs is None:
+            rs = [e.get("rank")] if e.get("rank") is not None else []
+        return [x for x in cs if x is not None], [x for x in rs if x is not None]
+
+    # Only revise when the base discard could still be immediately playable.
+    cs, rs = sets(own[i])
+    if not any(fw.get(col) == rank for col in cs for rank in rs):
+        return None
+
+    partner = c.get("partner_hand") or []
+    deck = c.get("deck_size", 99)
+    lives = c.get("life_tokens", 99)
+    choices = []
+
+    for j, e in enumerate(own):
+        if j == i:
+            continue
+        ecs, ers = sets(e)
+        if len(ecs) != 1 or len(ers) != 1:
+            continue
+        col, rank = ecs[0], ers[0]
+        need = fw.get(col)
+        if need is None or rank == need:
+            continue  # never recommend discarding a provably playable card
+
+        duplicate = any(
+            p.get("color") == col and p.get("rank") == rank
+            for p in partner
+        )
+        dead = rank < need
+        far = rank > need and (rank - need) >= 2 and deck <= 4 and lives <= 1
+
+        if duplicate:
+            choices.append((0, -(rank - need), j))
+        elif dead:
+            choices.append((1, -(rank - need), j))
+        elif far:
+            choices.append((2, -(rank - need), j))
+
+    if not choices:
+        return None
+    choices.sort()
+    return {"action_type": "DISCARD", "card_index": choices[0][2]}

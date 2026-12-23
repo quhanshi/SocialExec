@@ -1,5 +1,7 @@
 # 三项交互任务的可选基线
 
+要在 P67 的既有条件上补齐同模型基线，见 [P68 分批运行与续跑命令](../../reports/SocialExec_20261220/p68/README.md)。首批和全量共用同一份实验清单。
+
 在 `ct`、`rhs` 和 `hanabi` 的 `preview`、`smoke`、`run` 中用 `--arms` 指定被测方。原有默认列表保留，`--opponents` 和 `--partners` 仍然只决定另一席。
 
 [方法注册表](../../src/socialrsi/agents/social_tom/baseline_specs.py)新增 24 个可选方法。其中 7 个调用同一推理模型，17 个在对局中无需模型。跨游戏的同名方法只计一次。
@@ -58,3 +60,24 @@ CodeAct 两组都允许直接作答。需要检验工具贡献时，应一起报
 同模型主表适合比较 A、Notes、CodeAct、CodeActMemory、原有通用基线、各任务推理方法与完整 SocialExec。脚本参照和自主编程另表呈现。若要判断预制程序的边际贡献，优先比较同条件的 Frozen、R18Script 与完整 R18，并保持搭档、座位、起局和重复编号一致。
 
 [P64 的单步核对](../../reports/SocialExec_20261220/p64/harness_checks.json)和[本地执行记录](../../reports/SocialExec_20261220/p64/local_checks.csv)只用来检查网关和动作接口。[程序分析](../../reports/SocialExec_20261220/p64/README.md)使用 18 个开发条件，不能替代独立留出评测。
+
+## 给 SocialExec 预加载任务工作区
+
+`ct`、`rhs`、`hanabi` 都支持在 `preview`、`smoke`、`run` 时用 `--initial-workspace` 传入 [P65 工作区快照](../../reports/SocialExec_20261220/p65/snapshots/)。这个选项只对标准 `SocialExec` 生效。同批次的文本组、其他工具组和脚本组都不会载入这份代码。省略该参数即可沿用空白起局。
+
+```powershell
+.venv/Scripts/python.exe -m socialrsi rhs preview --split screen --limit 1 --roles seeker --opponents WSLS --arms A SocialExec --initial-workspace reports/SocialExec_20261220/p65/snapshots/rhs-feedback.json
+.venv/Scripts/python.exe -m socialrsi ct smoke --limit 1 --seats P0 --opponents ToM0 --arms SocialExec A --initial-workspace reports/SocialExec_20261220/p65/snapshots/ct-feedbackfixfix.json --run-dir runs/p65_smoke_example
+```
+
+`preview` 显示工作区指纹。`smoke` 使用脚本模型和本地隔离容器，可验证命令、文件与动作接口。`run` 会按常规设置计费。做空白与预加载的同模型对照时，分两个运行目录执行，保持起局、席位、搭档、重复号和预算相同，按 `pair_key` 核对。
+
+每个新席位从同一快照复制五个文件。通用 [auto.py](../../src/socialrsi/workspace/shell_lib/starter/auto.py) 从 `w.c` 和 `w.moves` 取当前可见信息，调用 `strategy.advise(c, moves, memory)`。返回值是一个原生动作字典和一个简短的依据字典。模型可查看 `GUIDE.md`，修改 `strategy.py` 或 `signals.py`，运行 `python checks.py` 和 `python auto.py`，也可以选择其他合法动作。
+
+首次决策前自动运行一次 `auto.py`。自动执行失败会暂停，修复后可用 `python auto.py` 重新启用。同一轮重跑会先回到本轮写入前的记忆，避免同一条观测重复计数。`memory.json`、局内编辑和工具日志只留在本席本局。实验清单、任务和逐轮审计都记录初始 `initial_workspace_sha256`。
+
+构建自定义快照时，从 [starter](../../src/socialrsi/workspace/shell_lib/starter/) 读取五份文件，保留通用入口。用 [InitialWorkspace.build](../../src/socialrsi/workspace/initial.py) 生成经过路径、大小、任务和内容校验的对象，再把 `export()` 的结果按 JSON 保存。宿主机只处理源码数据。哈希用于追踪内容一致性，运行代码仍须使用隔离容器。
+
+[P65 的程序独立成绩与真实单步验证](../../reports/SocialExec_20261220/p65/README.md)分别回答程序能否提供优质建议、模型是否能自主使用这些建议。
+
+[P66](../../reports/SocialExec_20261220/p66/README.md) 选出了三份经过两批开发条件筛选的工作区。将 `--initial-workspace` 指向对应的 [RHS R4](../../reports/SocialExec_20261220/p66/snapshots/rhs-r4.json)、[CT C5](../../reports/SocialExec_20261220/p66/snapshots/ct-c5.json) 或 [Hanabi H22](../../reports/SocialExec_20261220/p66/snapshots/hanabi-h22.json) 即可复用。默认配置保持不变。P66 的分数衡量逐手采纳程序建议时的表现，真实模型可以另选动作。

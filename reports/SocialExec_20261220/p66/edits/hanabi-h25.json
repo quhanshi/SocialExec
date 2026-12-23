@@ -1,0 +1,15 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "def _slot_cost(pairs, fire, rem, blocked):\n    if not pairs:\n        return 50\n    total_w = 0\n    weighted = 0\n    for col, rank in pairs:\n        w = rem.get((col, rank), 1) or 1\n        weighted += w * _card_value(col, rank, fire, rem, blocked)\n        total_w += w\n    return weighted / total_w if total_w else 50",
+      "replace": "def _slot_cost(pairs, fire, rem, blocked, partner_hand=None):\n    if not pairs:\n        return 50\n    visible = {}\n    for card in partner_hand or []:\n        key = (card.get(\"color\"), card.get(\"rank\"))\n        visible[key] = visible.get(key, 0) + 1\n    total_w = 0\n    weighted = 0\n    for col, rank in pairs:\n        w = rem.get((col, rank), 1) or 1\n        f = fire.get(col, 0)\n        if f >= 5 or rank < f or (col in blocked and rank > f):\n            cost = 0\n        elif rank == f:\n            cost = 220\n            if rank == 4:\n                cost += 50\n        else:\n            cost = 45 + (rank - f) * 2\n            if rank == 4:\n                cost += 20\n        if cost > 0 and rank >= f and f < 5:\n            total_left = rem.get((col, rank), 0) + visible.get((col, rank), 0)\n            if total_left <= 1:\n                cost += 80\n        weighted += w * cost\n        total_w += w\n    return weighted / total_w if total_w else 50"
+    },
+    {
+      "file": "strategy.py",
+      "find": "slot_costs = [_slot_cost(pairs, fire, rem, blocked) for pairs in own_pairs]",
+      "replace": "slot_costs = [_slot_cost(pairs, fire, rem, blocked, partner_hand) for pairs in own_pairs]"
+    }
+  ],
+  "note": "Softens playable-card discard cost, raises last-copy protection using remaining plus partner-visible copies, and preserves fives and marked-card protections."
+}

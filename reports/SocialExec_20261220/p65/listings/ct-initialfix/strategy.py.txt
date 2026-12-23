@@ -1,0 +1,155 @@
+import signals
+
+
+def _required_gain(max_gain, round_no):
+    """Concession schedule: demand about a quarter of the available gain, falling 50 per round."""
+    if max_gain <= 0:
+        return 0
+    base = 50 * ((max_gain + 199) // 200)
+    return max(0, base - 50 * max(0, round_no - 1))
+
+
+def _complement(total, holding):
+    return tuple(total[i] - holding[i] for i in range(5))
+
+
+def advise(c, moves, memory):
+    board = c["board"]
+    seat = c["seat"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    own_zero = int(c["own_initial_utility"])
+    own_round = int(c["round"])
+
+    records = signals.build_path_records(board, total)
+    own_spec = signals.make_table(records, own_goal, total, board)
+
+    def own_value(h):
+        return signals.query(own_spec, records, own_goal, h, board)
+
+    value_cache = {}
+
+    def value_for(goal, holding):
+        key = (goal, holding)
+        if key not in value_cache:
+            value_cache[key] = signals.value_scan(records, goal, holding, board)
+        return value_cache[key]
+
+    opp_props = []
+    for idx, m in enumerate(moves):
+        if m.get("player") != seat and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                opp_props.append((idx, tuple(int(v) for v in p)))
+
+    opp_goal = None
+    if opp_props:
+        best = None
+        for g in signals.GOALS:
+            base = value_for(g, opp_init)
+            score = 0
+            for k, (idx, p) in enumerate(opp_props):
+                w = 2 if k == len(opp_props) - 1 else 1
+                gain = value_for(g, p) - base
+                score += w * (gain if gain >= 0 else 4 * gain - 5000)
+                prev_x = None
+                for j in range(idx - 1, -1, -1):
+                    m = moves[j]
+                    if m.get("player") == seat and m.get("action") == "propose":
+                        o = m.get("offer_for_actor")
+                        if o is not None:
+                            prev_x = tuple(int(v) for v in o)
+                        break
+                if prev_x is not None:
+                    diff = value_for(g, p) - value_for(g, _complement(total, prev_x))
+                    score += w * (diff if diff >= 0 else 2 * diff - 3000)
+            if best is None or score > best[0]:
+                best = (score, g)
+        opp_goal = best[1]
+
+    opp_value = None
+    if opp_goal is not None:
+        opp_spec = signals.make_table(records, opp_goal, total, board)
+
+        def opp_value(h):
+            return signals.query(opp_spec, records, opp_goal, h, board)
+
+    own_max_gain = own_value(total) - own_zero
+    own_demand = _required_gain(own_max_gain, own_round)
+    opp_round = sum(1 for m in moves if m.get("player") != seat) + 1
+
+    prop_x = None
+    prop_gain = 0
+    prop_likely = False
+
+    if opp_goal is not None:
+        opp_base = opp_value(opp_init)
+        opp_demand = _required_gain(opp_value(total) - opp_base, opp_round)
+        best_like = None
+        best_any = None
+        for x in signals.allocations(total, 20000):
+            if x == own_init:
+                continue
+            uo = own_value(x) - own_zero
+            if uo <= 0:
+                continue
+            y = _complement(total, x)
+            ug = opp_value(y) - opp_base
+            if ug >= opp_demand and (best_like is None or (uo, ug) > (best_like[0], best_like[1])):
+                best_like = (uo, ug, x)
+            if ug >= 0 and (best_any is None or (uo, ug) > (best_any[0], best_any[1])):
+                best_any = (uo, ug, x)
+        chosen = best_like if best_like is not None else best_any
+        if chosen is not None:
+            prop_gain, _, prop_x = chosen
+            prop_likely = best_like is not None
+    else:
+        best = None
+        for x in signals.allocations(total, 5000):
+            if x == own_init:
+                continue
+            uo = own_value(x) - own_zero
+            if uo <= 0:
+                continue
+            y = _complement(total, x)
+            count = 0
+            for g in signals.GOALS:
+                base = value_for(g, opp_init)
+                demand_g = _required_gain(value_for(g, total) - base, 1)
+                if value_for(g, y) - base >= demand_g:
+                    count += 1
+            if count > 0 and (best is None or (uo, count) > (best[0], best[1])):
+                best = (uo, count, x)
+        if best is not None:
+            prop_gain, _, prop_x = best
+            prop_likely = True
+
+    incoming = c.get("incoming_offer_for_me")
+    incoming = tuple(int(v) for v in incoming) if incoming is not None else None
+    incoming_gain = own_value(incoming) - own_zero if incoming is not None else None
+    can_accept = bool(c.get("can_accept"))
+
+    evidence = {
+        "own_gain": int(prop_gain),
+        "incoming_gain": int(incoming_gain) if incoming_gain is not None else None,
+        "demand": int(own_demand),
+        "opp_goal": list(opp_goal) if opp_goal is not None else None,
+        "propose": list(prop_x) if prop_x is not None else None,
+        "credible": bool(prop_likely),
+    }
+
+    if can_accept and incoming is not None and incoming_gain is not None:
+        if incoming_gain >= own_demand or (prop_x is None and incoming_gain > 0):
+            memory["last"] = "accept"
+            return {"action": "accept"}, evidence
+
+    if prop_x is not None and prop_x != own_init and prop_gain > 0:
+        offer = [int(v) for v in prop_x]
+        if all(0 <= offer[i] <= total[i] for i in range(5)):
+            memory["last"] = "propose"
+            return {"action": "propose", "offer": offer}, evidence
+
+    memory["last"] = "withdraw"
+    return {"action": "withdraw"}, evidence

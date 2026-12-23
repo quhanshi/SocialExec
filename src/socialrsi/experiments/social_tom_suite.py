@@ -41,6 +41,7 @@ from socialrsi.experiments.social_tom_checkpoint import EpisodeCheckpoint
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, decision_scope, load_prices
 from socialrsi.runtime.billing import BalanceReading, load_billing
 from socialrsi.runtime.storage import ResultWriteError, save_snapshot
+from socialrsi.workspace.initial import FILES, TEMPLATE, InitialWorkspace
 from socialrsi.workspace.shell import ShellWorkspace
 
 
@@ -109,6 +110,7 @@ class SocialTomEpisode:
     smoke_probe_bash: bool = False
     budget_policy: BudgetPolicy = SOCIAL_TOM_BUDGET_POLICY
     program: FrozenProgram | None = None
+    initial_workspace: InitialWorkspace | None = None
 
     @property
     def pair_key(self) -> str:
@@ -145,6 +147,7 @@ class SocialTomEpisode:
             "arm": self.arm,
             "arm_alias": self.arm_alias,
             **({"program_sha256": self.program.sha256} if self.program is not None else {}),
+            **({"initial_workspace_sha256": self.initial_workspace.sha256} if self.initial_workspace else {}),
             **({"model_free": True} if self.arm in LOCAL_METHODS else {}),
             "model": self.model,
             "reasoning_effort": self.effort,
@@ -179,12 +182,16 @@ def build_counterbalanced_episodes(
     run_mode: str,
     smoke_probe_bash: bool = False,
     program_path: Path | None = None,
+    initial_workspace_path: Path | None = None,
 ) -> list[SocialTomEpisode]:
     """Generate paired episodes with cyclic counterbalanced arm ordering."""
     resolved_arms = tuple(resolve_method_id(a, benchmark=benchmark) for a in arms)
     if ("frozen_policy" in resolved_arms) != bool(program_path):
         raise ValueError("Use --arms Frozen together with --program <policy.json>")
     program = FrozenProgram.read(program_path, benchmark) if program_path else None
+    if initial_workspace_path and METHOD_SOCIALEXEC not in resolved_arms:
+        raise ValueError("--initial-workspace requires a SocialExec arm")
+    initial = InitialWorkspace.read(initial_workspace_path, benchmark) if initial_workspace_path else None
     if all(a in LOCAL_METHODS for a in resolved_arms):
         run_mode = "offline_policy"
     if ({METHOD_THINK_ONCE, METHOD_PREPARE}.intersection(resolved_arms)
@@ -220,6 +227,7 @@ def build_counterbalanced_episodes(
                     item_payload=dict(spec.get("payload") or {}),
                     budget_policy=policy,
                     program=program if arm == "frozen_policy" else None,
+                    initial_workspace=initial if arm == METHOD_SOCIALEXEC else None,
                     smoke_probe_bash=bool(smoke_probe_bash and arm in WORKSPACE_METHODS),
                 )
             )
@@ -280,6 +288,14 @@ def build_frozen_manifest(
     if any(a in COMPARISON_METHODS for a in arms):
         source_files.extend((src / "workspace" / "branches.py",
                              src / "workspace" / "shell_lib" / "w" / "branches.py"))
+    initial_manifest = {}
+    if any(e.initial_workspace for e in episodes):
+        initial = next(e.initial_workspace for e in episodes if e.initial_workspace)
+        initial.checkout(benchmark)
+        if any(e.initial_workspace != (initial if e.arm == METHOD_SOCIALEXEC else None) for e in episodes):
+            raise ValueError("Mixed or misassigned SocialExec initial workspaces")
+        initial_manifest["initial_workspace_sha256"] = initial.sha256
+        source_files.extend([src / "workspace" / "initial.py", *(TEMPLATE / f for f in FILES)])
     if METHOD_SOCIALEXEC_V46 in arms:
         from socialrsi.workspace import domain
         source_files.extend((src / "workspace" / "ct_offers.py", src / "workspace" / "domain.py", domain.POOL_SOURCE))
@@ -319,6 +335,7 @@ def build_frozen_manifest(
         "split": episodes[0].split if episodes else "unknown",
         "arms": arms,
         "method_notes": {arm: METHOD_ADAPTATION_NOTES.get(arm, {}) for arm in arms},
+        **initial_manifest,
         **({"frozen_program_sha256": next(e.program.sha256 for e in episodes if e.program is not None)}
            if "frozen_policy" in arms else {}),
         "budget": {
@@ -429,6 +446,7 @@ def play_social_tom_episode(
         review_options=review_options,
         actor_seed=player_seed(episode.benchmark, episode.item_id, episode.evaluated_seat, episode.repeat),
         program=episode.program,
+        **({"initial_workspace": episode.initial_workspace} if episode.initial_workspace else {}),
     )
 
     try:
@@ -645,6 +663,8 @@ def preview_plan(
         "sample_item_ids": list(dict.fromkeys(ep.item_id for ep in episodes)),
         "docker_image": manifest.get("docker_image"),
         "docker_image_id": manifest.get("docker_image_id"),
+        **({"initial_workspace_sha256": manifest["initial_workspace_sha256"]}
+           if "initial_workspace_sha256" in manifest else {}),
         "h_prediction_schema": manifest.get("h_prediction_schema"),
         "soft_output_targets": manifest.get("soft_output_targets", {}),
         "estimated_requests_heuristic": round(expected),

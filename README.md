@@ -4,9 +4,13 @@
 
 **[研究地图 · 从私有工作区到公开行动](SocialRSI_研究地图.html)**　双击打开，可离线逐步播放球衣题与书页题，放大拖动或打印。[研究方法图](figures/SocialExec_method.png) · [按能力查看实测证据和研究优先级](docs/research/workspace-capabilities.md)
 
-[研究总览](docs/research/README.md) · [知行脱节案例](docs/reports/knowing-doing-explained.md) · [实验目录](experiments/README.md) · [历史归档](docs/archive/README.md)
+[研究总览](docs/research/README.md) · [知行脱节案例](docs/reports/knowing-doing-explained.md) · [实验目录](experiments/README.md) · [SocialExec 实验与复核](reports/SocialExec_20261220/README.md) · [历史归档](docs/archive/README.md)
 
 ## 已有证据
+
+**[P80 模型生成的冻结工作区](reports/SocialExec_20261220/p80/README.md)**　三项前两批均领先纯文本。RHS 换成模型独立编写的 P03，首批和新环境种子分别领先 1、5 分，第三批参考落后 3 分。CT、Hanabi 复核沿用 C5、H22。[选定版本](reports/SocialExec_20261220/p80/selected.json) · [后续评估排除清单](reports/SocialExec_20261220/p80/holdout.json)
+
+**[P79 分任务换种子验证](reports/SocialExec_20261220/p79/README.md)**　直接执行冻结工作区时，三项连续两批领先纯文本，第三批参考结果也都领先。[当时的版本](reports/SocialExec_20261220/p79/selected.json)中 CT 与 Hanabi 使用模型生成程序，RHS 加入人工应对规则。每批只有 5 块棋盘、1 个 RHS 基础种子和 3 副牌。
 
 | 研究问题 | 实验与结果 |
 |---|---|
@@ -14,6 +18,8 @@
 | 模型如何使用工作区？ | [实验 A](experiments/workspace/fixed_opening_v1/README.md)用 132 局检验跨轮保存。[实验 B](experiments/workspace/perspective_simulation_v1/README.md)用 360 局检验换位模拟。[八组复核](reports/SocialExec_Analysis_Internal/output/REPORT_SIMPLE.md)区分发现问题、采取行动和获得回应。 |
 | 主动检查是否更有效？ | [v4 内部消融](docs/reports/SocialExec_v4_review.md)共 288 局。在 36 个相同开场上，原始 Exec 通过 20 局，普通自检 14 局，完整动态方案 18 局。[实验图](figures/SocialExec_v4_method.png) · [优先复核行动，暂缓 513 局验证](docs/research/plan.md)。 |
 | 模型会主动复用计算吗？ | [CI 四组 32 局](docs/reports/CI_exec_actions32.md)中，34 次 Python 调用均直接传入代码，没有登记下轮执行或回读。 |
+| 局内修订能改变后续决策吗？ | [P70](reports/SocialExec_20261220/p70/README.md) 的三条规则在后续 67 手都没有改变建议。[P71 在线复测](reports/SocialExec_20261220/p71/RESULTS.md)出现 11 次不同建议，4 次与最终动作一致，三项均分仍落后纯文本。[P72](reports/SocialExec_20261220/p72/README.md)将比较函数前移到每手决策前，检验直接切换的效果。 |
+| 局部改进能提高终局得分吗？ | [P71 至 P78 的对照与复测](reports/SocialExec_20261220/ITERATION_P71_P78.md)区分程序改写、展示、采纳和得分。RHS 反馈加权改判当手合计多 30 分，整局合计少 4 分。Hanabi 避开关键弃牌的同时也会损失出牌机会。 |
 
 [跨环境实验](experiments/README.md)包括 HiddenBench 的群体投票、NCP-ExploreToM 的行动规划和 AvalonBench 的五人实盘。当前聚焦冻结模型下的工作区与协作机制，暂缓 RSI。Python 包名沿用 `socialrsi`。
 

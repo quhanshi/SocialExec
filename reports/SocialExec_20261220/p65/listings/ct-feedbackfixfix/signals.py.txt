@@ -1,0 +1,131 @@
+import itertools
+from collections import deque
+
+GOALS = [(r, c) for r in range(5) for c in range(5)]
+DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+START = (2, 2)
+
+
+def _manhattan(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+class Model:
+    def __init__(self, board, total):
+        self.board = [[int(v) for v in row] for row in board]
+        self.total = tuple(int(v) for v in total)
+        strides = []
+        s = 1
+        for i in range(5):
+            strides.append(s)
+            s *= self.total[i] + 1
+        self.strides = tuple(strides)
+        self.P = s
+        self.cost_sum = [0] * self.P
+        for idx in range(self.P):
+            t = 0
+            for i in range(5):
+                t += (idx // self.strides[i]) % (self.total[i] + 1)
+            self.cost_sum[idx] = t
+        self.reach = self._build_reach()
+        self.tables = {}
+
+    def _build_reach(self):
+        reach = [set() for _ in range(25)]
+        start = START[0] * 5 + START[1]
+        reach[start].add(0)
+        q = deque([(start, 0)])
+        while q:
+            pos, idx = q.popleft()
+            r, c = divmod(pos, 5)
+            for dr, dc in DIRS:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < 5 and 0 <= nc < 5:
+                    color = self.board[nr][nc]
+                    base = self.total[color] + 1
+                    digit = (idx // self.strides[color]) % base
+                    if digit < self.total[color]:
+                        nidx = idx + self.strides[color]
+                        npos = nr * 5 + nc
+                        if nidx not in reach[npos]:
+                            reach[npos].add(nidx)
+                            q.append((npos, nidx))
+        return reach
+
+    def index(self, holding):
+        idx = 0
+        for i in range(5):
+            v = int(holding[i])
+            if v < 0:
+                v = 0
+            if v > self.total[i]:
+                v = self.total[i]
+            idx += v * self.strides[i]
+        return idx
+
+    def table(self, goal):
+        goal = (int(goal[0]), int(goal[1]))
+        if goal in self.tables:
+            return self.tables[goal]
+        d0 = _manhattan(START, goal)
+        best = [-10 ** 9] * self.P
+        for pos in range(25):
+            r, c = divmod(pos, 5)
+            dist = _manhattan((r, c), goal)
+            base_reward = 100 * (d0 - dist) + (500 if (r, c) == goal else 0)
+            for idx in self.reach[pos]:
+                val = base_reward - 50 * self.cost_sum[idx]
+                if val > best[idx]:
+                    best[idx] = val
+        for i in range(5):
+            stride = self.strides[i]
+            base = self.total[i] + 1
+            block = stride * base
+            for start in range(0, self.P, block):
+                for off in range(stride):
+                    prev = start + off
+                    for _ in range(1, base):
+                        cur = prev + stride
+                        if best[prev] > best[cur]:
+                            best[cur] = best[prev]
+                        prev = cur
+        self.tables[goal] = best
+        return best
+
+    def value(self, goal, holding):
+        h = tuple(int(v) for v in holding)
+        return 50 * sum(h) + self.table(goal)[self.index(h)]
+
+
+def allocations(total, limit=20000):
+    total = tuple(int(v) for v in total)
+    ranges = [range(v + 1) for v in total]
+    count = 0
+    for tup in itertools.product(*ranges):
+        yield tup
+        count += 1
+        if count >= limit:
+            break
+
+
+def heuristic_candidates(total, own_init):
+    total = tuple(int(v) for v in total)
+    own_init = tuple(int(v) for v in own_init)
+    seen = set()
+    cands = []
+    for x in (total, own_init):
+        if x not in seen:
+            seen.add(x)
+            cands.append(x)
+    for i in range(5):
+        x = list(own_init)
+        x[i] = total[i]
+        x = tuple(x)
+        if x not in seen:
+            seen.add(x)
+            cands.append(x)
+    x = tuple(min(total[i], own_init[i] + (total[i] - own_init[i]) // 2) for i in range(5))
+    if x not in seen:
+        seen.add(x)
+        cands.append(x)
+    return cands

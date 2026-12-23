@@ -1,0 +1,10 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "            else:\n                reward = 1000.0\n                if lives >= 3:\n                    penalty = 900.0\n                elif lives == 2:\n                    penalty = 1800.0\n                else:\n                    penalty = 8000.0\n                if deck <= 0 and lives > 1:\n                    penalty *= 0.7\n                val = signals.card_value(entry, fire, rem)\n                score = p * reward - (1.0 - p) * penalty - (1.0 - p) * val * 4.0\n                if isinstance(idx, int) and idx in touched and lives >= 2 and p > 0.0:\n                    score += 120.0 if len(touched) == 1 else 60.0",
+      "replace": "            else:\n                fresh = isinstance(idx, int) and idx in touched\n                need = 0.72 if lives >= 3 else (0.88 if lives == 2 else 2.0)\n                if fresh:\n                    need = 0.35 if lives >= 3 else (0.50 if lives == 2 else 2.0)\n                if deck <= 0 and lives > 1:\n                    need = max(0.25, need - 0.15)\n                if lives <= 1 or p < need:\n                    score = -10000.0\n                else:\n                    score = 2000.0 + p * 700.0\n                    if fresh:\n                        score += 160.0\n                        if p >= 0.9:\n                            score += 80.0\n                    if deck <= 0 and lives > 1:\n                        score += 100.0\n                    score = min(2999.0, score)"
+    }
+  ],
+  "note": "Gate risky plays by life-aware probability thresholds, allow lower thresholds when fresh or deck empty, never risk at one life, and prioritize fresh high-probability plays below enabling hints."
+}

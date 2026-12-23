@@ -1,0 +1,265 @@
+@@FILE strategy.py
+import signals
+
+
+def _hint_value(c, action_type, value, fire):
+    partner_hand = c.get("partner_hand", [])
+    entries = c.get("partner_card_knowledge", [])
+    new_playable = 0
+    new_future = 0
+    gain = 0
+    unique = 0
+    for i, card in enumerate(partner_hand):
+        entry = entries[i] if i < len(entries) else {
+            "plausible_colors": list(signals.COLORS),
+            "plausible_ranks": list(signals.RANKS),
+        }
+        after = signals.hint_updated_entry(entry, card, action_type, value)
+        before_cols = signals.get_colors(entry)
+        before_ranks = signals.get_ranks(entry)
+        after_cols = signals.get_colors(after)
+        after_ranks = signals.get_ranks(after)
+        shrink = max(0, len(before_cols) - len(after_cols))
+        shrink += max(0, len(before_ranks) - len(after_ranks))
+        gain += shrink
+        actual_play = signals.actual_playable(card, fire)
+        was = actual_play and signals.knowledge_forces_playable(entry, fire)
+        now = actual_play and signals.knowledge_forces_playable(after, fire)
+        if now and not was:
+            new_playable += 1
+            if len(after_cols) * len(after_ranks) <= 1:
+                unique += 1
+        col = card.get("color")
+        rank = card.get("rank")
+        f = fire.get(col, 0)
+        if rank > f and f < 5 and shrink > 0:
+            new_future += 1
+    return new_playable, new_future, gain, unique
+
+
+def advise(c, moves, memory):
+    fire = c.get("fireworks", {})
+    legal = c.get("legal_moves", [])
+    rem = signals.remaining_counts(c)
+    own_entries = c.get("own_card_knowledge", [])
+    tokens = c.get("information_tokens", 0)
+    lives = c.get("life_tokens", 3)
+    deck = c.get("deck_size", 0)
+
+    best = None
+    best_score = -10**9
+    best_type = ""
+
+    for move in legal:
+        atype = move.get("action_type")
+        score = -10000.0
+        if atype == "PLAY":
+            idx = move.get("card_index")
+            entry = own_entries[idx] if isinstance(idx, int) and 0 <= idx < len(own_entries) else {}
+            p = signals.play_probability(entry, fire, rem)
+            if p >= 0.999:
+                score = 10000.0
+            elif p <= 0.0:
+                score = -10000.0
+            else:
+                reward = 1000.0
+                if lives >= 3:
+                    penalty = 900.0
+                elif lives == 2:
+                    penalty = 1800.0
+                else:
+                    penalty = 8000.0
+                if deck <= 0 and lives > 1:
+                    penalty *= 0.7
+                val = signals.card_value(entry, fire, rem)
+                score = p * reward - (1.0 - p) * penalty - (1.0 - p) * val * 4.0
+        elif atype == "DISCARD":
+            idx = move.get("card_index")
+            entry = own_entries[idx] if isinstance(idx, int) and 0 <= idx < len(own_entries) else {}
+            val = signals.card_value(entry, fire, rem)
+            p = signals.play_probability(entry, fire, rem)
+            score = 100.0 - val * 10.0
+            if p > 0.0:
+                score -= p * 500.0
+            if tokens <= 2:
+                score += 50.0
+            elif tokens >= 6:
+                score -= 20.0
+            if isinstance(idx, int):
+                score += max(0, 5 - idx) * 2.0
+            if isinstance(entry, dict) and entry.get("color") is None and entry.get("rank") is None:
+                score += 20.0
+        elif atype in ("REVEAL_COLOR", "REVEAL_RANK"):
+            value = move.get("color") if atype == "REVEAL_COLOR" else move.get("rank")
+            new_p, new_f, gain, unique = _hint_value(c, atype, value, fire)
+            if new_p > 0:
+                score = 3000.0 + new_p * 300.0 + unique * 200.0 + gain * 8.0 + new_f * 30.0
+            elif tokens >= 4 and new_f > 0 and gain >= 3:
+                score = 100.0 + new_f * 20.0 + gain * 3.0
+            elif tokens >= 6 and gain >= 2:
+                score = 20.0 + gain
+            else:
+                score = -200.0
+            if tokens <= 1 and new_p == 0:
+                score = -500.0
+        if score > best_score:
+            best_score = score
+            best = move
+            best_type = str(atype)
+
+    if best is None:
+        best = legal[0] if legal else {"action_type": "DISCARD", "card_index": 0}
+
+    memory["last_type"] = best_type
+    evidence = {
+        "rule": "guaranteed>clue_playable>risky>discard",
+        "chosen": best_type,
+        "score": int(round(best_score)) if best_score > -10**8 else -9999,
+        "tokens": tokens,
+        "lives": lives,
+    }
+    return best, evidence
+@@FILE checks.py
+import signals
+import strategy
+
+assert signals.ranked([1, 2], float)[0][1] == 2
+fire = {"R": 1, "Y": 0, "G": 0, "W": 0, "B": 0}
+assert signals.is_playable_pair(("R", 1), fire)
+assert not signals.is_playable_pair(("Y", 1), fire)
+assert signals.knowledge_forces_playable(
+    {"color": "R", "rank": 1, "plausible_colors": ["R"], "plausible_ranks": [1]}, fire
+)
+assert not signals.knowledge_forces_playable(
+    {"color": None, "rank": None, "plausible_colors": ["R", "Y"], "plausible_ranks": [1]}, fire
+)
+
+entry = {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]}
+card = {"color": "R", "rank": 1}
+after_rank = signals.hint_updated_entry(entry, card, "REVEAL_RANK", 1)
+assert signals.get_ranks(after_rank) == [1]
+assert not signals.knowledge_forces_playable(after_rank, fire)
+after_color = signals.hint_updated_entry(entry, card, "REVEAL_COLOR", "R")
+assert signals.get_colors(after_color) == ["R"]
+assert not signals.knowledge_forces_playable(after_color, fire)
+after_both = signals.hint_updated_entry(after_color, card, "REVEAL_RANK", 1)
+assert signals.knowledge_forces_playable(after_both, fire)
+
+# Safe own play beats hint and discard.
+c = {
+    "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": fire, "discard_pile": [],
+    "partner_hand": [{"color": "Y", "rank": 1}],
+    "own_card_knowledge": [
+        {"color": "R", "rank": 1, "plausible_colors": ["R"], "plausible_ranks": [1]},
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]},
+    ],
+    "partner_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": [0, 1, 2, 3, 4]},
+    ],
+    "legal_moves": [
+        {"action_type": "PLAY", "card_index": 0},
+        {"action_type": "PLAY", "card_index": 1},
+        {"action_type": "DISCARD", "card_index": 1},
+        {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+    ],
+}
+move, ev = strategy.advise(c, [], {})
+assert move["action_type"] == "PLAY" and move["card_index"] == 0
+assert isinstance(ev, dict)
+
+# With no safe play, hinting partner's future playable rank is preferred.
+c2 = dict(c)
+c2["own_card_knowledge"] = [
+    {"color": None, "rank": None, "plausible_colors": ["Y", "G"],
+     "plausible_ranks": [0, 1, 2, 3, 4]},
+]
+c2["legal_moves"] = [
+    {"action_type": "DISCARD", "card_index": 0},
+    {"action_type": "REVEAL_RANK", "rank": 1, "target_offset": 1},
+]
+move2, _ = strategy.advise(c2, [], {})
+assert move2["action_type"] == "REVEAL_RANK" and move2["rank"] == 1
+
+# Without a safe or plausible play, discard is chosen over an unsafe play.
+c3 = dict(c2)
+c3["information_tokens"] = 0
+c3["own_card_knowledge"] = [
+    {"color": "Y", "rank": 1, "plausible_colors": ["Y"], "plausible_ranks": [1]},
+]
+c3["legal_moves"] = [{"action_type": "DISCARD", "card_index": 0},
+                     {"action_type": "PLAY", "card_index": 0}]
+move3, _ = strategy.advise(c3, [], {})
+assert move3["action_type"] == "DISCARD" and move3["card_index"] == 0
+
+# An uncertain play is avoided when lives are low.
+c4 = dict(c)
+c4["life_tokens"] = 1
+c4["information_tokens"] = 0
+c4["fireworks"] = {col: 0 for col in signals.COLORS}
+c4["own_card_knowledge"] = [
+    {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+     "plausible_ranks": [0, 1, 2, 3, 4]},
+]
+c4["legal_moves"] = [{"action_type": "PLAY", "card_index": 0},
+                     {"action_type": "DISCARD", "card_index": 0}]
+move4, _ = strategy.advise(c4, [], {})
+assert move4["action_type"] == "DISCARD"
+
+# Probabilistic play with 3 lives beats discarding a low-value card.
+fire0 = {col: 0 for col in signals.COLORS}
+c5 = {
+    "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": fire0, "discard_pile": [], "partner_hand": [],
+    "own_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": ["R"], "plausible_ranks": [0, 1]},
+        {"color": "Y", "rank": 4, "plausible_colors": ["Y"], "plausible_ranks": [4]},
+    ],
+    "partner_card_knowledge": [],
+    "legal_moves": [{"action_type": "PLAY", "card_index": 0},
+                    {"action_type": "DISCARD", "card_index": 1}],
+}
+move5, _ = strategy.advise(c5, [], {})
+assert move5["action_type"] == "PLAY" and move5["card_index"] == 0
+
+# Hint that makes partner's actually playable card provably playable is chosen.
+c6 = {
+    "seat": "P0", "round": 1, "rank_copies": [3, 2, 2, 2, 1],
+    "life_tokens": 3, "information_tokens": 4, "deck_size": 10,
+    "fireworks": fire0, "discard_pile": [],
+    "partner_hand": [{"color": "R", "rank": 0}],
+    "own_card_knowledge": [
+        {"color": "Y", "rank": 4, "plausible_colors": ["Y"], "plausible_ranks": [4]},
+    ],
+    "partner_card_knowledge": [
+        {"color": None, "rank": None, "plausible_colors": list(signals.COLORS),
+         "plausible_ranks": list(signals.RANKS)},
+    ],
+    "legal_moves": [
+        {"action_type": "DISCARD", "card_index": 0},
+        {"action_type": "REVEAL_RANK", "rank": 0, "target_offset": 1},
+        {"action_type": "REVEAL_COLOR", "color": "R", "target_offset": 1},
+    ],
+}
+move6, _ = strategy.advise(c6, [], {})
+assert move6["action_type"] == "REVEAL_RANK" and move6["rank"] == 0
+print("checks ok")
+@@FILE GUIDE.md
+# Decision guide
+
+`advise` returns one exact legal move plus compact evidence. Rule order:
+guaranteed play > clue that makes an actually-playable partner card provably
+playable > probabilistic play (life-dependent penalty) > lowest-value discard.
+Hints simulate partner knowledge via plausible lists, including negative
+information. Discards penalize playable/valuable cards, reward old and unknown
+cards, and adjust for token economy.
+
+Assumptions: plausible lists are consistent; `legal_moves` enforces token/life
+rules. Risks: stale plausible lists, heuristic weights, and endgame gambles
+where a calculated risk may beat a safe discard.
+@@END

@@ -1,0 +1,71 @@
+def revise(c, moves, base, evidence):
+    # If partner just hinted a card in our hand, and lives allow a speculative play,
+    # play the hinted card when its narrowed identity can be currently playable.
+    if not moves or base.get("action_type") == "PLAY":
+        return None
+    last = moves[-1]
+    if last.get("player") == c.get("seat"):
+        return None
+    mv = last.get("move", {})
+    at = mv.get("action_type")
+    if at not in ("REVEAL_RANK", "REVEAL_COLOR") or mv.get("target_offset") != 1:
+        return None
+    if c.get("life_tokens", 0) < 2:
+        return None
+
+    own = c.get("own_card_knowledge") or []
+    fw = c.get("fireworks") or {}
+    copies = c.get("rank_copies") or []
+    discards = c.get("discard_pile") or []
+    partner = c.get("partner_hand") or []
+
+    def visible_count(col, rank):
+        n = 0
+        for card in discards:
+            if card.get("color") == col and card.get("rank") == rank:
+                n += 1
+        for card in partner:
+            if card.get("color") == col and card.get("rank") == rank:
+                n += 1
+        if rank < fw.get(col, 0):
+            n += 1
+        return n
+
+    def possible_color(col, rank):
+        if not isinstance(rank, int) or rank < 0 or rank >= len(copies):
+            return True
+        return visible_count(col, rank) < copies[rank]
+
+    candidates = []
+    if at == "REVEAL_RANK":
+        rank = mv.get("rank")
+        for i, e in enumerate(own):
+            if e.get("rank") != rank and e.get("plausible_ranks") != [rank]:
+                continue
+            colors = e.get("plausible_colors")
+            if not colors:
+                col = e.get("color")
+                colors = [col] if col else []
+            colors = [col for col in colors if possible_color(col, rank)]
+            if not colors:
+                continue
+            hits = sum(1 for col in colors if fw.get(col) == rank)
+            if hits:
+                candidates.append((hits / len(colors), i))
+    elif at == "REVEAL_COLOR":
+        col = mv.get("color")
+        need = fw.get(col)
+        for i, e in enumerate(own):
+            if e.get("color") != col and e.get("plausible_colors") != [col]:
+                continue
+            ranks = e.get("plausible_ranks")
+            if not ranks:
+                r = e.get("rank")
+                ranks = [r] if r is not None else []
+            if need in ranks and possible_color(col, need):
+                candidates.append((1.0 / len(ranks), i))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (-x[0], x[1]))
+    return {"action_type": "PLAY", "card_index": candidates[0][1]}

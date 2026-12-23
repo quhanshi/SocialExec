@@ -1,0 +1,169 @@
+def compare(c, moves, base, evidence):
+    import math
+    role = c.get("role", "seeker")
+    moves = moves or []
+    n = len(moves)
+    round_no = c.get("round_no", n + 1)
+    max_rounds = c.get("max_rounds", 50)
+    base_action = base.get("action", 0)
+    if base_action not in (0, 1):
+        base_action = 0
+    alt_action = 1 - base_action
+    opp_seeker = (role == "hider")
+    conf_model = 0.8
+    MODELS = (
+        ("d_rep", "direct", "d", "rep"), ("d_alt", "direct", "d", "alt"),
+        ("d_0", "direct", "d", "0"), ("d_1", "direct", "d", "1"),
+        ("d_copy", "direct", "d", "copy"), ("d_anti", "direct", "d", "anti"),
+        ("r_rep", "respond", "r", "rep"), ("r_alt", "respond", "r", "alt"),
+        ("r_0", "respond", "r", "0"), ("r_1", "respond", "r", "1"),
+        ("r_copy", "respond", "r", "copy"), ("r_anti", "respond", "r", "anti"),
+        ("l2_rep", "level2", "l2", "rep"), ("l2_alt", "level2", "l2", "alt"),
+        ("l2_0", "level2", "l2", "0"), ("l2_1", "level2", "l2", "1"),
+        ("neutral", "neutral", "n", ""),
+    )
+
+    def best_resp(pred, is_seeker):
+        return pred if is_seeker else 1 - pred
+
+    def get_p(kind, param, my_last, opp_last):
+        if kind == "n":
+            return 0.5
+        if kind == "d":
+            if param == "rep":
+                pred = opp_last
+            elif param == "alt":
+                pred = 1 - opp_last
+            elif param == "0":
+                pred = 0
+            elif param == "1":
+                pred = 1
+            elif param == "copy":
+                pred = my_last
+            else:
+                pred = 1 - my_last
+        elif kind == "r":
+            if param == "rep":
+                pred_my = my_last
+            elif param == "alt":
+                pred_my = 1 - my_last
+            elif param == "0":
+                pred_my = 0
+            elif param == "1":
+                pred_my = 1
+            elif param == "copy":
+                pred_my = opp_last
+            else:
+                pred_my = 1 - opp_last
+            pred = best_resp(pred_my, opp_seeker)
+        else:
+            if param == "rep":
+                pred_opp = opp_last
+            elif param == "alt":
+                pred_opp = 1 - opp_last
+            elif param == "0":
+                pred_opp = 0
+            else:
+                pred_opp = 1
+            my_guess = best_resp(pred_opp, role == "seeker")
+            pred = best_resp(my_guess, opp_seeker)
+        p = conf_model if pred == 0 else 1.0 - conf_model
+        if p < 0.02:
+            p = 0.02
+        elif p > 0.98:
+            p = 0.98
+        return p
+
+    def model_preds(hist):
+        if not hist:
+            return [(m[0], m[1], 0.5) for m in MODELS]
+        last = hist[-1]
+        my_last = int(last.get("my_choice", 0)) & 1
+        opp_last = int(last.get("opponent_choice", 0)) & 1
+        return [(name, fam, get_p(kind, param, my_last, opp_last))
+                for name, fam, kind, param in MODELS]
+
+    def weights_for(hist):
+        m = len(MODELS)
+        ll = [0.0] * m
+        L = len(hist)
+        for t in range(1, L):
+            preds = model_preds(hist[:t])
+            actual = int(hist[t].get("opponent_choice", 0)) & 1
+            w = 0.97 ** (L - 1 - t)
+            for i, item in enumerate(preds):
+                p = item[2]
+                prob = p if actual == 0 else 1.0 - p
+                if prob < 0.02:
+                    prob = 0.02
+                elif prob > 0.98:
+                    prob = 0.98
+                ll[i] += w * math.log(prob)
+        maxll = max(ll) if ll else 0.0
+        beta = 0.6
+        raw = [math.exp(beta * (x - maxll)) for x in ll]
+        tot = sum(raw) + 1e-9
+        return [r / tot for r in raw]
+
+    def opp_p0(hist):
+        ws = weights_for(hist)
+        preds = model_preds(hist)
+        p0 = sum(w * item[2] for w, item in zip(ws, preds))
+        if p0 < 0.02:
+            p0 = 0.02
+        elif p0 > 0.98:
+            p0 = 0.98
+        return p0, ws, preds
+
+    def imm(a, p0):
+        p_eq = p0 if a == 0 else 1.0 - p0
+        return (2.0 * p_eq - 1.0) if role == "seeker" else (1.0 - 2.0 * p_eq)
+
+    def payoff(a, o):
+        eq = (a == o)
+        if role == "seeker":
+            return 1 if eq else -1
+        return -1 if eq else 1
+
+    def action_val(hist, a, p0):
+        im = imm(a, p0)
+        if round_no >= max_rounds:
+            return im, 0.0, im
+        strat = 0.0
+        for o, prob_o in ((0, p0), (1, 1.0 - p0)):
+            if prob_o <= 0.0:
+                continue
+            entry = {"round": round_no, "my_choice": a,
+                     "opponent_choice": o, "my_payoff": payoff(a, o)}
+            h2 = list(hist) + [entry]
+            p0n, _, _ = opp_p0(h2)
+            nxt = max(imm(0, p0n), imm(1, p0n))
+            strat += prob_o * nxt
+        return im, strat, im + strat
+
+    p0, ws, preds = opp_p0(moves)
+    b_im, b_st, b_tot = action_val(moves, base_action, p0)
+    a_im, a_st, a_tot = action_val(moves, alt_action, p0)
+    conf_est = abs(2.0 * p0 - 1.0)
+    if conf_est > 1.0:
+        conf_est = 1.0
+    margin = 0.06 + 0.10 * (1.0 - conf_est)
+    dom_idx = max(range(len(ws)), key=lambda i: ws[i]) if ws else 0
+    dom_fam = MODELS[dom_idx][1] if MODELS else "neutral"
+    ev = evidence or {}
+    cval = ev.get("c", 0.0)
+    if cval is None:
+        cval = 0.0
+    top = ev.get("top", "none")
+    preserve = (cval >= 0.999 and top not in (None, "none"))
+    prefer = (not preserve) and (a_tot > b_tot + margin)
+    facts = {
+        "base": round(b_tot, 3), "alt": round(a_tot, 3),
+        "bi": round(b_im, 3), "ai": round(a_im, 3),
+        "bs": round(b_st, 3), "as": round(a_st, 3),
+        "p0": round(p0, 3), "conf": round(conf_est, 3),
+        "margin": round(margin, 3), "dom": dom_fam,
+        "top": MODELS[dom_idx][0], "n": n,
+        "last": bool(round_no >= max_rounds), "pres": bool(preserve),
+    }
+    return ({"action": alt_action}, bool(prefer), facts)

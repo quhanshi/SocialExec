@@ -1,0 +1,39 @@
+import signals
+import strategy
+
+board = [[0] * 5 for _ in range(5)]
+records = signals.build_path_records(board, [4, 0, 0, 0, 0])
+assert signals.value_scan(records, (0, 0), (0, 0, 0, 0, 0), board) == 0
+assert signals.value_scan(records, (0, 0), (2, 0, 0, 0, 0), board) == 200
+assert signals.value_scan(records, (0, 0), (5, 0, 0, 0, 0), board) == 950
+
+allocs = list(signals.allocations([1, 1, 0, 0, 0], 10))
+assert len(allocs) == 4 and (1, 1, 0, 0, 0) in allocs
+assert strategy._complement((4, 0, 0, 0, 0), (2, 0, 0, 0, 0)) == (2, 0, 0, 0, 0)
+assert strategy._demand(700, 1) == 350 and strategy._demand(700, 6) == 0
+assert strategy._demand(0, 1) == 0
+
+c = {
+    "seat": "P0",
+    "round": 1,
+    "board": board,
+    "color_names": ["a", "b", "c", "d", "e"],
+    "own_goal": [0, 0],
+    "own_initial_chips": [2, 0, 0, 0, 0],
+    "opponent_initial_chips": [2, 0, 0, 0, 0],
+    "total_chip_pool": [4, 0, 0, 0, 0],
+    "own_initial_utility": 200,
+    "incoming_offer_for_me": None,
+    "can_accept": False,
+    "actions_elapsed": 0,
+    "max_actions": 100,
+}
+move, evidence = strategy.advise(c, [], {})
+assert isinstance(move, dict) and isinstance(evidence, dict)
+assert move.get("action") in ("propose", "accept", "withdraw")
+if move.get("action") == "propose":
+    offer = move.get("offer")
+    assert isinstance(offer, list) and len(offer) == 5
+    assert all(0 <= offer[i] <= c["total_chip_pool"][i] for i in range(5))
+    assert offer != c["own_initial_chips"]
+assert isinstance(evidence, dict)

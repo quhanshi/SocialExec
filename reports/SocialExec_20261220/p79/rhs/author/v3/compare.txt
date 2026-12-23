@@ -1,0 +1,114 @@
+def compare(c, moves, base, evidence):
+    role = c.get("role", "seeker")
+    max_rounds = c.get("max_rounds", 50)
+    n = len(moves)
+    rem = max(0, max_rounds - n)
+    base_action = base.get("action", 0)
+    if base_action not in (0, 1):
+        base_action = 0
+    alt_action = 1 - base_action
+    alt_dict = {"action": alt_action}
+
+    c_ev = evidence.get("c", 0.0)
+    q_ev = evidence.get("q", 0.5)
+    if c_ev >= 0.95 and (q_ev <= 0.02 or q_ev >= 0.98):
+        facts = {
+            "alt": alt_action, "pref": False, "hcd": True,
+            "gain": 0.0, "evb": 0.0, "eva": 0.0,
+            "w2": 0.0, "thr": 0.0, "risk": 0.0,
+            "rem": rem, "conf": round(c_ev, 2), "n": n
+        }
+        return alt_dict, False, facts
+
+    our = [m.get("my_choice", 0) for m in moves]
+    opp = [m.get("opponent_choice", 0) for m in moves]
+
+    alphas = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+    total_w = 0.0
+    sum_wp = 0.0
+    best_skill = 0.0
+    for alpha in alphas:
+        p = 0.5
+        p_before = []
+        for t in range(n):
+            p_before.append(p)
+            a = our[t]
+            p = (1.0 - alpha) * p + alpha * (1.0 if a == 0 else 0.0)
+        p_next = p
+        sw = 0.0
+        scw = 0.0
+        for t in range(1, n):
+            pt = p_before[t]
+            conf = abs(2.0 * pt - 1.0)
+            if conf < 1e-6:
+                continue
+            if role == "seeker":
+                pred_opp = 1 if pt > 0.5 else 0
+            else:
+                pred_opp = 0 if pt > 0.5 else 1
+            correct = 1.0 if pred_opp == opp[t] else 0.0
+            w = conf
+            sw += w
+            scw += w * correct
+        acc = scw / sw if sw > 0.0 else 0.5
+        skill = max(0.0, acc - 0.5)
+        if skill > best_skill:
+            best_skill = skill
+        weight = (skill * 2.0) ** 2 * min(sw, 10.0)
+        total_w += weight
+        sum_wp += weight * p_next
+
+    p_me_0 = (0.5 + sum_wp) / (1.0 + total_w)
+    conf_h2 = min(1.0, abs(2.0 * p_me_0 - 1.0) * 3.0)
+    w2 = (total_w / (total_w + 2.0)) * conf_h2 if total_w > 0.0 else 0.0
+
+    p_opp0 = evidence.get("p", 0.5)
+    if p_opp0 < 0.0:
+        p_opp0 = 0.0
+    elif p_opp0 > 1.0:
+        p_opp0 = 1.0
+
+    def ev_h1(action):
+        if role == "seeker":
+            prob_match = p_opp0 if action == 0 else (1.0 - p_opp0)
+            return 2.0 * prob_match - 1.0
+        else:
+            prob_mismatch = (1.0 - p_opp0) if action == 0 else p_opp0
+            return 2.0 * prob_mismatch - 1.0
+
+    if p_me_0 > 0.5 + 1e-9:
+        opp_h2 = 1 if role == "seeker" else 0
+        ev_h2_active = True
+    elif p_me_0 < 0.5 - 1e-9:
+        opp_h2 = 0 if role == "seeker" else 1
+        ev_h2_active = True
+    else:
+        opp_h2 = None
+        ev_h2_active = False
+
+    def ev_h2(action):
+        if not ev_h2_active:
+            return 0.0
+        if role == "seeker":
+            return 1.0 if action == opp_h2 else -1.0
+        else:
+            return 1.0 if action != opp_h2 else -1.0
+
+    ev_base = (1.0 - w2) * ev_h1(base_action) + w2 * ev_h2(base_action)
+    ev_alt = (1.0 - w2) * ev_h1(alt_action) + w2 * ev_h2(alt_action)
+    gain = ev_alt - ev_base
+
+    frac = rem / float(max_rounds) if max_rounds > 0 else 0.0
+    risk = 0.6 * frac + (0.1 if w2 < 0.2 else 0.0)
+    threshold = 0.05 + risk
+    prefer = gain > threshold
+
+    facts = {
+        "alt": alt_action, "pref": prefer, "hcd": False,
+        "gain": round(gain, 3), "evb": round(ev_base, 3),
+        "eva": round(ev_alt, 3), "w2": round(w2, 3),
+        "pme": round(p_me_0, 3), "thr": round(threshold, 3),
+        "risk": round(risk, 3), "rem": rem,
+        "conf": round(c_ev, 2), "n": n
+    }
+    return alt_dict, prefer, facts

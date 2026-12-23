@@ -1,0 +1,9 @@
+# Decision guide
+
+`advise` returns a native move dict plus compact evidence. It computes reachable utility for chip holdings on the 5x5 board and infers the opponent's likely goal from their proposals.
+
+Proposal ranking keeps the credible initial opening and counter logic, but now allows a small affordable concession (up to 100 utility) to improve the counterparty's gain, avoiding over-claiming an unneeded chip. Strictly mutually beneficial offers are tried before zero-surplus fallbacks. Incoming offers are accepted when they meet our concession demand and no meaningfully better counter-offer exists, preventing premature acceptance of marginal gains.
+
+Assumptions: utility is as described and proposals are pool-bounded. Risks: misleading proposals can misidentify the opponent's goal; large pools make allocation search approximate; short horizons can favor early settlement.
+
+Extend final positive-gain acceptance clause to also accept when the best outgoing offer cannot beat the known gain after at least one extra action.

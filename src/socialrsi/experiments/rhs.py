@@ -100,6 +100,7 @@ def plan(args: Any, *, run_mode: str = "screen_live") -> list[SocialTomEpisode]:
         effort=getattr(args, "effort", "low"),
         run_mode=run_mode,
         program_path=getattr(args, "program", None),
+        initial_workspace_path=getattr(args, "initial_workspace", None),
         smoke_probe_bash=bool(getattr(args, "smoke_probe_bash", False)),
     )
 
@@ -247,6 +248,7 @@ def smoke(args: Any) -> dict[str, Any]:
         arms=getattr(args, "arms", None) or list(FOUR_METHODS),
         model="scripted-rhs",
         program=getattr(args, "program", None),
+        initial_workspace=getattr(args, "initial_workspace", None),
         effort="low",
         smoke_probe_bash=True,
     )
@@ -281,6 +283,7 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c.add_argument("--repeats", nargs="+", type=int, default=[0])
         c.add_argument("--arms", nargs="+", default=None)
         c.add_argument("--program", type=Path, help="Frozen policy JSON for --arms Frozen")
+        c.add_argument("--initial-workspace", type=Path, help="Task workspace JSON for the SocialExec arm")
         c.add_argument("--model", default=DEFAULT_MODEL)
         c.add_argument("--effort", choices=("low", "high"), default="low")
         if name == "preview":

@@ -1,0 +1,18 @@
+def revise(c, moves, base, evidence):
+    # If the base found no guaranteed play but an own card has a single known rank whose every plausible color is at rank-1, play that card.
+    if not isinstance(base, dict) or base.get("action_type") == "PLAY":
+        return None
+    if evidence.get("safe", 0) != 0:
+        return None
+    fw = c.get("fireworks", {})
+    for i, k in enumerate(c.get("own_card_knowledge", [])):
+        rs = k.get("plausible_ranks") or []
+        cs = k.get("plausible_colors") or []
+        if len(rs) != 1 or rs[0] is None or not cs:
+            continue
+        r = rs[0]
+        if all(fw.get(col, -10) == r - 1 for col in cs):
+            if any(m.get("action_type") == "PLAY" and m.get("card_index") == i
+                   for m in c.get("legal_moves", [])):
+                return {"action_type": "PLAY", "card_index": i}
+    return None

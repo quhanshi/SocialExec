@@ -1,0 +1,25 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "def _blocked_colors(fire, rem):\n    blocked = set()\n    for col in COLORS:\n        f = fire.get(col, 0)\n        if f >= 5:\n            continue\n        if rem.get((col, f), 0) <= 0:\n            blocked.add(col)\n    return blocked",
+      "replace": "def _blocked_colors(fire, rem, partner_hand=None):\n    held = set()\n    for card in partner_hand or []:\n        held.add((card.get(\"color\"), card.get(\"rank\")))\n    blocked = set()\n    for col in COLORS:\n        f = fire.get(col, 0)\n        if f >= 5:\n            continue\n        if rem.get((col, f), 0) <= 0 and (col, f) not in held:\n            blocked.add(col)\n    return blocked"
+    },
+    {
+      "file": "strategy.py",
+      "find": "blocked = _blocked_colors(fire, rem)",
+      "replace": "blocked = _blocked_colors(fire, rem, c.get(\"partner_hand\", []))"
+    },
+    {
+      "file": "strategy.py",
+      "find": "    if lives >= 3:\n        threshold = 0.78\n    elif lives == 2:\n        threshold = 0.9\n    else:\n        threshold = 0.98",
+      "replace": "    if lives >= 3:\n        threshold = 0.65\n    elif lives == 2:\n        threshold = 0.82\n    else:\n        threshold = 0.95"
+    },
+    {
+      "file": "strategy.py",
+      "find": "                if new_p == 0 and new_f == 0 and shrink <= 1:\n                    score = min(score, -250)\n                kind = \"hint\"",
+      "replace": "                if new_p == 0 and new_f == 0 and shrink <= 1:\n                    score = min(score, -250)\n                if deck <= 1 and new_p == 0:\n                    score -= 350\n                kind = \"hint\""
+    }
+  ],
+  "note": "Count held partner prerequisites when blocking colors, lower risky-play thresholds with spare lives, and penalize clues with no immediate playable when deck is nearly empty."
+}

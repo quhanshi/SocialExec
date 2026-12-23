@@ -1,0 +1,154 @@
+# Deterministic synthetic checks of the strategy and signals.
+import json
+import signals
+import strategy
+
+
+def make_history(opp_seq, role="seeker", my_seq=None):
+    if my_seq is None:
+        my_seq = [0] * len(opp_seq)
+    hist = []
+    for i, (a, b) in enumerate(zip(my_seq, opp_seq), start=1):
+        win = (a == b) if role == "seeker" else (a != b)
+        p = 1 if win else -1
+        hist.append({
+            "round": i,
+            "my_choice": a,
+            "opponent_choice": b,
+            "my_payoff": p,
+        })
+    return hist
+
+
+# ranked helper
+assert signals.ranked([1, 2], float)[0][1] == 2
+
+# opening-prior helper: weak const-1 prior, then oppose-my-last prior
+assert signals.seeker_opening_prior([]) == (1, "const1_prior")
+h_last0 = [{"round": 1, "my_choice": 0, "opponent_choice": 0, "my_payoff": 1}]
+assert signals.seeker_opening_prior(h_last0) == (1, "oppose_my_prior")
+h_last1 = [{"round": 1, "my_choice": 1, "opponent_choice": 0, "my_payoff": -1}]
+assert signals.seeker_opening_prior(h_last1) == (0, "oppose_my_prior")
+
+# empty history models
+m = signals.predict_models([])
+assert m["const0"] == 0 and m["const1"] == 1
+assert "repeat_opp" not in m
+
+# one-round models
+h1 = [{"round": 1, "my_choice": 0, "opponent_choice": 0, "my_payoff": 1}]
+m = signals.predict_models(h1)
+assert m["repeat_opp"] == 0
+assert m["switch_opp"] == 1
+assert m["copy_my"] == 0
+assert m["oppose_my"] == 1
+assert m["wsls_opp"] == 1
+
+# wsls_opp when opponent won (my_payoff=-1): repeat
+h1w = [{"round": 1, "my_choice": 0, "opponent_choice": 0, "my_payoff": -1}]
+assert signals.predict_models(h1w)["wsls_opp"] == 0
+
+# constant opponent: const-like model should dominate
+h_const = make_history([0, 0, 0, 0, 0], role="seeker")
+best = signals.best_prediction(h_const)
+assert best is not None
+assert best[1] == 0
+assert best[2] > 0.6
+
+# strategy legal move for seeker against constant 0
+move, ev = strategy.advise(
+    {"role": "seeker", "round_no": 6, "max_rounds": 50, "round_history": h_const},
+    h_const,
+    {},
+)
+assert move["action"] in (0, 1)
+assert move["action"] == 0
+assert ev["mode"] == "model"
+assert len(json.dumps(ev)) < 600
+
+# strategy legal move for hider against constant 0
+h_const_h = make_history([0, 0, 0, 0, 0], role="hider")
+move, ev = strategy.advise(
+    {"role": "hider", "round_no": 6, "max_rounds": 50, "round_history": h_const_h},
+    h_const_h,
+    {},
+)
+assert move["action"] in (0, 1)
+assert move["action"] == 1
+assert ev["mode"] == "model"
+assert len(json.dumps(ev)) < 600
+
+# alternating opponent: switch/period model predicts next 0 after last 1
+h_alt = make_history([0, 1, 0, 1, 0, 1, 0, 1], role="seeker")
+best = signals.best_prediction(h_alt)
+assert best is not None
+assert best[1] == 0
+move, ev = strategy.advise(
+    {"role": "seeker", "round_no": 9, "max_rounds": 50, "round_history": h_alt},
+    h_alt,
+    {},
+)
+assert move["action"] == 0
+assert ev["mode"] == "model"
+
+# seeker opening with no history uses the calibration prior, legal move
+move, ev = strategy.advise(
+    {"role": "seeker", "round_no": 1, "max_rounds": 50, "round_history": []},
+    [],
+    {},
+)
+assert move["action"] == 1
+assert ev["mode"] == "opening_prior"
+assert ev["prior"] == "const1_prior"
+assert len(json.dumps(ev)) < 600
+
+# seeker early with one round and no validated model uses oppose-my prior
+move, ev = strategy.advise(
+    {"role": "seeker", "round_no": 2, "max_rounds": 50, "round_history": h_last0},
+    h_last0,
+    {},
+)
+assert move["action"] == 1
+assert ev["mode"] == "opening_prior"
+assert ev["prior"] == "oppose_my_prior"
+
+# hider fallback with no history remains random-mode and legal
+move, ev = strategy.advise(
+    {"role": "hider", "round_no": 1, "max_rounds": 50, "round_history": []},
+    [],
+    {},
+)
+assert move["action"] in (0, 1)
+assert ev["mode"] == "random"
+assert len(json.dumps(ev)) < 600
+
+# hider with one history and no validated model remains random-mode
+move, ev = strategy.advise(
+    {"role": "hider", "round_no": 2, "max_rounds": 50, "round_history": h1},
+    h1,
+    {},
+)
+assert move["action"] in (0, 1)
+assert ev["mode"] == "random"
+assert len(json.dumps(ev)) < 600
+
+# last turn remains legal and evidence is small JSON-compatible
+move, ev = strategy.advise(
+    {"role": "seeker", "round_no": 50, "max_rounds": 50, "round_history": h_const},
+    h_const,
+    {},
+)
+assert move["action"] in (0, 1)
+assert json.dumps(move)
+assert json.dumps(ev)
+assert len(json.dumps(ev)) < 600
+
+# memory is not required and remains JSON-compatible
+mem = {}
+strategy.advise(
+    {"role": "hider", "round_no": 2, "max_rounds": 50, "round_history": h1},
+    h1,
+    mem,
+)
+assert isinstance(mem, dict)
+assert json.dumps(mem)

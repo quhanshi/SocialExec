@@ -1,0 +1,60 @@
+def revise(c, moves, base, evidence):
+    if not isinstance(base, dict) or evidence.get("safe", 0) != 0:
+        return None
+    if base.get("action_type") not in ("REVEAL_COLOR", "REVEAL_RANK"):
+        return None
+
+    fireworks = c.get("fireworks", {})
+    hands = c.get("partner_hand", [])
+    knowledge = c.get("partner_card_knowledge", [])
+    if len(hands) != len(knowledge):
+        return None
+
+    candidates = []
+    for i, (card, known) in enumerate(zip(hands, knowledge)):
+        color = card.get("color")
+        rank = card.get("rank")
+        if color is None or rank is None:
+            continue
+        next_rank = fireworks.get(color)
+        if next_rank is None or rank >= next_rank:
+            continue
+
+        colors = known.get("plausible_colors", [])
+        ranks = known.get("plausible_ranks", [])
+
+        if len(colors) == 1 and colors[0] == color and len(ranks) > 1 and rank in ranks:
+            candidates.append((0, i, {"action_type": "REVEAL_RANK",
+                                      "target_offset": 1,
+                                      "rank": rank}))
+        if len(ranks) == 1 and ranks[0] == rank and len(colors) > 1 and color in colors:
+            candidates.append((1, i, {"action_type": "REVEAL_COLOR",
+                                      "target_offset": 1,
+                                      "color": color}))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    action = candidates[0][2]
+
+    if base.get("target_offset") == 1 and base.get("action_type") == action["action_type"]:
+        if action["action_type"] == "REVEAL_RANK" and base.get("rank") == action.get("rank"):
+            return None
+        if action["action_type"] == "REVEAL_COLOR" and base.get("color") == action.get("color"):
+            return None
+
+    legal = c.get("legal_moves")
+    if legal is not None:
+        ok = False
+        for move in legal:
+            if move.get("action_type") != action["action_type"] or move.get("target_offset") != 1:
+                continue
+            if action["action_type"] == "REVEAL_RANK" and move.get("rank") == action.get("rank"):
+                ok = True
+            if action["action_type"] == "REVEAL_COLOR" and move.get("color") == action.get("color"):
+                ok = True
+        if not ok:
+            return None
+
+    return action

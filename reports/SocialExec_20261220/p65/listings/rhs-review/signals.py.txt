@@ -1,0 +1,79 @@
+# Reusable calculations for repeated hide-and-seek.
+NAMES = (
+    "const0",
+    "const1",
+    "repeat",
+    "alternate",
+    "copy_me",
+    "anti_me",
+    "win_stay",
+    "win_switch",
+)
+
+
+def ranked(options, value):
+    """Return (score, option) pairs, highest first, preserving order on ties."""
+    return sorted(((value(o), o) for o in options), key=lambda pair: -pair[0])
+
+
+def opponent_next_zero_prob(moves):
+    """Estimate probability the opponent plays 0 next, from simple predictors."""
+    if not moves:
+        return 0.5, {"best": "none", "acc": 0.5, "wsum": 0.0}
+
+    n = len(moves)
+    decay = 0.9
+    k = len(NAMES)
+    correct = [0.0] * k
+    total = 0.0
+
+    # Score each predictor on past rounds, weighting recent rounds more.
+    for t in range(1, n):
+        prev = moves[t - 1]
+        actual = moves[t]["opponent_choice"]
+        po = prev["opponent_choice"]
+        pm = prev["my_choice"]
+        opp_won = prev.get("my_payoff", 0) < 0
+        win_stay = po if opp_won else 1 - po
+        win_switch = 1 - po if opp_won else po
+        preds = (0, 1, po, 1 - po, pm, 1 - pm, win_stay, win_switch)
+        w = decay ** (n - 1 - t)
+        total += w
+        for i, p in enumerate(preds):
+            if p == actual:
+                correct[i] += w
+
+    prior = 2.0
+    weights = []
+    accs = []
+    for i in range(k):
+        acc = (correct[i] + prior * 0.5) / (total + prior)
+        accs.append(acc)
+        weights.append(max(0.0, acc - 0.5) * min(total, 10.0))
+
+    # Current predictions use the latest completed round.
+    last = moves[-1]
+    po = last["opponent_choice"]
+    pm = last["my_choice"]
+    opp_won = last.get("my_payoff", 0) < 0
+    win_stay = po if opp_won else 1 - po
+    win_switch = 1 - po if opp_won else po
+    preds = (0, 1, po, 1 - po, pm, 1 - pm, win_stay, win_switch)
+
+    base = 1.0
+    num = base * 0.5
+    den = base
+    for i, p in enumerate(preds):
+        w = weights[i]
+        if w > 0.0:
+            num += w * (1.0 if p == 0 else 0.0)
+            den += w
+    p0 = num / den
+
+    best_i = max(range(k), key=lambda i: weights[i])
+    info = {
+        "best": NAMES[best_i],
+        "acc": round(accs[best_i], 2),
+        "wsum": round(sum(weights), 2),
+    }
+    return p0, info

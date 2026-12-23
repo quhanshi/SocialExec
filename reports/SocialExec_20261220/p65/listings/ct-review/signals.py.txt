@@ -1,0 +1,106 @@
+import itertools
+import random
+from collections import deque
+
+GOALS = [(r, c) for r in range(5) for c in range(5)]
+DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+MAX_BFS_STATES = 100000
+MAX_FRONTIER_PER_CELL = 100
+
+
+def manhattan(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def build_frontier(board, goal):
+    """BFS from (2,2) tracking Pareto-optimal chip-cost vectors per cell."""
+    goal = (int(goal[0]), int(goal[1]))
+    d0 = manhattan((2, 2), goal)
+    start = (2, 2)
+    zero = (0, 0, 0, 0, 0)
+    frontiers = {start: [zero]}
+    queue = deque([(start, zero)])
+    visited = {(start, zero)}
+    states = 0
+    while queue and states < MAX_BFS_STATES:
+        (r, c), cv = queue.popleft()
+        states += 1
+        for dr, dc in DIRS:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < 5 and 0 <= nc < 5:
+                color = int(board[nr][nc])
+                new_cv = list(cv)
+                new_cv[color] += 1
+                new_cv = tuple(new_cv)
+                cell = (nr, nc)
+                existing_list = frontiers.get(cell, [])
+                dominated = False
+                for e in existing_list:
+                    if all(e[i] <= new_cv[i] for i in range(5)):
+                        dominated = True
+                        break
+                if dominated:
+                    continue
+                kept = [e for e in existing_list if not all(new_cv[i] <= e[i] for i in range(5))]
+                if len(kept) >= MAX_FRONTIER_PER_CELL:
+                    continue
+                kept.append(new_cv)
+                frontiers[cell] = kept
+                if (cell, new_cv) not in visited:
+                    visited.add((cell, new_cv))
+                    queue.append((cell, new_cv))
+    rewards = {}
+    flist = []
+    for cell, cvs in frontiers.items():
+        dist = manhattan(cell, goal)
+        reward = 100 * (d0 - dist) + (500 if cell == goal else 0)
+        rewards[cell] = reward
+        sorted_cvs = sorted(cvs, key=sum)
+        flist.append((cell, [(cv, sum(cv)) for cv in sorted_cvs]))
+    return flist, rewards
+
+
+def value_from_frontier(frontier_data, holding):
+    flist, rewards = frontier_data
+    h = tuple(int(v) for v in holding)
+    best = 0
+    for cell, cvs in flist:
+        reward = rewards[cell]
+        for cv, s in cvs:
+            if (cv[0] <= h[0] and cv[1] <= h[1] and cv[2] <= h[2]
+                    and cv[3] <= h[3] and cv[4] <= h[4]):
+                val = reward - 50 * s
+                if val > best:
+                    best = val
+                break
+    return 50 * (h[0] + h[1] + h[2] + h[3] + h[4]) + best
+
+
+def allocations(total, limit=20000):
+    total = tuple(int(v) for v in total)
+    size = 1
+    for v in total:
+        size *= (v + 1)
+    if size <= limit:
+        for tup in itertools.product(*(range(v + 1) for v in total)):
+            yield tup
+    else:
+        for _ in range(limit):
+            yield tuple(random.randint(0, v) for v in total)
+
+
+def build_path_records(board, total):
+    return {"board": board, "total": tuple(int(v) for v in total), "start": (2, 2)}
+
+
+def make_table(records, goal, total, board):
+    return {"goal": tuple(int(v) for v in goal), "board": board}
+
+
+def query(spec, records, goal, holding, board):
+    return value_scan(records, goal, holding, board)
+
+
+def value_scan(records, goal, holding, board):
+    fd = build_frontier(board, goal)
+    return value_from_frontier(fd, holding)

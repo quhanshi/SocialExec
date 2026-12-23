@@ -1,0 +1,19 @@
+# Decision guide
+
+`advise(c, moves, memory)` returns one exact legal move plus compact evidence.
+Ordered policy: (1) play a provably playable own card (prefer one completing
+a color); (2) hint that makes a partner card provably playable, plus future
+narrowing and unique-card protection; (3) gamble only when playable
+probability clears a lives- and card-criticality-dependent threshold; (4)
+useful hint; (5) discard the cheapest slot, adding an oldest-slot tiebreak,
+a token-recovery bonus at zero tokens, and zeroing costs of blocked colors
+and unplayed dead ranks.
+
+Risks: plausible-set weighting can misrank contested cards, and partner
+responses to non-forcing knowledge are assumed conservative.
+
+Protect positively hinted live slots from discard; infer own cards touched by last partner hint and promote reasonable touched plays when lives>=2, while keeping one-life risky plays suppressed and impossible plays rejected.
+
+Blocked colors now count visible partner cards; hints value playable-card help and are penalized when tokens are low and no play is forced; speculative plays need spare lives or high confidence.
+
+Penalize hints that do not enable a guaranteed play by 190 (plus 120 if they miss playable cards), with reduced penalties at 7-8 tokens.

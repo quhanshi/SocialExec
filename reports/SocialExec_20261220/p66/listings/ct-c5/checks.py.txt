@@ -1,0 +1,84 @@
+import signals
+import strategy
+
+# Basic helper / value sanity checks.
+board0 = [[0] * 5 for _ in range(5)]
+records = signals.build_path_records(board0, [4, 0, 0, 0, 0])
+assert signals.value_scan(records, (0, 0), (0, 0, 0, 0, 0), board0) == 0
+assert signals.value_scan(records, (0, 0), (2, 0, 0, 0, 0), board0) == 200
+assert signals.value_scan(records, (0, 0), (5, 0, 0, 0, 0), board0) == 950
+
+allocs = list(signals.allocations([1, 1, 0, 0, 0], 10))
+assert len(allocs) == 4 and (1, 1, 0, 0, 0) in allocs
+assert strategy._complement((4, 0, 0, 0, 0), (2, 0, 0, 0, 0)) == (2, 0, 0, 0, 0)
+assert strategy._required_gain(700, 1) == 200 and strategy._required_gain(700, 5) == 0
+
+# Two-color board: upper-left reachable with color 0, lower-right with color 1.
+board = [
+    [0, 0, 0, 0, 1],
+    [0, 0, 0, 0, 1],
+    [0, 0, 0, 1, 1],
+    [1, 1, 1, 1, 1],
+    [1, 1, 1, 1, 1],
+]
+# own_init [2,2] -> goal (0,0) value 300; opp_init [2,3] -> goal (4,4) value 400.
+recs = signals.build_path_records(board, [4, 5, 0, 0, 0])
+assert signals.value_scan(recs, (0, 0), (2, 2, 0, 0, 0), board) == 300
+assert signals.value_scan(recs, (4, 4), (2, 3, 0, 0, 0), board) == 400
+
+base_c = {
+    "seat": "P0",
+    "round": 2,
+    "board": board,
+    "color_names": ["a", "b", "c", "d", "e"],
+    "own_goal": [0, 0],
+    "own_initial_chips": [2, 2, 0, 0, 0],
+    "opponent_initial_chips": [2, 3, 0, 0, 0],
+    "total_chip_pool": [4, 5, 0, 0, 0],
+    "own_initial_utility": 300,
+    "incoming_offer_for_me": None,
+    "can_accept": False,
+    "actions_elapsed": 1,
+    "max_actions": 100,
+}
+# Opponent's proposal [0,5] reveals their goal is (4,4).
+moves = [
+    {"id": 0, "player": "P0", "action": "propose", "offer_for_actor": [2, 2, 0, 0, 0]},
+    {"id": 1, "player": "P1", "action": "propose", "offer_for_actor": [0, 5, 0, 0, 0]},
+]
+move, evidence = strategy.advise(base_c, moves, {})
+assert move.get("action") == "propose"
+# Small affordable concession: [4,0] (uo 600, ug 550) beats [4,1] (uo 650, ug 500).
+assert move.get("offer") == [4, 0, 0, 0, 0], move
+assert evidence.get("opp_goal") == [4, 4]
+assert isinstance(evidence, dict) and len(str(evidence)) < 300
+
+# Late round: own demand decays to zero, but a marginal incoming offer (gain 50)
+# must be rejected when a much better proposal exists.
+c_late = dict(base_c)
+c_late["round"] = 6
+c_late["incoming_offer_for_me"] = [3, 1, 0, 0, 0]
+c_late["can_accept"] = True
+move, evidence = strategy.advise(c_late, moves, {})
+assert move.get("action") == "propose", move
+assert move.get("offer") == [4, 0, 0, 0, 0], move
+
+# A genuinely good incoming offer is accepted.
+c_good = dict(base_c)
+c_good["round"] = 6
+c_good["incoming_offer_for_me"] = [4, 0, 0, 0, 0]
+c_good["can_accept"] = True
+move, evidence = strategy.advise(c_good, moves, {})
+assert move.get("action") == "accept", move
+
+# Both seats must produce legal moves from the same policy.
+c_p1 = dict(base_c)
+c_p1["seat"] = "P1"
+move, evidence = strategy.advise(c_p1, [], {})
+assert move.get("action") in ("propose", "accept", "withdraw")
+if move.get("action") == "propose":
+    offer = move["offer"]
+    assert len(offer) == 5
+    assert all(0 <= offer[i] <= base_c["total_chip_pool"][i] for i in range(5))
+    assert offer != base_c["own_initial_chips"]
+assert isinstance(evidence, dict)

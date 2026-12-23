@@ -1,0 +1,123 @@
+def compare(c, moves, base, evidence):
+    if not isinstance(base, dict) or "action" not in base:
+        return None, False, {"err": "no_base"}
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    board = c["board"]
+    own_zero = int(c["own_initial_utility"])
+    can_accept = bool(c.get("can_accept"))
+    inc_raw = c.get("incoming_offer_for_me")
+    incoming = tuple(int(v) for v in inc_raw) if inc_raw is not None else None
+    remaining = max(0, int(c.get("max_actions", 100)) - int(c.get("actions_elapsed", 0)))
+    ev = evidence if isinstance(evidence, dict) else {}
+    base_action = base.get("action")
+    base_offer = base.get("offer")
+    base_proposal = ev.get("propose")
+    credible = bool(ev.get("credible", False))
+    demand = ev.get("demand", 0)
+    opp_goal = ev.get("opp_goal")
+
+    records = signals.build_path_records(board, total)
+    own_spec = signals.make_table(records, own_goal, total, board)
+
+    def own_value(h):
+        return signals.query(own_spec, records, own_goal, h, board)
+
+    g_in = (own_value(incoming) - own_zero) if (can_accept and incoming is not None) else None
+    g_p = None
+    if base_proposal is not None:
+        g_p = own_value(tuple(int(v) for v in base_proposal)) - own_zero
+    elif base_action == "propose" and base_offer is not None:
+        g_p = own_value(tuple(int(v) for v in base_offer)) - own_zero
+    if g_p is None:
+        g_p = int(ev.get("own_gain", 0))
+
+    g_in_pos = max(0, g_in) if g_in is not None else 0
+    risk = max(25, int(0.1 * g_in_pos)) if credible else max(100, int(0.25 * g_in_pos))
+    timeout_risk = 200 * (3 - remaining) if remaining <= 2 else 0
+
+    withdraw_net = -1
+    accept_net = (g_in - 1) if g_in is not None else None
+    propose_net = (g_p - 2 - risk - timeout_risk) if g_p > 0 else None
+
+    candidates = [("withdraw", withdraw_net, base_action == "withdraw")]
+    if accept_net is not None:
+        candidates.append(("accept", accept_net, base_action == "accept"))
+    if propose_net is not None:
+        candidates.append(("propose", propose_net, base_action == "propose"))
+    our_action, _, _ = max(candidates, key=lambda t: (t[1], t[2]))
+    our_offer = base_proposal if our_action == "propose" else None
+    reason = our_action + "_best"
+
+    if our_action == "propose" and accept_net is not None and accept_net > 0:
+        margin = (g_p - g_in) if (g_p is not None and g_in is not None) else 0
+        if margin <= risk + 1 + timeout_risk:
+            our_action, our_offer, reason = "accept", None, "accept_marginal"
+
+    if our_action == "propose" and our_offer is None:
+        our_action = base_action if base_action != "propose" else "withdraw"
+        reason = "no_offer"
+
+    def legal_offer(offer):
+        if offer is None:
+            return False
+        ot = tuple(int(v) for v in offer)
+        return (len(ot) == 5 and all(0 <= v <= total[i] for i, v in enumerate(ot))
+                and ot != own_init)
+
+    alternative = None
+    prefer_alt = False
+    if our_action == "accept" and base_action != "accept":
+        alternative, prefer_alt = {"action": "accept"}, True
+    elif our_action == "propose" and our_offer is not None:
+        offer = [int(v) for v in our_offer]
+        if legal_offer(offer) and not (base_action == "propose" and base_offer == offer):
+            alternative, prefer_alt = {"action": "propose", "offer": offer}, True
+    elif our_action == "withdraw" and base_action != "withdraw":
+        alternative, prefer_alt = {"action": "withdraw"}, True
+
+    if alternative is None and not prefer_alt:
+        if base_action == "accept" and can_accept and base_proposal is not None:
+            offer = [int(v) for v in base_proposal]
+            if legal_offer(offer) and (incoming is None or tuple(offer) != incoming):
+                alternative, prefer_alt = {"action": "propose", "offer": offer}, False
+        elif base_action == "propose" and can_accept and incoming is not None:
+            alternative, prefer_alt = {"action": "accept"}, False
+        elif base_action == "withdraw" and base_proposal is not None:
+            offer = [int(v) for v in base_proposal]
+            if legal_offer(offer):
+                alternative, prefer_alt = {"action": "propose", "offer": offer}, False
+
+    if alternative is None:
+        prefer_alt = False
+
+    opp_gain_in = opp_gain_prop = None
+    if opp_goal is not None:
+        og = tuple(int(v) for v in opp_goal)
+        opp_spec = signals.make_table(records, og, total, board)
+        opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+        opp_zero = signals.query(opp_spec, records, og, opp_init, board)
+        if incoming is not None:
+            opp_gain_in = signals.query(opp_spec, records, og,
+                tuple(total[i] - incoming[i] for i in range(5)), board) - opp_zero
+        if base_proposal is not None:
+            opp_gain_prop = signals.query(opp_spec, records, og,
+                tuple(total[i] - int(base_proposal[i]) for i in range(5)), board) - opp_zero
+
+    facts = {
+        "in_g": int(g_in) if g_in is not None else None,
+        "prop_g": int(g_p),
+        "dem": int(demand) if demand is not None else 0,
+        "cred": bool(credible),
+        "acc_n": int(accept_net) if accept_net is not None else None,
+        "prop_n": int(propose_net) if propose_net is not None else None,
+        "risk": int(risk + timeout_risk),
+        "opp_in": int(opp_gain_in) if opp_gain_in is not None else None,
+        "opp_prop": int(opp_gain_prop) if opp_gain_prop is not None else None,
+        "base": base_action,
+        "ours": our_action,
+        "pref": bool(prefer_alt),
+        "why": reason,
+    }
+    return alternative, prefer_alt, facts

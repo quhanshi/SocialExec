@@ -1,0 +1,311 @@
+@@FILE strategy.py
+# Decision rule for repeated hide-and-seek.
+import random
+
+# Short names keep evidence compact.
+_CANDIDATES = 10
+# Minimum completed rounds before trusting a perfect small-sample rule.
+_MIN_ROUNDS = 6
+# Stable tie-break among zero-error predictors: outcome-contingent first,
+# then copy/anti-copy, repeat/alternate, constants, joint-action rules.
+_TIE_ORDER = (6, 7, 4, 5, 2, 3, 0, 1, 8, 9)
+
+
+def _next_predictions(prev):
+    """All candidate predictions for the opponent's next choice."""
+    po = prev["opponent_choice"]
+    pm = prev["my_choice"]
+    opp_won = prev["my_payoff"] < 0
+    same = (pm == po)
+    return (
+        ("c0", 0),
+        ("c1", 1),
+        ("rep", po),
+        ("alt", 1 - po),
+        ("cpy", pm),
+        ("ant", 1 - pm),
+        # Opponent stays after winning and switches after losing.
+        ("ws", po if opp_won else 1 - po),
+        # Reverse outcome rule.
+        ("rw", 1 - po if opp_won else po),
+        # Conditioning on the previous joint action being equal/different.
+        ("eq", 1 if same else 0),
+        ("ne", 0 if same else 1),
+    )
+
+
+def _perfect_rule(moves):
+    """Return (name, next_value) of one rule explaining every transition,
+    or (None, None) if none fits perfectly or too few rounds exist."""
+    n = len(moves)
+    if n < _MIN_ROUNDS:
+        return None, None
+    errs = [0] * _CANDIDATES
+    for t in range(1, n):
+        preds = _next_predictions(moves[t - 1])
+        actual = moves[t]["opponent_choice"]
+        for i in range(_CANDIDATES):
+            if preds[i][1] != actual:
+                errs[i] += 1
+    current = _next_predictions(moves[-1])
+    for i in _TIE_ORDER:
+        if errs[i] == 0:
+            return current[i][0], current[i][1]
+    return None, None
+
+
+def advise(c, moves, memory):
+    """Return a legal action and compact evidence for the seat."""
+    role = c.get("role", "seeker")
+    n = len(moves)
+
+    # Consecutive correct predictions ending at the latest completed round.
+    runs = [0] * _CANDIDATES
+    if n >= 2:
+        for t in range(1, n):
+            preds = _next_predictions(moves[t - 1])
+            actual = moves[t]["opponent_choice"]
+            for i in range(_CANDIDATES):
+                if preds[i][1] == actual:
+                    runs[i] += 1
+                else:
+                    runs[i] = 0
+
+    w0 = 0.0
+    w1 = 0.0
+    total = 0.0
+    best_name = "none"
+    best_run = 0
+    best_w = 0.0
+
+    if n >= 1:
+        current = _next_predictions(moves[-1])
+        for i in range(_CANDIDATES):
+            r = runs[i]
+            if r >= 4:
+                x = (r - 3) / 9.0
+                if x > 1.0:
+                    x = 1.0
+                w = x * x
+            else:
+                w = 0.0
+
+            if w > best_w:
+                best_w = w
+                best_name = current[i][0]
+                best_run = r
+
+            if w > 0.0:
+                total += w
+                if current[i][1] == 0:
+                    w0 += w
+                else:
+                    w1 += w
+
+    if total > 0.0:
+        p_opp0 = w0 / total
+        confidence = min(1.0, total)
+    else:
+        p_opp0 = 0.5
+        confidence = 0.0
+
+    # Signed edge: positive means opponent likely plays 0.
+    edge = confidence * (2.0 * p_opp0 - 1.0)
+    sign = 1.0 if role == "seeker" else -1.0
+    q0 = 0.5 + 0.5 * sign * edge
+    if q0 < 0.0:
+        q0 = 0.0
+    elif q0 > 1.0:
+        q0 = 1.0
+
+    # Small-sample deterministic check: if a simple rule explains every
+    # transition from the start with enough evidence, maximize on it.
+    det_name, det_pred = _perfect_rule(moves)
+    if det_pred is not None:
+        action = det_pred if role == "seeker" else 1 - det_pred
+        q0 = 1.0 if action == 0 else 0.0
+        det = det_name
+    else:
+        action = 0 if random.random() < q0 else 1
+        det = "none"
+
+    evidence = {
+        "p": round(p_opp0, 3),
+        "q": round(q0, 3),
+        "c": round(confidence, 2),
+        "top": best_name,
+        "r": best_run,
+        "n": n,
+        "det": det,
+    }
+    return {"action": action}, evidence
+@@FILE checks.py
+# Deterministic synthetic checks for strategy.py.
+import json
+import random
+import strategy
+
+
+def make_const_history(role, opp=0, length=15):
+    moves = []
+    for i in range(length):
+        my = i % 2
+        same = (my == opp)
+        payoff = 1 if ((role == "seeker" and same) or
+                       (role == "hider" and not same)) else -1
+        moves.append({
+            "round": i + 1,
+            "my_choice": my,
+            "opponent_choice": opp,
+            "my_payoff": payoff,
+        })
+    return moves
+
+
+def make_win_stay_history(role, length=16):
+    """Opponent stays after winning and switches after losing."""
+    moves = []
+    opp = 0
+    for i in range(length):
+        want_opp_win = (i % 2 == 1)
+        if role == "seeker":
+            my = (1 - opp) if want_opp_win else opp
+        else:
+            my = opp if want_opp_win else (1 - opp)
+        same = (my == opp)
+        payoff = 1 if ((role == "seeker" and same) or
+                       (role == "hider" and not same)) else -1
+        moves.append({
+            "round": i + 1,
+            "my_choice": my,
+            "opponent_choice": opp,
+            "my_payoff": payoff,
+        })
+        opp_won = payoff < 0
+        opp = opp if opp_won else 1 - opp
+    return moves
+
+
+def make_alt_history(role, length=8, break_last=False):
+    """Opponent alternates every round; my choice equals opponent."""
+    moves = []
+    opp = 0
+    for i in range(length):
+        my = opp
+        same = (my == opp)
+        payoff = 1 if ((role == "seeker" and same) or
+                       (role == "hider" and not same)) else -1
+        moves.append({
+            "round": i + 1,
+            "my_choice": my,
+            "opponent_choice": opp,
+            "my_payoff": payoff,
+        })
+        opp = 1 - opp
+    if break_last and length >= 2:
+        moves[-1]["opponent_choice"] = moves[-2]["opponent_choice"]
+        last = moves[-1]
+        same = (last["my_choice"] == last["opponent_choice"])
+        last["my_payoff"] = 1 if ((role == "seeker" and same) or
+                                  (role == "hider" and not same)) else -1
+    return moves
+
+
+def make_context(role, moves):
+    return {
+        "role": role,
+        "seat": role,
+        "round_no": len(moves) + 1,
+        "max_rounds": 50,
+        "cumulative_payoff": sum(m["my_payoff"] for m in moves),
+        "round_history": moves,
+    }
+
+
+def check_evidence(evidence):
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) < 300
+
+
+# No history: legal action, neutral edge, compact evidence.
+for role in ("seeker", "hider"):
+    random.seed(0)
+    move, evidence = strategy.advise(make_context(role, []), [], {})
+    assert move in ({"action": 0}, {"action": 1})
+    assert abs(evidence["q"] - 0.5) < 1e-9
+    assert evidence["c"] == 0
+    assert evidence["det"] == "none"
+    check_evidence(evidence)
+
+# Constant opponent: seeker matches 0, hider plays 1.
+for role, expected in (("seeker", 0), ("hider", 1)):
+    random.seed(0)
+    moves = make_const_history(role, opp=0, length=15)
+    move, evidence = strategy.advise(make_context(role, moves), moves, {})
+    assert move == {"action": expected}
+    assert evidence["p"] > 0.99
+    assert evidence["det"] != "none"
+    check_evidence(evidence)
+
+# Win-stay/lose-switch opponent: detect and answer with the right role mapping.
+for role in ("seeker", "hider"):
+    random.seed(0)
+    moves = make_win_stay_history(role, length=16)
+    last = moves[-1]
+    next_opp = last["opponent_choice"] if last["my_payoff"] < 0 else 1 - last["opponent_choice"]
+    expected = next_opp if role == "seeker" else 1 - next_opp
+    move, evidence = strategy.advise(make_context(role, moves), moves, {})
+    assert move == {"action": expected}
+    assert evidence["r"] >= 10
+    check_evidence(evidence)
+
+# Alternating opponent: perfect rule from the start with small sample ->
+# maximize deterministically; several seeds must give the same action.
+for role in ("seeker", "hider"):
+    moves = make_alt_history(role, length=8)
+    next_opp = 1 - moves[-1]["opponent_choice"]
+    expected = next_opp if role == "seeker" else 1 - next_opp
+    for seed in range(5):
+        random.seed(seed)
+        move, evidence = strategy.advise(make_context(role, moves), moves, {})
+        assert move == {"action": expected}
+        assert evidence["det"] != "none"
+        assert evidence["q"] in (0.0, 1.0)
+        check_evidence(evidence)
+
+# One deviation breaks the perfect small-sample rule -> fall back to the
+# parent mixed response (low confidence, det cleared).
+moves = make_alt_history("seeker", length=8, break_last=True)
+random.seed(0)
+move, evidence = strategy.advise(make_context("seeker", moves), moves, {})
+assert move in ({"action": 0}, {"action": 1})
+assert evidence["det"] == "none"
+assert 0.0 <= evidence["q"] <= 1.0
+check_evidence(evidence)
+
+# Mixed stochastic-looking history: still legal and compact.
+moves = []
+seq_opp = [0, 0, 1, 0, 1, 1, 0, 0]
+seq_my = [1, 0, 0, 1, 0, 0, 1, 0]
+for i, (o, m) in enumerate(zip(seq_opp, seq_my)):
+    same = (m == o)
+    payoff = 1 if same else -1
+    moves.append({"round": i + 1, "my_choice": m,
+                  "opponent_choice": o, "my_payoff": payoff})
+random.seed(3)
+move, evidence = strategy.advise(make_context("seeker", moves), moves, {})
+assert move in ({"action": 0}, {"action": 1})
+assert 0.0 <= evidence["q"] <= 1.0
+check_evidence(evidence)
+@@FILE GUIDE.md
+# Guide
+
+`advise` keeps the parent run-weighted mixture over ten predictors. Added a
+small-sample deterministic check: with at least six completed rounds, if any
+candidate rule explains every transition from the start, choose the payoff-maximizing
+response deterministically (seeker matches, hider opposes), using a stable
+outcome-contingent-first tie-break. One deviation clears the fit and restores
+the parent mixed response, which limits losses to adaptive opponents. Risks:
+short lucky runs can occasionally commit early; the six-round threshold bounds
+this.
+@@END

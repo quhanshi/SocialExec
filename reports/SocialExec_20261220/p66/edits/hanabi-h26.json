@@ -1,0 +1,15 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "            elif isinstance(idx, int) and idx < len(own_pairs):\n                score = _risky_score(c, own_pairs[idx], fire, rem)\n                kind = \"risky_play\"\n                if idx in touched:\n                    p = signals.playable_probability(own_pairs[idx], fire, rem)\n                    if (lives >= 3 and p >= 0.35) or (lives >= 2 and p >= 0.75):\n                        promo = 400 + 1500 * p\n                        if len(touched_playable) == 1:\n                            promo += 250\n                        if promo > score:\n                            score = promo\n                            kind = \"touched_play\"",
+      "replace": "            elif isinstance(idx, int) and idx < len(own_pairs):\n                score = _risky_score(c, own_pairs[idx], fire, rem)\n                kind = \"risky_play\"\n                p = signals.playable_probability(own_pairs[idx], fire, rem)\n                if deck <= 2 and lives >= 2 and p > 0:\n                    promo = 700 + 1200 * p\n                    if promo > score:\n                        score = promo\n                        kind = \"endgame_play\"\n                if idx in touched:\n                    if (lives >= 3 and p >= 0.35) or (lives >= 2 and p >= 0.75):\n                        promo = 400 + 1500 * p\n                        if len(touched_playable) == 1:\n                            promo += 250\n                        if promo > score:\n                            score = promo\n                            kind = \"touched_play\""
+    },
+    {
+      "file": "strategy.py",
+      "find": "    if best is None:\n        best = legal[0] if legal else {\"action_type\": \"DISCARD\", \"card_index\": 0}",
+      "replace": "    if deck == 0 and lives >= 2 and best_kind != \"safe_play\":\n        best_play = None\n        best_p = -1.0\n        for move in legal:\n            if move.get(\"action_type\") != \"PLAY\":\n                continue\n            idx = move.get(\"card_index\")\n            if isinstance(idx, int) and idx < len(own_pairs):\n                p = signals.playable_probability(own_pairs[idx], fire, rem)\n                if p > best_p:\n                    best_p = p\n                    best_play = move\n        if best_play is not None and best_p > 0:\n            best = best_play\n            best_score = 2500 + 1000 * best_p\n            best_kind = \"endgame_play\"\n\n    if best is None:\n        best = legal[0] if legal else {\"action_type\": \"DISCARD\", \"card_index\": 0}"
+    }
+  ],
+  "note": "Adds endgame boosts: deck<=2 with spare lives prefers plausible plays; on empty deck take best viable play if a life can be spent, otherwise existing hints prioritize partner-enabling."
+}

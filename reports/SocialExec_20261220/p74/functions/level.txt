@@ -1,0 +1,120 @@
+def compare(c, moves, base, evidence):
+    role = c.get("role", "seeker") if isinstance(c, dict) else "seeker"
+    hist = list(moves[-49:]) if moves else []
+    n = len(hist)
+    base_a = 1 if isinstance(base, dict) and base.get("action", 0) == 1 else 0
+    alt_a = 1 - base_a
+    alt = {"action": alt_a}
+    sign = 1.0 if role == "seeker" else -1.0
+
+    models = []
+    for lam in (0.6, 0.85, 1.0):
+        for s in (0.65, 0.85, 1.0):
+            models.append(("freq", lam, s))
+            models.append(("markov", lam, s))
+    for s in (0.65, 0.85, 1.0):
+        models.append(("last", 1.0, s))
+        models.append(("ownrep", 1.0, s))
+        models.append(("ownalt", 1.0, s))
+
+    def pred(model, data):
+        kind, lam, s = model
+        if not data:
+            return 0.5
+        if kind == "freq":
+            wsum = 0.0
+            w0 = 0.0
+            w = 1.0
+            for m in reversed(data):
+                if m.get("my_choice", 0) == 0:
+                    w0 += w
+                wsum += w
+                w *= lam
+            p_me0 = (w0 + 0.5) / (wsum + 1.0)
+            br0 = p_me0 if role == "hider" else 1.0 - p_me0
+            return 0.5 + s * (br0 - 0.5)
+        if kind == "markov":
+            last_my = data[-1].get("my_choice", 0)
+            wsum = 0.0
+            w0 = 0.0
+            w = 1.0
+            for i in range(len(data) - 2, -1, -1):
+                if data[i].get("my_choice", 0) == last_my:
+                    if data[i + 1].get("my_choice", 0) == 0:
+                        w0 += w
+                    wsum += w
+                w *= lam
+            p_me0 = (w0 + 0.5) / (wsum + 1.0)
+            br0 = p_me0 if role == "hider" else 1.0 - p_me0
+            return 0.5 + s * (br0 - 0.5)
+        if kind == "last":
+            p_me0 = 1.0 if data[-1].get("my_choice", 0) == 0 else 0.0
+            br0 = p_me0 if role == "hider" else 1.0 - p_me0
+            return 0.5 + s * (br0 - 0.5)
+        if kind == "ownrep":
+            ind = 1.0 if data[-1].get("opponent_choice", 0) == 0 else 0.0
+            return 0.5 + s * (ind - 0.5)
+        if kind == "ownalt":
+            ind = 1.0 if data[-1].get("opponent_choice", 0) == 1 else 0.0
+            return 0.5 + s * (ind - 0.5)
+        return 0.5
+
+    p0 = 0.5
+    best_skill = 0.0
+    total_w = 0.0
+    nt = 0
+    if n >= 2:
+        losses = [0.0] * len(models)
+        for t in range(1, n):
+            data = hist[:t]
+            actual0 = 1.0 if hist[t].get("opponent_choice", 0) == 0 else 0.0
+            for j, model in enumerate(models):
+                p = pred(model, data)
+                d = p - actual0
+                losses[j] += d * d
+            nt += 1
+        skills = [0.25 - (losses[j] / nt) for j in range(len(models))]
+        weights = [sk * sk if sk > 0.0 else 0.0 for sk in skills]
+        total_w = sum(weights)
+        best_skill = max(skills) if skills else 0.0
+        if total_w > 1e-12:
+            num = 0.0
+            for j, model in enumerate(models):
+                wj = weights[j]
+                if wj > 0.0:
+                    num += wj * pred(model, hist)
+            p0 = num / total_w
+
+    if p0 < 0.01:
+        p0 = 0.01
+    elif p0 > 0.99:
+        p0 = 0.99
+
+    p_base = p0 if base_a == 0 else 1.0 - p0
+    base_ev = sign * (2.0 * p_base - 1.0)
+    alt_ev = -base_ev
+
+    perfect = False
+    if isinstance(evidence, dict):
+        cval = evidence.get("c", 0)
+        rval = evidence.get("r", 0)
+        if isinstance(cval, (int, float)) and isinstance(rval, (int, float)):
+            if cval >= 0.999 and rval >= 3:
+                perfect = True
+
+    prefer = False
+    if (not perfect) and nt >= 3 and best_skill > 0.02:
+        if alt_ev - base_ev > 0.10:
+            prefer = True
+
+    facts = {
+        "a": [base_a, alt_a],
+        "p0": round(p0, 3),
+        "ev": [round(base_ev, 3), round(alt_ev, 3)],
+        "sk": round(best_skill, 3),
+        "nt": nt,
+        "w": round(total_w, 3),
+        "pf": 1 if perfect else 0,
+        "pref": 1 if prefer else 0
+    }
+    return (alt, prefer, facts)

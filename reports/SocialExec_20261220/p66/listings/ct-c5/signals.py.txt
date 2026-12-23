@@ -1,0 +1,92 @@
+import itertools
+
+GOALS = [(r, c) for r in range(5) for c in range(5)]
+DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+
+def _manhattan(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def build_path_records(board, total):
+    return {"board": board, "total": tuple(int(v) for v in total), "start": (2, 2)}
+
+
+def make_table(records, goal, total, board):
+    return {"goal": tuple(int(v) for v in goal), "records": records}
+
+
+def query(spec, records, goal, holding, board):
+    return value_scan(records, goal, holding, board)
+
+
+def value_scan(records, goal, holding, board):
+    start = (2, 2)
+    goal = (int(goal[0]), int(goal[1]))
+    holding = tuple(int(v) for v in holding)
+    d0 = _manhattan(start, goal)
+    best = 50 * sum(holding)
+    stack = [(start[0], start[1], holding)]
+    seen = set()
+    while stack:
+        r, c, rem = stack.pop()
+        key = (r, c, rem)
+        if key in seen:
+            continue
+        seen.add(key)
+        pos = (r, c)
+        val = 100 * (d0 - _manhattan(pos, goal)) + 50 * sum(rem)
+        if pos == goal:
+            val += 500
+        if val > best:
+            best = val
+        for dr, dc in DIRS:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < 5 and 0 <= nc < 5:
+                color = int(board[nr][nc])
+                if rem[color] > 0:
+                    new_rem = list(rem)
+                    new_rem[color] -= 1
+                    stack.append((nr, nc, tuple(new_rem)))
+    return best
+
+
+def allocations(total, limit=20000):
+    total = tuple(int(v) for v in total)
+    ranges = [range(v + 1) for v in total]
+    count = 0
+    for tup in itertools.product(*ranges):
+        yield tup
+        count += 1
+        if count >= limit:
+            break
+
+
+def flat_index(holding, strides):
+    idx = 0
+    for v, s in zip(holding, strides):
+        idx += int(v) * int(s)
+    return idx
+
+
+def heuristic_candidates(total, own_init):
+    total = tuple(int(v) for v in total)
+    own_init = tuple(int(v) for v in own_init)
+    seen = set()
+    cands = []
+    for x in (total, own_init):
+        if x not in seen:
+            seen.add(x)
+            cands.append(x)
+    for i in range(5):
+        x = list(own_init)
+        x[i] = total[i]
+        x = tuple(x)
+        if x not in seen:
+            seen.add(x)
+            cands.append(x)
+    x = tuple(min(total[i], own_init[i] + (total[i] - own_init[i]) // 2) for i in range(5))
+    if x not in seen:
+        seen.add(x)
+        cands.append(x)
+    return cands

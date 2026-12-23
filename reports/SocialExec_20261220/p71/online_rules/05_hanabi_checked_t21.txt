@@ -1,0 +1,85 @@
+def revise(c, moves, base, evidence):
+    # When no tokens remain, do not gamble on an unprovable play unless it was
+    # just positively identified by the partner and lives are still spare.
+    if base.get("action_type") != "PLAY" or c.get("information_tokens", 1) != 0:
+        return None
+    k = base.get("card_index")
+    own = c.get("own_card_knowledge") or []
+    if k is None or not (0 <= k < len(own)):
+        return None
+    fw = c.get("fireworks") or {}
+    colors = list(fw.keys())
+    all_ranks = [0, 1, 2, 3, 4]
+
+    def options(ent):
+        cols = ent.get("plausible_colors")
+        if not cols:
+            cols = [ent["color"]] if ent.get("color") is not None else colors
+        rks = ent.get("plausible_ranks")
+        if not rks:
+            rks = [ent["rank"]] if ent.get("rank") is not None else all_ranks
+        return list(cols), list(rks)
+
+    def provable(ent):
+        cols, rks = options(ent)
+        return bool(cols and rks) and all(
+            r == fw.get(col, -99) for col in cols for r in rks
+        )
+
+    if any(provable(ent) for ent in own):
+        return None
+
+    cols, rks = options(own[k])
+    playable = all(r == fw.get(col, -99) for col in cols for r in rks)
+    if playable:
+        return None
+
+    # Defer when the partner's immediately preceding hint positively identified
+    # this slot as a reasonable touched play and at least two lives remain.
+    if c.get("life_tokens", 0) >= 2 and moves:
+        last = None
+        for m in reversed(moves):
+            if m.get("player") != c.get("seat"):
+                last = m.get("move") or {}
+                break
+        if last:
+            if (last.get("action_type") == "REVEAL_RANK"
+                    and len(rks) == 1 and rks[0] == last.get("rank")):
+                return None
+            if (last.get("action_type") == "REVEAL_COLOR"
+                    and len(cols) == 1 and cols[0] == last.get("color")):
+                return None
+
+    legal = c.get("legal_moves")
+    allowed = None
+    if legal:
+        allowed = {m.get("card_index") for m in legal
+                   if m.get("action_type") == "DISCARD"}
+
+    def cost(i):
+        ent = own[i]
+        cs, rs = options(ent)
+        vals = []
+        for col in cs:
+            need = fw.get(col, 0)
+            for r in rs:
+                if r == need:
+                    vals.append(10.0)                 # immediately playable
+                elif r < need:
+                    vals.append(0.0)                  # already dead
+                else:
+                    vals.append(1.0 + 0.15 * (r - need))
+        avg = sum(vals) / max(1, len(vals))
+        alive = any(v > 0 for v in vals)
+        narrowed = len(cs) < len(colors) or len(rs) < len(all_ranks)
+        if alive and narrowed:
+            avg += 0.25                           # protect positively hinted live slot
+        return avg
+
+    candidates = list(range(len(own)))
+    if allowed is not None:
+        candidates = [i for i in candidates if i in allowed]
+    if not candidates:
+        return None
+    pick = min(candidates, key=lambda i: (cost(i), i))
+    return {"action_type": "DISCARD", "card_index": pick}

@@ -1,0 +1,15 @@
+# Decision guide
+
+`advise(c, moves, memory)` returns one exact legal move plus compact evidence.
+Decision order: (1) play a provably playable own card; (2) hint, respecting
+completed colors and empty hands, weighted toward hints that make a partner
+card provably playable or narrow useful knowledge; (3) discard the least
+valuable slot, with value computed as a remaining-count weighted expectation
+over plausible identities; (4) gamble on a risky play only when its playable
+probability clears a lives-dependent threshold and discards are expensive.
+
+Assumptions: observation plausible sets and `legal_moves` are consistent with
+the true deck counts. Failure modes: stale knowledge lists, cross-slot card
+counting ambiguity, and endgame junctions where a calibrated gamble could beat
+a safe discard. Evidence names the chosen action type, count of provably safe
+own plays and the deciding score.

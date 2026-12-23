@@ -1,0 +1,5 @@
+# Guide
+
+`strategy.advise` estimates the opponent's next action with six simple predictors: constant 0/1, repeat, alternate, copy my last move, and anti-copy. Recent rounds are weighted more heavily. Predictor weights grow sharply with accuracy above chance, so a clearly better pattern dominates the mixture, while a small prior shrinks uncertain estimates toward 50%. The seeker biases strongly toward the predicted opponent action; the hider biases toward the opposite. A 5% mixing floor limits exploitability.
+
+Evidence reports `p0` (estimated probability opponent plays 0), `q0` (probability I play 0), the best predictor, its shrunk accuracy, and total predictor weight. Assumptions: opponent patterns persist enough to detect. Failure mode: fast-switching or counter-adaptive opponents; the mixing floor and clipping bound losses. Revise if cumulative payoff stays negative or predictor accuracy approaches chance.

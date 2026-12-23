@@ -1,0 +1,12 @@
+# Decision guide
+
+`advise` returns one exact legal move plus compact evidence. It prioritizes a
+provably playable own card, then a hint that makes a partner card provably
+playable, then the lowest-value discard. Uncertain plays are scored against a
+life-loss penalty, so they are avoided when lives are low. Card counting and
+plausible-list simulation estimate play probabilities and discard costs.
+
+Assumptions: plausible lists are consistent and `legal_moves` enforces token and
+life rules. Failure modes: stale plausible lists, inaccurate card-count weights,
+and endgame cases where a calculated risk could beat a safe discard. Hints may
+be wasted when tokens are plentiful but partner knowledge is already complete.

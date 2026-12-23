@@ -1,0 +1,143 @@
+def compare(c, moves, base, evidence):
+    if not isinstance(base, dict):
+        return (None, False, {"err": 1})
+    base_action = base.get("action")
+    if base_action not in (0, 1):
+        return (None, False, {"err": 1})
+    m = moves if isinstance(moves, list) else []
+    n = len(m)
+    role = c.get("role", "seeker") if isinstance(c, dict) else "seeker"
+    if role not in ("seeker", "hider"):
+        role = "seeker"
+    alt_action = 1 - base_action
+    alt = {"action": alt_action}
+
+    def _pred_values(prev):
+        po = prev["opponent_choice"]
+        pm = prev["my_choice"]
+        won = prev["my_payoff"] < 0
+        same = (pm == po)
+        return (
+            0, 1, po, 1 - po, pm, 1 - pm,
+            po if won else 1 - po,
+            (1 - po) if won else po,
+            1 if same else 0,
+            0 if same else 1,
+        )
+
+    fast_preserve = False
+    if n >= 4:
+        runs = [0] * 10
+        for t in range(1, n):
+            pv = _pred_values(m[t - 1])
+            actual = m[t]["opponent_choice"]
+            for i in range(10):
+                if pv[i] == actual:
+                    runs[i] += 1
+                else:
+                    runs[i] = 0
+        trans = n - 1
+        perfect = [i for i in range(10) if runs[i] == trans]
+        if perfect:
+            cur = _pred_values(m[-1])
+            vals = {cur[i] for i in perfect}
+            if len(vals) == 1:
+                pred = next(iter(vals))
+                fast_action = pred if role == "seeker" else 1 - pred
+                if fast_action == base_action:
+                    fast_preserve = True
+
+    def _fit_predict(prefix):
+        L = len(prefix)
+        if L == 0:
+            return 0.5, 0
+        counts = {}
+        for i in range(1, L):
+            prev = prefix[i - 1]
+            pm = prev["my_choice"]
+            po = prev["opponent_choice"]
+            rel = 1 if pm != po else 0
+            won = 1 if prev["my_payoff"] < 0 else 0
+            key = (rel, won)
+            target = 1 if prefix[i]["opponent_choice"] != pm else 0
+            cc = counts.get(key)
+            if cc is None:
+                cc = [0, 0]
+                counts[key] = cc
+            cc[target] += 1
+        last = prefix[-1]
+        pm = last["my_choice"]
+        po = last["opponent_choice"]
+        rel = 1 if pm != po else 0
+        won = 1 if last["my_payoff"] < 0 else 0
+        cc = counts.get((rel, won), [0, 0])
+        support = cc[0] + cc[1]
+        p_resp0 = (cc[0] + 1.0) / (support + 2.0)
+        p0 = p_resp0 if pm == 0 else 1.0 - p_resp0
+        return p0, support
+
+    if n >= 1:
+        p0, support = _fit_predict(m)
+    else:
+        p0, support = 0.5, 0
+
+    cond_correct = 0
+    repeat_correct = 0
+    count = 0
+    for t in range(2, n):
+        p_pred, _ = _fit_predict(m[:t])
+        actual = m[t]["opponent_choice"]
+        pred = 0 if p_pred >= 0.5 else 1
+        if pred == actual:
+            cond_correct += 1
+        if m[t - 1]["opponent_choice"] == actual:
+            repeat_correct += 1
+        count += 1
+
+    if count > 0:
+        cond_acc = cond_correct / float(count)
+        repeat_acc = repeat_correct / float(count)
+    else:
+        cond_acc = 0.5
+        repeat_acc = 0.5
+    baseline_acc = repeat_acc if repeat_acc > 0.5 else 0.5
+    useful = (
+        count >= 4
+        and support >= 2
+        and cond_acc >= baseline_acc + 0.10
+        and cond_acc > 0.5
+    )
+
+    sign = 1.0 if role == "seeker" else -1.0
+    ev0 = sign * (2.0 * p0 - 1.0)
+    ev_base = ev0 if base_action == 0 else -ev0
+    ev_alt = ev0 if alt_action == 0 else -ev0
+    edge = 2.0 * p0 - 1.0
+    prefer = bool(
+        (not fast_preserve)
+        and useful
+        and ev_alt > ev_base
+        and abs(edge) >= 0.06
+    )
+
+    margin = cond_acc - baseline_acc
+    if margin < 0.0:
+        margin = 0.0
+    if margin > 1.0:
+        margin = 1.0
+    facts = {
+        "n": n,
+        "b": base_action,
+        "a": alt_action,
+        "p": round(p0, 3),
+        "eb": round(ev_base, 3),
+        "ea": round(ev_alt, 3),
+        "acc": round(cond_acc, 3),
+        "bacc": round(baseline_acc, 3),
+        "sup": support,
+        "use": 1 if useful else 0,
+        "pref": 1 if prefer else 0,
+        "fast": 1 if fast_preserve else 0,
+        "u": round(1.0 - margin, 3),
+    }
+    return (alt, prefer, facts)

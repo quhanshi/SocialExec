@@ -1,0 +1,25 @@
+# Private workspace
+
+Strategy: hiders remain on the validated behavioral-model ensemble with uniform random
+fallback. The ensemble covers constant, repeat/switch, copy/oppose, opponent win-stay/
+lose-shift, short frequencies, periods 2–4, small Markov contexts, and a weak relative
+two-step context prior. Each model is scored only on past completed rounds in a sliding
+window. If one model is clearly better than chance, the player plays its best response.
+
+Seeker revision: before a local model is validated, the seeker now uses a small
+population-calibrated opening prior for the first five rounds. With no history it uses
+a weak const-1 prior; with a short history it predicts that the opponent opposes the
+seeker's previous action. This targets the observed costly seeker opening while
+preserving the existing hider fallback behavior. Once local evidence is available,
+validated models override the prior.
+
+What might fail: a new opponent may not follow the aggregate opening pattern, so the
+early prior can cost points. Local models may also be noisy or evaded by adaptive
+opponents; then the random fallback limits damage. Very short games leave little time
+for model validation.
+
+When we expect to benefit: against constant, alternating, periodic, imitative,
+win-stay/lose-shift, or simple context-reactive opponents, and especially against
+seeker opponents whose early behavior resembles the observed population. Against a
+fully sophisticated minimax opponent, later random fallback keeps expected payoff near
+zero.

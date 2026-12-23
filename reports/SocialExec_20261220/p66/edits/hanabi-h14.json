@@ -1,0 +1,30 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "    if lives <= 1 and p < 0.95:\n        return -3000\n    if lives >= 3:\n        threshold = 0.72\n    elif lives == 2:\n        threshold = 0.88\n    else:\n        threshold = 0.97",
+      "replace": "    if lives <= 1 and p < 0.999:\n        return -3000\n    if lives >= 3:\n        threshold = 0.62\n    elif lives == 2:\n        threshold = 0.86\n    else:\n        threshold = 0.999"
+    },
+    {
+      "file": "strategy.py",
+      "find": "    score = 100 + (p - threshold) * 3000\n    if deck == 0 and lives >= 2 and p >= 0.55:\n        score += 60\n    return score",
+      "replace": "    if p < threshold:\n        return 100 + (p - threshold) * 3000\n    score = 2300 + (p - threshold) * 1500\n    if score > 2900:\n        score = 2900\n    if deck == 0 and lives >= 2 and p >= 0.55:\n        score = min(2950, score + 30)\n    return score"
+    },
+    {
+      "file": "strategy.py",
+      "find": "                if new_p == 0 and near_p == 0 and new_f == 0 and shrink <= 1:\n                    score = min(score, -350)",
+      "replace": "                if new_p == 0 and near_p == 0:\n                    score = min(score, -350)\n                elif new_p == 0:\n                    score = min(score, 35)"
+    },
+    {
+      "file": "strategy.py",
+      "find": "    slot_costs = [_slot_cost(pairs, fire, phys_rem, blocked, rem) for pairs in own_pairs]\n    n_own = len(slot_costs)",
+      "replace": "    slot_costs = [_slot_cost(pairs, fire, phys_rem, blocked, rem) for pairs in own_pairs]\n    for i in range(len(slot_costs)):\n        entry = own_entries[i] if i < len(own_entries) and own_entries[i] else {}\n        if len(signals.get_colors(entry)) >= len(COLORS) and len(signals.get_ranks(entry)) >= len(RANKS):\n            slot_costs[i] = min(slot_costs[i], 40)\n    n_own = len(slot_costs)"
+    },
+    {
+      "file": "strategy.py",
+      "find": "                cost = slot_costs[idx]\n                score = 80 - cost + (n_own - idx) * 1.5\n                if info_tokens <= 0:\n                    score += 40\n                kind = \"discard\"",
+      "replace": "                cost = slot_costs[idx]\n                score = 80 - cost + (n_own - idx) * 1.5\n                pairs = own_pairs[idx] if idx < len(own_pairs) else []\n                entry = own_entries[idx] if idx < len(own_entries) and own_entries[idx] else {}\n                known = (len(signals.get_colors(entry)) < len(COLORS) or\n                         len(signals.get_ranks(entry)) < len(RANKS))\n                vals = [_card_value(col, rank, fire, phys_rem, blocked) for col, rank in pairs]\n                if pairs and all(v == 0 for v in vals):\n                    score += 220\n                elif known and any(v > 0 for v in vals):\n                    score -= 260\n                if info_tokens <= 0:\n                    score += 40\n                kind = \"discard\""
+    }
+  ],
+  "note": "High-probability plays now outrank weak hints with life-calibrated thresholds; weak clues are suppressed; hinted useful cards are protected from discard while dead or oldest unknown cards are preferred."
+}

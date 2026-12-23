@@ -1,0 +1,152 @@
+def compare(c, moves, base, evidence):
+    import math
+
+    role = str(c.get("role", c.get("seat", "seeker"))).lower()
+    if role not in ("seeker", "hider"):
+        role = "seeker"
+    seq = moves if isinstance(moves, (list, tuple)) else []
+    n = len(seq)
+
+    b_act = base.get("action") if isinstance(base, dict) else None
+    if b_act not in (0, 1):
+        return ({"action": 0}, False, {"err": "bad_base", "n": n, "p": 0.5, "c": 0.0, "u": 1.0})
+
+    a_act = 1 - b_act
+    if n == 0:
+        return ({"action": a_act}, False, {
+            "b": b_act, "a": a_act, "p": 0.5, "pb": 0.5, "eb": 0.0,
+            "ea": 0.0, "d": 0.0, "c": 0.0, "cb": 0.0, "s": 0.0,
+            "n": 0, "best": "none", "fast": False, "pref": False, "u": 1.0
+        })
+
+    def make_preds(prev, prev2):
+        po = prev.get("opponent_choice", 0)
+        pm = prev.get("my_choice", 0)
+        mp = prev.get("my_payoff", 0)
+        opp_won = mp < 0
+        same = (pm == po)
+        if prev2 is None:
+            po2 = po
+        else:
+            po2 = prev2.get("opponent_choice", po)
+        return (
+            ("c0", 0), ("c1", 1), ("rep", po), ("alt", 1 - po),
+            ("cpy", pm), ("ant", 1 - pm),
+            ("ws", po if opp_won else 1 - po),
+            ("rw", 1 - po if opp_won else po),
+            ("eq", 1 if same else 0), ("ne", 0 if same else 1),
+            ("p2", po2), ("a2", 1 - po2)
+        )
+
+    m = 12
+    correct = [0.0] * m
+    total = [0.0] * m
+    rec_correct = [0.0] * m
+    rec_total = [0.0] * m
+    decay = 0.88
+
+    for t in range(1, n):
+        prev = seq[t - 1]
+        actual = seq[t].get("opponent_choice", 0)
+        prev2 = seq[t - 2] if t >= 2 else None
+        preds = make_preds(prev, prev2)
+        w = decay ** (n - 1 - t)
+        recent = t >= (n - 4)
+        for i, (_name, pred) in enumerate(preds):
+            if i >= 10 and prev2 is None:
+                continue
+            total[i] += w
+            if pred == actual:
+                correct[i] += w
+            if recent:
+                rec_total[i] += 1.0
+                if pred == actual:
+                    rec_correct[i] += 1.0
+
+    weights = [0.0] * m
+    stabilities = [0.0] * m
+    for i in range(m):
+        acc = (correct[i] + 1.0) / (total[i] + 2.0)
+        if rec_total[i] > 0.0:
+            racc = (rec_correct[i] + 1.0) / (rec_total[i] + 2.0)
+        else:
+            racc = acc
+        stab = 1.0 - 2.0 * abs(racc - acc)
+        if stab < 0.0:
+            stab = 0.0
+        skill = acc - 0.5
+        if skill > 0.0 and total[i] > 0.0:
+            weights[i] = (skill * skill) * stab * min(total[i], 10.0) * 3.0
+        stabilities[i] = stab
+
+    last = seq[-1]
+    prev2 = seq[-2] if n >= 2 else None
+    cur = make_preds(last, prev2)
+    prior = 1.0
+    num = prior * 0.5
+    den = prior
+    sumw = 0.0
+    sum_stab = 0.0
+    best_w = -1.0
+    best_name = "none"
+
+    for i, (name, pred) in enumerate(cur):
+        w = weights[i] if not (i >= 10 and prev2 is None) else 0.0
+        if w > 0.0:
+            num += w * (1.0 if pred == 0 else 0.0)
+            den += w
+            sumw += w
+            sum_stab += w * stabilities[i]
+            if w > best_w:
+                best_w = w
+                best_name = name
+
+    p = num / den
+    conf = min(1.0, sumw / (sumw + 1.2)) if sumw > 0.0 else 0.0
+    avg_stab = (sum_stab / sumw) if sumw > 0.0 else 0.0
+
+    if role == "seeker":
+        v0 = 2.0 * p - 1.0
+        v1 = 1.0 - 2.0 * p
+    else:
+        v0 = 1.0 - 2.0 * p
+        v1 = 2.0 * p - 1.0
+
+    vb = v0 if b_act == 0 else v1
+    va = v0 if a_act == 0 else v1
+    diff = va - vb
+
+    def safe_num(x, default):
+        if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x):
+            return float(x)
+        return default
+
+    pb = 0.5
+    bc = 0.0
+    rb = 0.0
+    if isinstance(evidence, dict):
+        pb = safe_num(evidence.get("p", 0.5), 0.5)
+        bc = safe_num(evidence.get("c", 0.0), 0.0)
+        rb = safe_num(evidence.get("r", 0.0), 0.0)
+    pb = min(1.0, max(0.0, pb))
+    bc = min(1.0, max(0.0, bc))
+
+    fast = bool(bc >= 0.99 and rb >= 3.0 and n >= 4)
+    pref = False
+    score = diff * conf
+    if n >= 3 and diff > 0.15 and conf > 0.25 and score > 0.08:
+        if not (bc > conf + 0.15):
+            if not fast or (conf >= 0.75 and diff >= 0.5):
+                pref = True
+
+    facts = {
+        "b": b_act, "a": a_act,
+        "p": round(p, 3), "pb": round(pb, 3),
+        "eb": round(vb, 3), "ea": round(va, 3),
+        "d": round(diff, 3),
+        "c": round(conf, 3), "cb": round(bc, 3),
+        "s": round(avg_stab, 3), "n": n,
+        "best": best_name, "fast": fast,
+        "pref": bool(pref), "u": round(1.0 - conf, 3)
+    }
+    return ({"action": a_act}, bool(pref), facts)

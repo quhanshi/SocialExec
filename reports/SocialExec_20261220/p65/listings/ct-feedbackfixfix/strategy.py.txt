@@ -1,0 +1,218 @@
+import signals
+
+
+def _complement(total, holding):
+    return tuple(total[i] - holding[i] for i in range(5))
+
+
+def _update(best, cand):
+    if cand is None:
+        return best
+    if best is None or cand[0] > best[0] or (cand[0] == best[0] and cand[1] > best[1]):
+        return cand
+    return best
+
+
+def advise(c, moves, memory):
+    board = c["board"]
+    total = tuple(int(v) for v in c["total_chip_pool"])
+    own_init = tuple(int(v) for v in c["own_initial_chips"])
+    opp_init = tuple(int(v) for v in c["opponent_initial_chips"])
+    own_goal = tuple(int(v) for v in c["own_goal"])
+    own_zero = int(c["own_initial_utility"])
+    seat = c["seat"]
+
+    model = signals.Model(board, total)
+    own_table = model.table(own_goal)
+    own_init_idx = model.index(own_init)
+
+    opp_tables = [model.table(g) for g in signals.GOALS]
+    opp_init_idx = model.index(opp_init)
+    opp_init_sum = sum(opp_init)
+    opp_init_vals = [50 * opp_init_sum + tab[opp_init_idx] for tab in opp_tables]
+
+    opp_props = []
+    for m in moves:
+        if m.get("player") != seat and m.get("action") == "propose":
+            p = m.get("offer_for_actor")
+            if isinstance(p, (list, tuple)) and len(p) == 5:
+                p = tuple(max(0, min(total[i], int(p[i]))) for i in range(5))
+                if p != opp_init:
+                    opp_props.append(p)
+
+    opp_goal = None
+    opp_goal_idx = None
+    confident = False
+    if opp_props:
+        scores = []
+        for gi, g in enumerate(signals.GOALS):
+            base = opp_init_vals[gi]
+            gains = []
+            for p in opp_props:
+                p_idx = model.index(p)
+                gains.append(50 * sum(p) + opp_tables[gi][p_idx] - base)
+            valid = all(x >= 0 for x in gains)
+            score = sum(gains) + 2 * gains[-1]
+            scores.append((valid, score, gi, gains[-1]))
+        best = max(scores, key=lambda t: (1 if t[0] else 0, t[1], t[3]))
+        if best[0]:
+            valid_scores = [t for t in scores if t[0]]
+            if len(valid_scores) == 1:
+                confident = True
+            else:
+                valid_scores.sort(key=lambda t: t[1], reverse=True)
+                if valid_scores[0][1] - valid_scores[1][1] >= 100:
+                    confident = True
+            if confident:
+                opp_goal_idx = best[2]
+                opp_goal = signals.GOALS[opp_goal_idx]
+
+    opp_req = None
+    if opp_goal_idx is not None and opp_props:
+        last_p = opp_props[-1]
+        last_idx = model.index(last_p)
+        opp_req = 50 * sum(last_p) + opp_tables[opp_goal_idx][last_idx] - opp_init_vals[opp_goal_idx]
+        if opp_req < 0:
+            opp_req = 0
+
+    incoming_raw = c.get("incoming_offer_for_me")
+    incoming = None
+    incoming_gain = None
+    if incoming_raw is not None:
+        incoming = tuple(max(0, min(total[i], int(incoming_raw[i]))) for i in range(5))
+        inc_idx = model.index(incoming)
+        incoming_gain = 50 * sum(incoming) + own_table[inc_idx] - own_zero
+
+    keys = ("all50", "all0", "inf50", "inf0", "allm50", "allm100", "counter", "any", "any2")
+    best = {k: None for k in keys}
+
+    if model.P <= 50000:
+        candidates = signals.allocations(total, 50000)
+    else:
+        candidates = signals.heuristic_candidates(total, own_init)
+
+    for x in candidates:
+        if x == own_init:
+            continue
+        x_idx = model.index(x)
+        own_gain = 50 * sum(x) + own_table[x_idx] - own_zero
+        if own_gain <= 0:
+            continue
+        y = _complement(total, x)
+        y_idx = model.index(y)
+        base_y = 50 * sum(y)
+        min_all = 10 ** 9
+        for i in range(25):
+            diff = base_y + opp_tables[i][y_idx] - opp_init_vals[i]
+            if diff < min_all:
+                min_all = diff
+        opp_gain = None
+        if opp_goal_idx is not None:
+            opp_gain = base_y + opp_tables[opp_goal_idx][y_idx] - opp_init_vals[opp_goal_idx]
+        cand = (own_gain, min_all, x)
+        if min_all >= 50:
+            best["all50"] = _update(best["all50"], cand)
+        if min_all >= 0:
+            best["all0"] = _update(best["all0"], cand)
+        if opp_gain is not None:
+            if opp_gain >= 50:
+                best["inf50"] = _update(best["inf50"], cand)
+            if opp_gain >= 0:
+                best["inf0"] = _update(best["inf0"], cand)
+        if min_all >= -50:
+            best["allm50"] = _update(best["allm50"], cand)
+        if min_all >= -100:
+            best["allm100"] = _update(best["allm100"], cand)
+        if min_all >= -200:
+            best["any"] = _update(best["any"], cand)
+        best["any2"] = _update(best["any2"], cand)
+        if incoming_gain is not None:
+            if opp_goal_idx is not None and opp_req is not None:
+                if opp_gain is not None and opp_gain >= opp_req and own_gain > incoming_gain + 2:
+                    best["counter"] = _update(best["counter"], cand)
+            elif min_all >= 0 and own_gain > incoming_gain + 2:
+                best["counter"] = _update(best["counter"], cand)
+
+    def choose_proposal():
+        if best["all50"] is not None and best["all0"] is not None:
+            if best["all50"][0] >= best["all0"][0] - 100:
+                return best["all50"]
+            return best["all0"]
+        for k in ("all50", "all0", "inf50", "inf0", "allm50", "allm100", "any", "any2"):
+            if best[k] is not None:
+                if k == "any2" and best[k][0] < 100:
+                    return None
+                return best[k]
+        return None
+
+    def make_propose(cand):
+        if cand is None:
+            return None
+        x = cand[2]
+        offer = [int(v) for v in x]
+        if offer == list(own_init):
+            return None
+        if not all(0 <= offer[i] <= total[i] for i in range(5)):
+            return None
+        return {"action": "propose", "offer": offer}
+
+    move = None
+    used_gain = None
+    used_min = None
+    can_accept = bool(c.get("can_accept"))
+
+    if can_accept and incoming is not None and incoming_gain is not None:
+        if incoming_gain >= 200:
+            move = {"action": "accept"}
+            used_gain = incoming_gain
+        else:
+            cand = best["counter"]
+            m = make_propose(cand)
+            if m is not None:
+                move = m
+                used_gain = cand[0]
+                used_min = cand[1]
+            elif incoming_gain > 0:
+                move = {"action": "accept"}
+                used_gain = incoming_gain
+            elif incoming_gain == 0:
+                cand2 = choose_proposal()
+                m2 = make_propose(cand2)
+                if m2 is not None:
+                    move = m2
+                    used_gain = cand2[0]
+                    used_min = cand2[1]
+                else:
+                    move = {"action": "accept"}
+                    used_gain = 0
+            else:
+                cand2 = choose_proposal()
+                m2 = make_propose(cand2)
+                if m2 is not None:
+                    move = m2
+                    used_gain = cand2[0]
+                    used_min = cand2[1]
+                else:
+                    move = {"action": "withdraw"}
+    else:
+        cand = choose_proposal()
+        m = make_propose(cand)
+        if m is not None:
+            move = m
+            used_gain = cand[0]
+            used_min = cand[1]
+        else:
+            move = {"action": "withdraw"}
+
+    proposal_x = move.get("offer") if move.get("action") == "propose" else None
+    evidence = {
+        "act": move["action"],
+        "og": int(used_gain) if used_gain is not None else None,
+        "ig": int(incoming_gain) if incoming_gain is not None else None,
+        "go": list(opp_goal) if opp_goal is not None else None,
+        "mo": int(used_min) if used_min is not None else None,
+        "cf": bool(confident),
+        "x": proposal_x,
+    }
+    memory["last"] = move["action"]
+    return move, evidence

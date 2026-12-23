@@ -1,0 +1,228 @@
+@@FILE strategy.py
+# Adaptive repeated hide-and-seek strategy.
+import random
+import signals
+
+
+def _majority(hist, key, k):
+    vals = [h[key] for h in hist[-k:]]
+    if not vals:
+        return 0
+    ones = sum(vals)
+    zeros = len(vals) - ones
+    if ones > zeros:
+        return 1
+    if zeros > ones:
+        return 0
+    return vals[-1]
+
+
+def _ewma(hist, key, decay=0.6):
+    num = den = 0.0
+    w = 1.0
+    for h in reversed(hist):
+        num += w * h[key]
+        den += w
+        w *= decay
+    return 1 if num / den >= 0.5 else 0
+
+
+def _predictors(hist, role):
+    if not hist:
+        return [("const0", 0), ("const1", 1)]
+    last = hist[-1]
+    po = last["opponent_choice"]
+    pm = last["my_choice"]
+    pay = last["my_payoff"]
+    opp_won = pay < 0
+    wsls = po if opp_won else 1 - po
+    lsls = po if not opp_won else 1 - po
+    br = (lambda e: e) if role == "hider" else (lambda e: 1 - e)
+    m2 = _majority(hist, "my_choice", 2)
+    m3 = _majority(hist, "my_choice", 3)
+    ew = _ewma(hist, "my_choice", 0.6)
+    lag2 = hist[-2]["my_choice"] if len(hist) >= 2 else pm
+    return [
+        ("const0", 0), ("const1", 1),
+        ("repeat", po), ("alternate", 1 - po),
+        ("copy_me", pm), ("anti_me", 1 - pm),
+        ("wsls", wsls), ("lsls", lsls),
+        ("model_last", br(pm)), ("model_anti", br(1 - pm)),
+        ("model_maj2", br(m2)), ("model_maj3", br(m3)),
+        ("model_ewma", br(ew)), ("model_lag2", br(lag2)),
+    ]
+
+
+PRIORITY = (
+    "copy_me", "anti_me", "wsls", "lsls", "const0", "const1",
+    "repeat", "alternate", "model_last", "model_anti",
+    "model_maj2", "model_maj3", "model_ewma", "model_lag2",
+)
+
+
+def advise(c, moves, memory):
+    role = c.get("role", "seeker")
+    moves = moves or c.get("round_history", [])
+    n = len(moves)
+    stats = {}
+
+    # Causal backtest: predict round t using only rounds before t.
+    for t in range(1, n):
+        hist = moves[:t]
+        actual = moves[t]["opponent_choice"]
+        w = 0.9 ** (n - 1 - t)
+        for name, pred in _predictors(hist, role):
+            s = stats.get(name)
+            if s is None:
+                s = [0.0, 0.0, []]
+                stats[name] = s
+            ok = (pred == actual)
+            if ok:
+                s[0] += w
+            s[1] += w
+            s[2].append(ok)
+            if len(s[2]) > 6:
+                s[2].pop(0)
+
+    final_preds = _predictors(moves, role) if moves else [("const0", 0), ("const1", 1)]
+    weights = []
+    exact = []
+    for name, pred in final_preds:
+        s = stats.get(name)
+        w = 0.0
+        acc = 0.5
+        ex = False
+        if s and s[1] > 0:
+            acc = (s[0] + 0.5) / (s[1] + 1.0)
+            skill = max(0.0, acc - 0.5)
+            w = (skill ** 2.0) * min(s[1], 12.0) * 8.0
+            recent = s[2]
+            if len(recent) >= 3 and all(recent):
+                ex = True
+                w += 30.0
+        weights.append((name, pred, w, acc, ex))
+        if ex:
+            exact.append((name, pred, acc))
+
+    if exact:
+        def rank(item):
+            name, _, acc = item
+            idx = PRIORITY.index(name) if name in PRIORITY else 99
+            return (idx, -acc)
+        name, pred, acc = sorted(exact, key=rank)[0]
+        p0 = 0.99 if pred == 0 else 0.01
+        best_name = name
+        best_acc = acc
+        wsum = sum(w for _, _, w, _, _ in weights)
+        exact_flag = 1
+    else:
+        num = 0.5
+        den = 1.0
+        wsum = 0.0
+        best_name = "none"
+        best_w = -1.0
+        best_acc = 0.5
+        for name, pred, w, acc, _ in weights:
+            if w > 0.0:
+                num += w * (1.0 if pred == 0 else 0.0)
+                den += w
+                wsum += w
+                if w > best_w:
+                    best_w = w
+                    best_name = name
+                    best_acc = acc
+        p0 = num / den
+        p0 = min(0.98, max(0.02, p0))
+        exact_flag = 0
+
+    sign = 1.0 if role == "seeker" else -1.0
+    q0 = 0.5 + 1.8 * (p0 - 0.5) * sign
+    lo, hi = (0.02, 0.98) if exact_flag else (0.05, 0.95)
+    q0 = min(hi, max(lo, q0))
+
+    action = 0 if random.random() < q0 else 1
+    evidence = {
+        "p0": round(p0, 3), "q0": round(q0, 3), "role": role,
+        "n": n, "best": best_name, "acc": round(best_acc, 2),
+        "wsum": round(wsum, 2), "exact": exact_flag,
+    }
+    return {"action": action}, evidence
+@@FILE checks.py
+# Deterministic synthetic checks for the adaptive strategy.
+import json
+import random
+import strategy
+
+
+def call(role, moves, seed=0):
+    random.seed(seed)
+    c = {
+        "role": role, "seat": role, "round_no": len(moves) + 1,
+        "max_rounds": 50, "cumulative_payoff": 0, "round_history": moves,
+    }
+    return strategy.advise(c, moves, {})
+
+
+for role in ("seeker", "hider"):
+    move, ev = call(role, [])
+    assert move in ({"action": 0}, {"action": 1})
+    assert len(json.dumps(ev, separators=(",", ":"))) < 300
+
+# Constant-0 opponent: seeker matches 0, hider mismatches with 1.
+moves_const = [
+    {"round": i + 1, "my_choice": i % 2, "opponent_choice": 0, "my_payoff": 0}
+    for i in range(12)
+]
+move, ev = call("seeker", moves_const)
+assert move["action"] == 0 and ev["exact"] == 1
+move, ev = call("hider", moves_const)
+assert move["action"] == 1 and ev["exact"] == 1
+
+# Pure copy of my previous move.
+seq = [i % 2 for i in range(12)]
+moves_copy = []
+for i in range(12):
+    opp = seq[i - 1] if i > 0 else 0
+    moves_copy.append({
+        "round": i + 1, "my_choice": seq[i],
+        "opponent_choice": opp, "my_payoff": 0,
+    })
+move, ev = call("seeker", moves_copy)
+assert ev["best"] == "copy_me" and move["action"] == 1
+move, ev = call("hider", moves_copy)
+assert move["action"] == 0
+
+# Anti-copy of my previous move.
+moves_anti = []
+for i in range(12):
+    opp = 1 - seq[i - 1] if i > 0 else 0
+    moves_anti.append({
+        "round": i + 1, "my_choice": seq[i],
+        "opponent_choice": opp, "my_payoff": 0,
+    })
+move, ev = call("seeker", moves_anti)
+assert ev["best"] == "anti_me" and move["action"] == 0
+move, ev = call("hider", moves_anti)
+assert move["action"] == 1
+
+# Outcome-contingent win-stay/lose-shift pattern.
+my_pattern = [0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 1]
+opp_seq = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+moves_wsls = []
+for i in range(12):
+    if i < 11:
+        pay = -1 if opp_seq[i + 1] == opp_seq[i] else 1
+    else:
+        pay = 1
+    moves_wsls.append({
+        "round": i + 1, "my_choice": my_pattern[i],
+        "opponent_choice": opp_seq[i], "my_payoff": pay,
+    })
+move, ev = call("seeker", moves_wsls)
+assert ev["exact"] == 1 and ev["best"] == "wsls"
+assert move["action"] == 0
+@@FILE GUIDE.md
+# Guide
+
+The strategy causally backtests predictors of the opponent's next action: constants, repeat/alternate, copy/anti-copy of my last move, win-stay/lose-shift, and opponent best-responses to several models of my recent actions. Recent errors are weighted, and a predictor with a clean recent streak is promoted by priority, making exact simple patterns near-deterministic while leaving a 2% mixing floor. Otherwise weighted evidence gives a milder bias with 5% mixing. Risks: fast-changing or deliberately deceptive opponents; the mixing floor and causal scoring bound exploitation.
+@@END

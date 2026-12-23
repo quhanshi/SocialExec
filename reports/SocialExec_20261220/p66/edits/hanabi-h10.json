@@ -1,0 +1,30 @@
+{
+  "edits": [
+    {
+      "file": "strategy.py",
+      "find": "score = 80 - cost + (n_own - idx) * 1.5",
+      "replace": "score = 80 - cost + (n_own - idx) * 1.5\n                if cost <= 1:\n                    score += 110"
+    },
+    {
+      "file": "strategy.py",
+      "find": "score = 30 + 1200 * new_p + 90 * near_p + 40 * new_f + 5 * shrink + 25 * prot",
+      "replace": "score = 20 + 1200 * new_p + 70 * near_p + 30 * new_f + 4 * shrink + 25 * prot\n                if new_p == 0:\n                    score -= 170"
+    },
+    {
+      "file": "strategy.py",
+      "find": "if new_p == 0 and near_p == 0 and new_f == 0 and shrink <= 1:\n                    score = min(score, -350)",
+      "replace": "if new_p == 0 and near_p == 0 and shrink <= 1:\n                    score = min(score, -500)"
+    },
+    {
+      "file": "strategy.py",
+      "find": "if info_tokens <= 1:\n                    score -= 30",
+      "replace": "if info_tokens <= 2 and new_p == 0:\n                    score -= 90\n                if info_tokens <= 1:\n                    score -= 40"
+    },
+    {
+      "file": "strategy.py",
+      "find": "if lives >= 3:\n        threshold = 0.72",
+      "replace": "if lives >= 3:\n        threshold = 0.68"
+    }
+  ],
+  "note": "Reward obsolete discards, penalize hints without new immediate plays or low token reserve, and slightly lower risky-play threshold with 3 lives."
+}

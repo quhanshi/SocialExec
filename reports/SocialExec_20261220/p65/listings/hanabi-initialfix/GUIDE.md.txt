@@ -1,0 +1,13 @@
+# Decision guide
+
+`advise` returns one exact legal move plus compact evidence. It prioritizes a
+provably playable card in your own hand, then a hint that makes a partner card
+provably playable, then the safest discard; risky plays are strongly penalized.
+It uses card counting (partner hand, discards, played ranks) to narrow your
+unknown slots and simulates hint exclusion effects on the partner's knowledge.
+
+Assumptions: the observation's plausible lists are consistent and legal_moves
+already enforces token/life rules. Failure modes: incorrect or stale plausible
+lists, hidden card-counting assumptions, and endgame sacrifices where a
+calculated risk could beat a safe discard. Revise if scores stall or misfires
+rise.

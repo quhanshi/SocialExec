@@ -1,0 +1,15 @@
+Optimize cumulative play against a player that may be learning to outguess us. A recent streak on its
+own often fails. When the original has a proven deterministic prediction with confidence 1, preserve it.
+Else do a two-level response simulation. Model both (a) what the opponent expects me to do given my
+observed past choices and (b) what they think I will do if I try to exploit THEIR own past pattern.
+Use a small range of plausible memory lengths and softened best responses, plus a neutral model.
+Infer weights from sequential predictive likelihood of THEIR past choices, strictly predicting each
+one from earlier observations, using numerical stability and regularization.
+Estimate the expected current reward AND the next-round strategic value for each possible own move
+by updating the opponent model on the two possible joint outcomes (opponent acts simultaneously, its
+current distribution must be the same for both). On the last round, only immediate reward matters.
+Prefer the other move when the joint evidence is favorable, preserve uncertainty in close contests.
+The old p field describes normalized votes among active rules, not calibrated reliability. Never interpret
+it as a certain forecast when c is small. Return both scores, confidence, dominant family. No special
+cases for rounds or particular move strings. Hider wants mismatch, seeker wants match. Account for
+the opponent's opposite payoff. No hidden state. Use no external data.
