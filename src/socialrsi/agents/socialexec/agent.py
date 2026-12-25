@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from socialrsi.workspace.hanabi_faces import visible_move
 import re
 from dataclasses import replace
 
@@ -29,7 +30,8 @@ _CONSIDER = {
           "Check the other side's incentive to accept under plausible goals. A counteroffer is weak evidence.",
     "rhs": "In this advisor p estimates P(opponent plays 0), q is P(you play 0). Test predictors on prefixes "
            "before the observed reply. A single loss of a mixed strategy is weak evidence.",
-    "hanabi": "Compare a known safe play to what a hint lets the partner deduce immediately. "
+    "hanabi": "Card ranks 1..5. Playable iff rank == fireworks[color]+1. Slots start at 0. "
+              "Compare a known safe play to what a hint lets the partner deduce immediately. "
               "Account for lost lives, last copies, token scarcity and turns left. Use only visible cards.",
 }
 
@@ -164,7 +166,7 @@ class AdaptiveSocialExecAgent(SocialExecWorkspaceAgent):
         finally:
             self.budget_policy, self._call_limit = full, previous
         if self._frame is not None and result.action is not None and not result.used_fallback:
-            self._frame.actual = result.action.payload
+            self._frame.actual = visible_move(adapter, result.action.payload)
             self.revisions.history.append(self._frame)
         meter.tool_calls = self._audit["guest_calls"]
         result.call_records[:0] = meter.call_records

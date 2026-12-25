@@ -66,6 +66,7 @@ class Reply:
     kind: str = "ok"
     retry_after: float | None = None
     finish_reason: str | None = None
+    reasoning_content: str | None = field(default=None, repr=False)
 
 
 def retry_after_seconds(headers: Any) -> float | None:
@@ -114,9 +115,14 @@ class Gateway:
 
     async def __call__(self, payload: dict) -> Reply:
         import openai
+        from socialrsi.env import wire_model
+        from socialrsi.runtime.reasoning import response_reasoning
 
         try:
-            raw = await self.client.chat.completions.with_raw_response.create(**payload)
+            wire = dict(payload)
+            if "model" in wire:
+                wire["model"] = wire_model(getattr(self.client, "base_url", ""), wire["model"])
+            raw = await self.client.chat.completions.with_raw_response.create(**wire)
             value = raw.parse().model_dump()
         except openai.APIStatusError as exc:
             status = exc.status_code
@@ -142,6 +148,7 @@ class Gateway:
             model=value.get("model"),
             usage={key: usage.get(key) for key in ("cost", "prompt_tokens", "completion_tokens", "total_tokens", "completion_tokens_details") if usage.get(key) is not None},
             finish_reason=choice.get("finish_reason"),
+            reasoning_content=response_reasoning(value, api_key=getattr(self.client, "api_key", None)),
         )
 
 
@@ -283,6 +290,7 @@ class Ledger:
             status=reply.status, returned_model=reply.model, usage=reply.usage, content=reply.content,
             cost_usd=cost, cost_origin=origin, error=parse_error or reply.error, result=parsed,
             finish_reason=reply.finish_reason, finished_at=time.time(),
+            reasoning_content=reply.reasoning_content,
         )
         save_json(self.directory / row["key"] / f"{row['attempt']:03d}.json", row)
         del self.active[row["key"]]

@@ -88,7 +88,7 @@ def plan(args):
         if game == "ct":
             m["domain_tools"]["tools"][game] = ct_offers.DOMAIN_TOOL
         elif game == "hanabi" and opt.hanabi_evidence:
-            m["domain_tools"]["tools"][game] = domain.HANABI_EVIDENCE_TOOL
+            m["domain_tools"]["tools"][game] = domain.tool_for(game, {"rank_base": 1}, evidence=True)
     m["method_notes"] = {arm: {"control_revision": REVISION, "review": opt.mode, "shared_prior_views": True,
                                "programming": arm in ("socialexec", "socialexec_domain"),
                                "domain": arm in ("domain_tools", "socialexec_domain")} for arm in m["arms"]}

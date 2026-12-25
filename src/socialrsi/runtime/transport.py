@@ -11,6 +11,8 @@ import time
 import httpx
 import openai
 
+from socialrsi.env import wire_model
+from socialrsi.runtime.reasoning import diagnostic_text, response_reasoning
 from socialrsi.runtime.accounting import record_request, pulse, streaming_enabled, guard_paid_request
 from socialrsi.runtime.streaming import collect_async, StreamInterruptedError
 
@@ -103,6 +105,9 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
         pulse("request_start",role=role,streaming=stream)
         try:
             wire = {**kwargs,"stream":True,"stream_options":{"include_usage":True}} if stream else kwargs
+            actual = wire_model(getattr(client, "base_url", ""), model)
+            if actual != model:
+                wire = {**wire, "model": actual}
             resp = await client.chat.completions.with_raw_response.create(**wire)
             status, headers = resp.status_code, getattr(resp, "headers", {})
             dumped = await collect_async(resp.parse(),model) if stream else resp.parse().model_dump()
@@ -117,6 +122,7 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
             exc, kind = err, "terminal"
         else:
             row = record_request(model=model, role=role, usage=dumped.get("usage"),
+                                 reasoning_content=response_reasoning(dumped, api_key=getattr(client, "api_key", None)),
                                  status=status, request_id=dumped.get("id") or headers.get("x-request-id"),
                                  elapsed_s=time.perf_counter()-t0) if track else None
             if row is not None and row["cost_usd"] is not None:
@@ -131,6 +137,8 @@ async def raw_chat(client, kwargs, *, max_retries=4, backoff_base=1.2,
         if track:
             record_request(model=model, role=role, status=status, success=False,
                            usage=getattr(exc,"usage",None),
+                           reasoning_content=diagnostic_text(getattr(exc, "reasoning_content", None),
+                                                             getattr(client, "api_key", None)),
                            request_id=getattr(exc,"request_id",None) or headers.get("x-request-id"), elapsed_s=time.perf_counter()-t0)
         pulse("request_end")
         retry_after = retry_after_seconds(headers)

@@ -19,14 +19,16 @@ class PlayHorizon(CardEvidence):
         misplay = [0.] * len(self.probs)
         removed = Counter((c["color"],c["rank"]) for c in view["discard_pile"])
 
+        base = view.get("rank_base", 0)
+
         def lost_points(color, rank):
-            if (view["fireworks"][color] <= rank < self.audit["ceiling"][color] and
-                    view["rank_copies"][rank] - removed[color,rank] == 1):
-                return self.audit["ceiling"][color] - rank
+            if (view["fireworks"][color] <= rank-base < self.audit["ceiling"][color] and
+                    view["rank_copies"][rank-base] - removed[color,rank] == 1):
+                return self.audit["ceiling"][color] - (rank-base)
             return 0
 
         for group in self.distributions:
-            effects = [(p * lost_points(k[0],int(k[1:])), view["fireworks"][k[0]] == int(k[1:]))
+            effects = [(p * lost_points(k[0],int(k[1:])), view["fireworks"][k[0]] + base == int(k[1:]))
                        for k,p in group["probability"].items()]
             for slot in group["slots"]:
                 self.loss[slot] = round(fsum(x for x,_ in effects), 4)

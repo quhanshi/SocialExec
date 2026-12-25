@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from socialrsi.workspace.hanabi_faces import visible_move
 import json
 from typing import Any, Callable
 
@@ -452,7 +453,11 @@ class HypotheticalMindsAgent:
             meter=meter,
             tag_prefix=tag_prefix,
         )
-        invalidated = self.hyp_module.mark_post_action_conditions(action)
+        condition = action
+        if action and getattr(adapter, "face_values", False):
+            from dataclasses import replace
+            condition = replace(action, payload=visible_move(adapter, action.payload))
+        invalidated = self.hyp_module.mark_post_action_conditions(condition)
         return TurnDecisionResult(
             method_id=self.method_id,
             method_alias=method_alias(self.method_id),

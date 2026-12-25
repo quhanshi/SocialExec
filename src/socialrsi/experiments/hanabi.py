@@ -19,6 +19,7 @@ from socialrsi.adapters.benchmarks.hanabi import (
     load_hanabi_decks,
 )
 from socialrsi.adapters.benchmarks.hanabi.splits import DEFAULT_SPLITS_PATH
+from socialrsi.workspace.hanabi_faces import SCHEMA as FACE_SCHEMA
 from socialrsi.adapters.models.config import DEFAULT_MODEL
 from socialrsi.agents.social_tom import HANABI_FIVE_METHODS, WORKSPACE_METHODS, resolve_method_id
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
@@ -124,6 +125,7 @@ def build_manifest(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
     pool = next((p for p, names in PARTNER_POOLS.items() if tuple(selected) == names), "custom")
     source_files = [
         Path(__file__),
+        ROOT / "src" / "socialrsi" / "workspace" / "hanabi_faces.py",
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "adapter.py",
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "hle_bridge.py",
         ROOT / "src" / "socialrsi" / "adapters" / "benchmarks" / "hanabi" / "partners.py",
@@ -144,6 +146,7 @@ def build_manifest(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
         },
         episodes=episodes,
         extra_meta={
+            "model_rank_schema": FACE_SCHEMA,
             "partner_pool_version": "hanabi_rules_v1",
             "partner_pool": pool,
             "partners": selected,

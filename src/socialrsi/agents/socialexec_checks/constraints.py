@@ -24,7 +24,8 @@ def play_status(c, action):
     ranks = knowledge.get("plausible_ranks")
     if not colors or not ranks or any(k not in fw for k in colors):
         return "unknown"
-    outcomes = {rank == fw[color] for rank in ranks for color in colors}
+    base = c.get("rank_base", 0)
+    outcomes = {rank == fw[color] + base for rank in ranks for color in colors}
     if outcomes == {False}:
         return "impossible"
     if outcomes == {True}:
@@ -50,8 +51,9 @@ def joint_status(c, move):
     if not {"rank_copies", "partner_hand", "discard_pile", "deck_size"} <= c.keys():
         return "unknown"
     knowledge, fw, copies = c["own_card_knowledge"], c["fireworks"], c["rank_copies"]
-    counts = Counter({(col, rank): count - int(rank < top) for col, top in fw.items()
-                      for rank, count in enumerate(copies)})
+    base = c.get("rank_base", 0)
+    counts = Counter({(col, rank): count - int(rank < top + base) for col, top in fw.items()
+                      for rank, count in enumerate(copies, base)})
     counts.subtract((a["color"], a["rank"]) for a in c["partner_hand"] + c["discard_pile"])
     if (not counts or min(counts.values()) < 0 or len(knowledge) > 5
             or sum(counts.values()) != len(knowledge) + c["deck_size"]):
@@ -62,7 +64,7 @@ def joint_status(c, move):
     options = allowed[target]
     ok = []
     for playable in (True, False):
-        allowed[target] = {(col, rank) for col, rank in options if (fw[col] == rank) == playable}
+        allowed[target] = {(col, rank) for col, rank in options if (fw[col] + base == rank) == playable}
         ok.append(fits(allowed, counts))
     return {(True, False): "certain", (False, True): "impossible",
             (True, True): "uncertain", (False, False): "unknown"}[tuple(ok)]
@@ -80,7 +82,7 @@ def rejection(status, mode):
     if mode == "raw" or status in ("other", "certain"):
         return ""
     if status == "impossible":
-        return "No plausible identity is playable. A playable zero-based rank equals its color's fireworks count."
+        return "No plausible identity is playable. Check the next required rank for that color."
     if mode in ("certain", "joint"):
         return "The visible knowledge does not guarantee this play for every plausible identity."
     return ""

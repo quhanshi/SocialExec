@@ -68,7 +68,7 @@ class EvidenceTurn:
         return self.reuse.follow_up(self.workspace, text)
 
     def review(self, *, options, action, used_fallback, table, due, text, **context):
-        log = initial_review(action, used_fallback, table, due)
+        log = initial_review(action, used_fallback, table, due, context.get("adapter"))
         if "draft" not in log:
             return action, text, log
         flagged = conflicts(self.workspace.audit[self.start:])

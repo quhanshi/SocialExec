@@ -4,6 +4,7 @@ The citation test is syntactic. It does not certify that a quote implies the
 new choice. The original, legal action remains available after any bad answer.
 """
 from copy import copy, deepcopy
+from socialrsi.workspace.hanabi_faces import visible_move
 import json
 
 from socialrsi.agents.social_tom.review import sensitivity
@@ -14,12 +15,12 @@ def compact(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def initial_review(action, used_fallback, table, due):
+def initial_review(action, used_fallback, table, due, adapter=None):
     audit = dict(mode="grounded", shown=False, changed=False, triggers=[], sensitivity={})
     if action is None or used_fallback:
         audit.update(status="no_valid_draft")
         return audit
-    draft = deepcopy(action.payload)
+    draft = deepcopy(visible_move(adapter, action.payload))
     evidence = sensitivity(table, draft)
     signals = [k for k in ("disagreement", "outside_table", "mix") if k in evidence]
     if due:
@@ -47,9 +48,9 @@ def parse_checked(raw, adapter, state, seat, draft, sources, reject):
         proposal, _, _ = adapter.parse_action(copy(state), seat, compact(obj))
     except (ValueError, TypeError, OverflowError, RecursionError):
         return None, None, "invalid"
-    if proposal is None or proposal.payload != obj:
+    if proposal is None or visible_move(adapter, proposal.payload) != obj:
         return None, None, "invalid"
-    if reject and reject(proposal.payload):
+    if reject and reject(obj):
         return None, None, "infeasible_change"
     return proposal, support.strip(), "accepted"
 
@@ -94,4 +95,4 @@ def verify(*, audit, adapter, state, seat, system, messages, action, text, call_
     if change is None:
         return action, text, audit
     audit.update(changed=True, evidence=quote)
-    return change, compact(change.payload), audit
+    return change, compact(visible_move(adapter, change.payload)), audit

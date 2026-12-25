@@ -11,6 +11,7 @@ from socialrsi.adapters.benchmarks.hanabi.partners import PARTNER_POOLS, RANK_MU
 from socialrsi.adapters.benchmarks.hanabi.splits import HanabiDeckSpec, load_hanabi_decks
 from socialrsi.agents.social_tom.methods import extract_json_object
 from socialrsi.core.models import Action, Event, SeatView
+from socialrsi.workspace.hanabi_faces import RULE, native_move, to_faces
 
 PROTOCOL_VERSION = "hanabi_hle2p_cardknowledge_v2"
 SEAT_NAMES = ("P0", "P1")
@@ -54,6 +55,20 @@ class HanabiAdapter:
     name = "hanabi"
     owns_episode_loop = False
     protocol_version = PROTOCOL_VERSION
+    face_values = True
+
+    def public_history(self, state):
+        """Render a copy. Native event payloads and recorded summaries are never modified."""
+        if not self.face_values:
+            return state.public_log
+        rows = []
+        for row in state.public_log:
+            move = to_faces(row["move"])
+            summary = row["summary"]
+            if move.get("action_type") == "REVEAL_RANK":
+                summary = f"REVEAL_RANK {json.dumps(move)}"
+            rows.append({**row, "move": move, "summary": summary})
+        return rows
 
     def initialize(self, scenario_ref: Any, *, seed: int | None = None) -> HanabiEpisodeState:
         if isinstance(scenario_ref, dict):
@@ -129,6 +144,7 @@ class HanabiAdapter:
         pid = 0 if seat_name == "P0" else 1
         p_obs = state.snapshot["player_views"][str(pid)]
         # Strict isolation: NEVER include offline_truth or true own hand!
+        history = self.public_history(state)
         extra = {
             "observer_player": seat_name,
             "rank_copies": [RANK_MULTIPLICITY[i] for i in range(5)],
@@ -143,8 +159,10 @@ class HanabiAdapter:
             "partner_card_knowledge": list(p_obs["card_knowledge"][1]),
             "legal_moves": list(p_obs["legal_moves"]),
             "legal_moves_as_int": list(p_obs["legal_moves_as_int"]),
-            "recent_public_moves": list(state.public_log[-6:]),
         }
+        if self.face_values:
+            extra = to_faces(extra)
+        extra["recent_public_moves"] = list(history[-6:])
         vis_msgs = tuple(
             {
                 "role": "assistant" if entry["player"] == seat_name else "user",
@@ -152,7 +170,7 @@ class HanabiAdapter:
                 "round": entry["turn"],
                 "seat": entry["player"],
             }
-            for entry in state.public_log
+            for entry in history
         )
         return SeatView(
             seat_name=seat_name,
@@ -179,16 +197,16 @@ class HanabiAdapter:
         partner_lines = []
         for idx, (card, kn) in enumerate(zip(ex["partner_hand"], ex["partner_card_knowledge"])):
             partner_lines.append(
-                f"  Slot {idx}: {card['color']}{card['rank'] + 1} (rank={card['rank']}) | "
+                f"  Slot {idx}: {card['color']}{card['rank']} (rank={card['rank']}) | "
                 f"partner knows: color={kn['color']}, rank={kn['rank']}, "
                 f"plausible_colors={kn['plausible_colors']}, plausible_ranks={kn['plausible_ranks']}"
             )
-        hist_lines = [f"- Turn {m['turn']} ({m['player']}): {m['summary']}" for m in state.public_log]
+        hist_lines = [f"- Turn {m['turn']} ({m['player']}): {m['summary']}" for m in self.public_history(state)]
         system = (
-            "You are playing 2-player standard Hanabi (5 colors R/Y/G/W/B, 5 ranks 0..4 representing 1..5, "
+            "You are playing 2-player standard Hanabi (5 colors R/Y/G/W/B, 5 ranks 1..5, "
             "hand size up to 5 ordered oldest=0 to newest, 8 max info tokens, 3 life tokens). "
-            f"Copies per color by rank index 0..4 are {ex['rank_copies']}. "
-            "A play succeeds exactly when rank (0..4) equals that color's fireworks count. "
+            f"Copies per color in rank order 1..5 are {ex['rank_copies']}. "
+            f"{RULE} "
             "A misplay discards the card and costs one life. Hints cost one info and mark all matches. "
             "Discarding or completing a color restores one info up to 8. After the last draw each player "
             "gets one final turn. Maximize team fireworks total (zero if all lives are lost). "
@@ -200,7 +218,7 @@ class HanabiAdapter:
             f"Fireworks (0..5 built per color): {json.dumps(fw)}\n"
             f"Info tokens: {ex['information_tokens']} / 8 | Life tokens: {ex['life_tokens']} / 3 | Deck remaining: {ex['deck_size']}\n"
             f"Discard pile ({len(ex['discard_pile'])} cards): {ex['discard_pile']}\n\n"
-            f"YOUR HAND KNOWLEDGE (cannot see own cards, None if unknown, ranks 0..4):\n" + "\n".join(own_kn_lines) + "\n\n"
+            f"YOUR HAND KNOWLEDGE (cannot see own cards, None if unknown, ranks 1..5):\n" + "\n".join(own_kn_lines) + "\n\n"
             f"PARTNER HAND:\n" + "\n".join(partner_lines) + "\n\n"
             f"PUBLIC MOVES:\n" + ("\n".join(hist_lines) if hist_lines else "None (Opening turn)") + "\n\n"
             f"LEGAL MOVES (pick exact JSON object matching one entry):\n{json.dumps(ex['legal_moves'])}\n\n"
@@ -234,8 +252,9 @@ class HanabiAdapter:
             cand["color"] = color.upper()
         elif atype == "REVEAL_RANK":
             rank = obj.get("rank")
-            if type(rank) is not int:
-                return None, f"rank must be 0-based int (0..4), got {rank!r}", "schema_error"
+            lo = 1 if self.face_values else 0
+            if type(rank) is not int or not lo <= rank <= lo + 4:
+                return None, f"rank must be an integer in {lo}..{lo+4}, got {rank!r}", "schema_error"
             cand["rank"] = rank
         if atype in ("REVEAL_COLOR", "REVEAL_RANK"):
             offset = obj.get("target_offset", 1)
@@ -245,7 +264,9 @@ class HanabiAdapter:
 
         if cand not in legal_moves:
             return None, f"Move {cand} is not in legal_moves", "illegal_action"
-        return Action(kind="hanabi", seat=seat_name, name=atype, payload=cand), None, "ok"
+        # Normalized Action is always native, including checkpoint and partner execution.
+        return Action(kind="hanabi", seat=seat_name, name=atype,
+                      payload=native_move(cand) if self.face_values else cand), None, "ok"
 
     def format_repair_prompt(self, state: HanabiEpisodeState, seat_name: str, error_msg: str) -> str:
         legal = self.seat_view(state, seat_name).extra_visible["legal_moves"]
@@ -465,7 +486,7 @@ class HanabiAdapter:
                 "speaker": m["player"],
                 "text": m["summary"],
             }
-            for i, m in enumerate(state.public_log)
+            for i, m in enumerate(self.public_history(state))
         ]
         return {
             "context": {"seat": seat_name, "round": step, "people": ["P0", "P1"]},
@@ -476,6 +497,7 @@ class HanabiAdapter:
                 f"life={ex['life_tokens']}/3, deck={ex['deck_size']}"
             ),
             "parameters": {
+                **({"rank_base": 1} if self.face_values else {}),
                 "rank_copies": ex["rank_copies"],
                 "fireworks": ex["fireworks"],
                 "information_tokens": ex["information_tokens"],
@@ -493,7 +515,7 @@ class HanabiAdapter:
         return [
             {"id": m["turn"], "player": m["player"], "move": m["move"],
              "misfire": m["summary"].endswith("[MISFIRE -1 life]")}
-            for m in state.public_log
+            for m in self.public_history(state)
         ]
 
     def feedback_cursor(self, state: HanabiEpisodeState) -> int:
@@ -529,7 +551,8 @@ class HanabiAdapter:
         pred_fields = pending_prediction.get("predicted_fields") or {}
         pred_type = str(pred_fields.get("partner_next_action_type") or "").strip().upper()
         actual_type = str(last_mv["action_type"]).upper()
-        observed = {"partner_next_action_type": actual_type, "move": last_mv["move"]}
+        move = to_faces(last_mv["move"]) if self.face_values else last_mv["move"]
+        observed = {"partner_next_action_type": actual_type, "move": move}
         matched = pred_type == actual_type
         # Only the public slots of our own immediately preceding hint are relevant.
         hint = next((h for h in state.hint_events if h["giver"] == seat_name
@@ -558,3 +581,12 @@ class HanabiAdapter:
         if term["life_exhausted"]:
             return {"primary_score": 0.0}
         return {"primary_score": float(sum(int(v) for v in fw.values()))}
+
+
+class NativeHanabiAdapter(HanabiAdapter):
+    """Internal HLE units for frozen policies, scorers and historical observation checks."""
+
+    face_values = False
+
+    def render_turn_prompt(self, state, seat_name):
+        return HanabiAdapter().render_turn_prompt(state, seat_name)

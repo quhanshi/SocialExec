@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import copy, deepcopy
+from socialrsi.workspace.hanabi_faces import visible_move
 from dataclasses import dataclass
 import json
 from math import fsum
@@ -127,7 +128,7 @@ def review_once(*, options, adapter, state, seat, system, messages, action, text
     audit = {"mode": options.mode, "shown": False, "changed": None}
     if action is None or used_fallback:
         return action, text, {**audit, "status": "no_valid_draft"}
-    draft = deepcopy(action.payload)
+    draft = deepcopy(visible_move(adapter, action.payload))
     audit["draft"] = draft
     evidence = sensitivity(table, draft)
     audit["sensitivity"] = evidence
@@ -180,4 +181,4 @@ def review_once(*, options, adapter, state, seat, system, messages, action, text
     final, _, _ = adapter.parse_action(copy(state), seat, suggestion)
     if final is None:
         return action, text, {**audit, "status": "invalid", "changed": False}
-    return final, suggestion, {**audit, "status": "accepted", "changed": final.payload != draft}
+    return final, suggestion, {**audit, "status": "accepted", "changed": visible_move(adapter, final.payload) != draft}

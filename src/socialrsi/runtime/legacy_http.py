@@ -12,6 +12,7 @@ from typing import Any
 
 import requests
 
+from socialrsi.runtime.reasoning import response_reasoning
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.runtime.model_text import sanitize_dsml_text, sanitize_tool_args, validate_tool_arguments
 
@@ -43,7 +44,7 @@ class Phase9LLMClient:
     timeout_s: float = 90.0
     max_tokens: int = 2048
     creds: ModelCredentials = field(default_factory=load_credentials)
-    call_logs: list[dict[str, Any]] = field(default_factory=list)
+    call_logs: list[dict[str, Any]] = field(default_factory=list, repr=False)
     _local: threading.local = field(default_factory=threading.local, init=False, repr=False)
     _log_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _proxies: dict[str, str] = field(default_factory=_build_proxy_map, init=False, repr=False)
@@ -134,6 +135,7 @@ class Phase9LLMClient:
                         "prompt_tokens": int(usage.get("prompt_tokens") or 0),
                         "completion_tokens": int(usage.get("completion_tokens") or 0),
                         "reasoning_tokens": int(r_toks or 0),
+                        "reasoning_content": response_reasoning(body, api_key=self.creds.api_key),
                         "total_tokens": int(usage.get("total_tokens") or 0),
                         "cost_usd": float(usage.get("cost") or 0.0),
                         "latency_s": lat,
@@ -147,6 +149,7 @@ class Phase9LLMClient:
                 self._record_log(
                     {
                         "ok": False,
+                        "reasoning_content": None,
                         "attempt": attempt,
                         "requested_model": self.model,
                         "status_code": status,

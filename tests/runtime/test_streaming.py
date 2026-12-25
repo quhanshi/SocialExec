@@ -60,6 +60,8 @@ def test_sync_actual_sdk_stream_accounted_once(tmp_path):
                 _CAPTURE.reset(token)
         assert reply.choices[0].message.tool_calls[0].function.arguments=='{"value":"ok"}'
         assert reply.choices[0].message.reasoning_content=="think more"
+        assert json.loads(journal.path.read_bytes())["reasoning_content"] == "think more"
+        assert "reasoning_content" not in cap["rows"][0]
         assert journal.snapshot()["requests"]==1
         assert journal.snapshot()["provider_reported_usd"]==pytest.approx(.0012)
         assert journal.snapshot()["reasoning_tokens"]==12
@@ -78,6 +80,7 @@ def test_async_actual_sdk_stream_and_incomplete(tmp_path,complete,usage):
     reply=asyncio.run(run())
     assert journal.snapshot()["requests"]==1
     assert reply["ok"]==complete
+    assert json.loads(journal.path.read_bytes())["reasoning_content"] == "think more"
     if not complete:
         assert reply["kind"]=="stream_interrupted"
         assert journal.snapshot()["successful_requests"]==0

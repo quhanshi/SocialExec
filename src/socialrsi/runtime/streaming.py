@@ -2,14 +2,16 @@
 from __future__ import annotations
 from copy import deepcopy
 from socialrsi.runtime.accounting import pulse
+from socialrsi.runtime.reasoning import reasoning_content, reasoning_fragment
 
 
 class StreamInterruptedError(RuntimeError):
     nonretryable = True
 
-    def __init__(self, message, usage=None, request_id=None):
+    def __init__(self, message, usage=None, request_id=None, reasoning_content=None):
         super().__init__(message)
         self.usage, self.request_id = usage, request_id
+        self.reasoning_content = reasoning_content
 
 
 def dumped(obj):
@@ -41,6 +43,8 @@ class Collector:
                 value = delta.get(key)
                 if isinstance(value,str):
                     msg[key] = (msg.get(key) or "")+value
+                elif key in ("reasoning_content", "reasoning", "thinking") and isinstance(value, (list, dict)):
+                    msg[key] = (msg.get(key) or "") + reasoning_fragment(value)
             for key in ("reasoning_details","audio"):
                 if key in delta and delta[key] is not None:
                     value = delta[key]
@@ -77,8 +81,10 @@ class Collector:
         return {**self.meta,"choices":choices,"usage":self.usage}
 
     def interrupted(self, exc):
-        return StreamInterruptedError(f"Accepted stream interrupted ({type(exc).__name__})",
-                                      self.usage,self.meta.get("id"))
+        message = str(exc) if isinstance(exc, StreamInterruptedError) else (
+            f"Accepted stream interrupted ({type(exc).__name__})")
+        partial = self.choices.get(0, {}).get("message")
+        return StreamInterruptedError(message, self.usage, self.meta.get("id"), reasoning_content(partial))
 
 
 def collect_sync(stream, model):
@@ -87,8 +93,6 @@ def collect_sync(stream, model):
         for chunk in stream:
             collector.feed(chunk)
         return collector.finish()
-    except StreamInterruptedError as exc:
-        raise StreamInterruptedError(str(exc),collector.usage,collector.meta.get("id")) from exc
     except Exception as exc:
         raise collector.interrupted(exc) from exc
     finally:
@@ -104,8 +108,6 @@ async def collect_async(stream, model):
         async for chunk in stream:
             collector.feed(chunk)
         return collector.finish()
-    except StreamInterruptedError as exc:
-        raise StreamInterruptedError(str(exc),collector.usage,collector.meta.get("id")) from exc
     except Exception as exc:
         raise collector.interrupted(exc) from exc
     finally:

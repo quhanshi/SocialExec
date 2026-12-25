@@ -1,0 +1,10 @@
+# Writing and maintaining a policy
+
+Use this procedure when it helps. Keep the game's payoff as the objective.
+
+1. Model. From evidence available now, identify a pattern that could recur and an alternative explanation. Pick an observation that could distinguish them. Avoid reading a pattern into a short run.
+2. Predict. Before committing, compare likely outcomes of your candidate and the current rule. Condition a forecast on the actual action where required. Use the event defined in the rules. Do not change p merely to delay review.
+3. Plan. State a trigger, its expiry, and the intended response briefly in note. For repeated decisions translate that plan into a small executable rule rather than relying on note alone. If the current rule already implements it, keep it.
+4. Test before delegation. Keep def decide(x) small and recompute the trigger from x each turn. Handle empty history and missing values. Return None outside scope. Consider one matching and one nonmatching case. Submit {"edit":"test","code":"def decide(x):\n    ..."} alone. The workspace runs pytest on synthetic public rule fragments. No action or automatic mode change occurs. Read pytest.examples and preview (current observation). Repair by sending the complete revised function for another test while a decision slot remains. A test covers only the exercised cases. A forecast or deferral says nothing about an action branch.
+5. Authorize. To install the latest tested code use {"edit":"install","tested":"<copy ticket>","move":"run","auto":true}. Never repeat code here. A warning requires explicit accept_warning=true if intentional. A missing ticket means no installation. If unsure, keep the current policy or act manually. Choose auto separately for subsequent turns. A preview with status review needs a manual move.
+6. Review. On return, check what actually happened against the trigger and paired predictions. Distinguish an isolated miss from persistent evidence. Keep, edit, or revert based on the evidence. A review by itself does not imply that the policy failed.

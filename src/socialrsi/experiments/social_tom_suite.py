@@ -306,7 +306,7 @@ def build_frozen_manifest(
         source_files.extend((src / "workspace" / "domain.py", domain.POOL_SOURCE))
         domain_manifest["domain_tools"] = {
             "protocol": domain.PROTOCOL, "arms": [a for a in arms if a in DOMAIN_METHODS],
-            "tools": {b: domain.TOOLS[b] for b in sorted(domain_tasks)},
+            "tools": {b: domain.tool_for(b, {"rank_base": 1}) for b in sorted(domain_tasks)},
         }
     hashes = {
         str(p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else p.as_posix()): sha256_file(p)
@@ -449,6 +449,11 @@ def play_social_tom_episode(
         **({"initial_workspace": episode.initial_workspace} if episode.initial_workspace else {}),
     )
 
+    # Local HLE ports and frozen actors consume the original zero-based observation.
+    if getattr(adapter, "face_values", False):
+        from socialrsi.agents.social_tom.local_baselines import LocalAgent
+        if isinstance(agent, LocalAgent):
+            adapter.face_values = False
     try:
         state = adapter.initialize(scenario_payload, seed=episode.env_seed)
     except BaseException:

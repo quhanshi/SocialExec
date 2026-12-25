@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from socialrsi.env import DEEPSEEK_BASE, is_deepseek
 from socialrsi.runtime.storage import _is_transient_permission_error, save_snapshot, append_jsonl_atomic
 
 
@@ -60,6 +61,7 @@ class BalanceReading:
     unit: str
     quota: Decimal | None = None
     mode: str | None = None
+    available: bool | None = None
 
 
 class BillingProvider:
@@ -84,7 +86,7 @@ class BillingProvider:
         self.headers={"Accept":"application/json","User-Agent":"socialexec/1.0",**(headers or {}),
                       "Authorization":"Bearer "+api_key}
 
-    def read(self):
+    def _get_json(self):
         # No redirects: never forward a credential to a different host.
         try:
             with httpx.Client(timeout=self.timeout,follow_redirects=False) as client:
@@ -99,6 +101,10 @@ class BillingProvider:
             raise error(f"Balance query failed ({type(exc).__name__}, HTTP {status})") from None
         if not isinstance(body,dict) or lookup(body,self.extractor["error"]):
             raise ValueError("Balance endpoint returned an error or a non-object")
+        return body
+
+    def read(self):
+        body = self._get_json()
         remaining_path=self.extractor["remaining"]
         remaining=lookup(body,remaining_path)
         try:
@@ -124,6 +130,46 @@ class BillingProvider:
                               str(mode) if mode is not None else None)
 
 
+class DeepSeekBillingProvider(BillingProvider):
+    """Expose the official wallet list. Never combine balances across currencies."""
+
+    def __init__(self, *, api_key, currency=None, timeout=60, poll_seconds=5):
+        if currency not in (None, "CNY", "USD"):
+            raise ValueError("DeepSeek billing.currency must be CNY or USD")
+        self.currency = currency
+        super().__init__(url=DEEPSEEK_BASE + "/user/balance", api_key=api_key,
+                         timeout=timeout, poll_seconds=poll_seconds)
+
+    def account(self):
+        data = self._get_json()
+        wallets = data.get("balance_infos")
+        if type(data.get("is_available")) is not bool or not isinstance(wallets, list):
+            raise ValueError("Invalid DeepSeek balance response")
+        clean = []
+        seen = set()
+        for wallet in wallets:
+            currency = wallet.get("currency") if isinstance(wallet, dict) else None
+            if currency not in ("CNY", "USD") or currency in seen:
+                raise ValueError("Invalid or duplicate DeepSeek balance currency")
+            seen.add(currency)
+            item = {"currency": currency}
+            for k in ("total_balance", "granted_balance", "topped_up_balance"):
+                item[k] = str(number(wallet.get(k)))
+            clean.append(item)
+        if data["is_available"] and not clean:
+            raise ValueError("Missing DeepSeek balance wallet")
+        return {"is_available": data["is_available"], "balance_infos": clean}
+
+    def read(self):
+        data = self.account()
+        wallets = [w for w in data["balance_infos"] if not self.currency or w["currency"] == self.currency]
+        if len(wallets) != 1:
+            raise ValueError("Select one DeepSeek wallet with [billing].currency in llm.toml")
+        wallet = wallets[0]
+        return BalanceReading(number(wallet["total_balance"]), wallet["currency"],
+                              mode="deepseek", available=data["is_available"])
+
+
 def load_billing(root, credentials, *, evaluated_credentials=()):
     path=Path(root)/"llm.toml"
     config=tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
@@ -137,7 +183,17 @@ def load_billing(root, credentials, *, evaluated_credentials=()):
                 raise ValueError("Separate model credentials require billing.account_covers_profiles=true only if they share the monitored account")
     base=credentials.base_url.rstrip("/")
     root_url=base.removesuffix("/v1")
+    if is_deepseek(base):
+        expected = DEEPSEEK_BASE + "/user/balance"
+        configured = request.get("url", expected).replace("{{baseUrl}}", root_url).replace("{{apiBaseUrl}}", base)
+        if configured != expected or billing.get("api_key"):
+            raise ValueError("Use the official DeepSeek /user/balance URL and the same model key")
+        return DeepSeekBillingProvider(api_key=credentials.api_key, currency=billing.get("currency"),
+                                       timeout=billing.get("timeout_seconds", 60),
+                                       poll_seconds=billing.get("poll_seconds", 5))
     url=request.get("url","{{baseUrl}}/v1/usage").replace("{{baseUrl}}",root_url).replace("{{apiBaseUrl}}",base)
+    if urlsplit(url).hostname == "api.deepseek.com":
+        raise ValueError("DeepSeek billing requires official DeepSeek credentials")
     if "{{" in url or "}}" in url:
         raise ValueError("Unsupported billing URL placeholder")
     # API key never appears in URLs or persisted extractor metadata.
@@ -246,7 +302,7 @@ class BalanceBudget:
                 self.error=None
                 if self.initial-self.low>=self.limit:
                     self.reason=self.reason or "balance_budget_reached"
-                if self.remaining<=0:
+                if self.remaining<=0 or getattr(reading,"available",None) is False:
                     self.reason=self.reason or "account_balance_exhausted"
                 snap=self.snapshot()
         except Exception as exc:

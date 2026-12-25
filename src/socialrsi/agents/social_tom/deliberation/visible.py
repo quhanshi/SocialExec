@@ -72,7 +72,8 @@ class CardEvidence:
         evidence = domain.hanabi_evidence(view, {"all_slots":True})
         discarded = Counter((x["color"],x["rank"]) for x in view["discard_pile"])
         copies = view["rank_copies"]
-        ceiling = {color:next((r for r in range(top,len(copies)) if discarded[color,r]>=copies[r]), len(copies))
+        base = view.get("rank_base", 0)
+        ceiling = {color:next((r for r in range(top,len(copies)) if discarded[color,r+base]>=copies[r]), len(copies))
                    for color,top in view["fireworks"].items()}
         self.probs = evidence["playable"]
         self.life = view["life_tokens"]
@@ -82,7 +83,7 @@ class CardEvidence:
         self.distributions = evidence["groups"]
         for group in self.distributions:
             used = fsum(p for label,p in group["probability"].items()
-                        if not view["fireworks"][label[0]] <= int(label[1:]) < ceiling[label[0]])
+                        if not view["fireworks"][label[0]] <= int(label[1:])-base < ceiling[label[0]])
             for i in group["slots"]:
                 dead[i] = round(max(0., min(1., used)), 5)
         self.audit = dict(dead=dead, certain=self.certain, remaining_lives=self.life, ceiling=ceiling)

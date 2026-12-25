@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from socialrsi.workspace.hanabi_faces import visible_move
 import re
 
 from socialrsi.core.turn_protocol import ActionSpec
@@ -219,7 +220,7 @@ class InferenceAgent:
                         if method == "mycroft_hanabi":
                             self.dialog.extend([{"role": "user", "content": _mycroft_turn(view)},
                                                 {"role": "assistant", "content": json.dumps(
-                                                    {**action.payload, "_memory": self.note})}])
+                                                    {**visible_move(adapter, action.payload), "_memory": self.note})}])
                     elif method == "sherlock_hanabi":
                         audit["play_probabilities"] = obj.get("_play_probabilities")
                         audit["ratings"] = obj.get("_ratings")

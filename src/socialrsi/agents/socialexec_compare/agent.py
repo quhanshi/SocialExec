@@ -17,10 +17,10 @@ def call_examples(source):
     if "def opponent_next_zero_prob(moves):" in source and "return p0, info" in source:
         tips.append("p0, details = signals.opponent_next_zero_prob(w.moves). The result is a tuple.")
     if "def possible_identities(entry, rem=None):" in source and "rem[(col, rank)]" in source:
-        tips.append("rem = signals.remaining_counts(w.c) uses (color, rank) tuple keys. "
-                    "For each color, rank in signals.possible_identities(entry, rem) use "
-                    "signals.is_playable_pair((color, rank), w.c['fireworks']). "
-                    "signals.actual_playable(card, ...) takes a visible card dict instead.")
+        tips.append("Use the 1..5 ranks in w.c and legal_moves. Only the frozen v1 signals module "
+                    "expects indices. To use it in Bash: from w.hanabi_faces import to_indices; "
+                    "c = to_indices(w.c); rem = signals.remaining_counts(c). "
+                    "Use entries from c with signals.possible_identities(entry, rem).")
     return "\n".join(tips)
 
 

@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 import requests
+from socialrsi.runtime.reasoning import response_reasoning
 from socialrsi.env import ModelCredentials
 
 @dataclass
@@ -16,7 +17,7 @@ class Phase8LLMClient:
     model: str
     reasoning_effort: str | None = "low"
     timeout_s: float = 90.0
-    call_logs: list[dict[str, Any]] = field(default_factory=list)
+    call_logs: list[dict[str, Any]] = field(default_factory=list, repr=False)
     _session: requests.Session = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -91,6 +92,7 @@ class Phase8LLMClient:
                         "prompt_tokens": int(usage.get("prompt_tokens") or 0),
                         "completion_tokens": int(usage.get("completion_tokens") or 0),
                         "reasoning_tokens": int(r_toks or 0),
+                        "reasoning_content": response_reasoning(body, api_key=self.creds.api_key),
                         "total_tokens": int(usage.get("total_tokens") or 0),
                         "cost_usd": float(usage.get("cost") or 0.0),
                         "latency_s": lat,
@@ -104,6 +106,7 @@ class Phase8LLMClient:
                 self.call_logs.append(
                     {
                         "ok": False,
+                        "reasoning_content": None,
                         "attempt": attempt,
                         "requested_model": self.model,
                         "status_code": status,

@@ -66,7 +66,7 @@ class Coordination(Advice, PlayHorizon):
             # Among guaranteed plays prioritize scarce cards, token returns and advancing a partner card.
             labels = next(g["probability"] for g in self.distributions if i in g["slots"])
             return self.loss[i] + fsum(
-                mass*(int(int(label[1:]) == len(view["rank_copies"])-1)
+                mass*(int(int(label[1:]) == len(view["rank_copies"])-1+view.get("rank_base", 0))
                       + sum(c["color"] == label[0] and c["rank"] == int(label[1:])+1 for c in partner))
                 for label,mass in labels.items())
 

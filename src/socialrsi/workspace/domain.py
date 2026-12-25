@@ -1,5 +1,6 @@
 """Bounded queries over a single native seat projection. No engine or guest state."""
 from collections import Counter
+from copy import deepcopy
 from functools import lru_cache
 from itertools import islice, product
 from math import prod
@@ -53,6 +54,18 @@ HANABI_EVIDENCE_TOOL = _tool(
     **TOOLS["hanabi"]["input_schema"]["properties"], hints={"type": "boolean"})
 
 
+def tool_for(benchmark, parameters, *, evidence=False):
+    """Choose the hint alphabet explicitly. Ranks 1..4 are ambiguous without a schema."""
+    tool = HANABI_EVIDENCE_TOOL if evidence else TOOLS[benchmark]
+    if benchmark != "hanabi" or not parameters.get("rank_base"):
+        return tool
+    result = deepcopy(tool)
+    result["description"] = result["description"].replace("zero-based rank", "card rank 1..5").replace(
+        "All indices start at 0.", "Slots start at 0. Rank arrays are in face order 1..5.")
+    result["input_schema"]["properties"]["hint"]["enum"] = list("RYGWB12345")
+    return result
+
+
 def _validate(value, spec):
     if spec["type"] == "boolean":
         return type(value) is bool
@@ -72,7 +85,7 @@ def _check_args(tool, args):
 
 def query(benchmark, parameters, args):
     """The caller supplies shell_projection()['parameters'], never the full state."""
-    _check_args(TOOLS[benchmark], args)
+    _check_args(tool_for(benchmark, parameters), args)
     return {"ct": _ct, "rhs": _rhs, "hanabi": _hanabi}[benchmark](parameters, **args)
 
 
@@ -130,8 +143,9 @@ def _hanabi(c, slot=None, hint=None, touched=None, all_slots=False, *, critical=
         raise ValueError("Choose either slot or all_slots.")
     knowledge = c["own_card_knowledge"]
     fireworks, copies = c["fireworks"], c["rank_copies"]
-    counts = Counter({(color, r): n - (r < top)
-                      for color, top in fireworks.items() for r, n in enumerate(copies)})
+    base = c.get("rank_base", 0)
+    counts = Counter({(color, r): n - (r < top + base)
+                      for color, top in fireworks.items() for r, n in enumerate(copies, base)})
     counts.subtract((card["color"], card["rank"]) for card in (*c["discard_pile"], *c["partner_hand"]))
     if min(counts.values()) < 0 or sum(counts.values()) != c["deck_size"] + len(knowledge):
         raise ValueError("Inconsistent visible counts")
@@ -144,17 +158,17 @@ def _hanabi(c, slot=None, hint=None, touched=None, all_slots=False, *, critical=
         allowed.append([(color, rank) for color, rank in product(k["plausible_colors"], k["plausible_ranks"])
                         if hint is None or ((hint in (color, str(rank))) == (i in touched))])
     probs = _pool["marginals"](counts, allowed)
-    result = {"unseen_by_rank": {color: [counts[color, r] for r in range(len(copies))] for color in fireworks},
-              "playable": [round(sum(p for (color, r), p in row.items() if fireworks[color] == r), 8)
+    result = {"unseen_by_rank": {color: [counts[color, r+base] for r in range(len(copies))] for color in fireworks},
+              "playable": [round(sum(p for (color, r), p in row.items() if fireworks[color] + base == r), 8)
                            for row in probs]}
     if critical:
         # The native metric counts all surviving copies, including partner cards.
         # A failed play loses a card only when it is not currently playable.
         discarded = Counter((card["color"], card["rank"]) for card in c["discard_pile"])
         last = {(color, rank) for color, rank in counts
-                if rank >= fireworks[color] and copies[rank] - discarded[color, rank] == 1}
+                if rank >= fireworks[color] + base and copies[rank-base] - discarded[color, rank] == 1}
         for key, labels in (("critical_discard", last),
-                            ("critical_misplay", {(c, r) for c, r in last if r != fireworks[c]})):
+                            ("critical_misplay", {(c, r) for c, r in last if r != fireworks[c] + base})):
             result[key] = [round(sum(p for card, p in row.items() if card in labels), 8) for row in probs]
 
     def distribution(row):
@@ -185,7 +199,7 @@ def _partner_hints(c):
         raise ValueError("Inconsistent visible partner knowledge.")
 
     def playable(card):
-        return c["fireworks"][card[0]] == card[1]
+        return c["fireworks"][card[0]] + c.get("rank_base", 0) == card[1]
 
     guaranteed = [i for i, labels in enumerate(prior) if all(map(playable, labels))]
     hints = []
@@ -209,7 +223,7 @@ def _partner_hints(c):
 
 def hanabi_evidence(parameters, args):
     """Opt-in domain tool for both D and SD. All input comes from the focal seat."""
-    _check_args(HANABI_EVIDENCE_TOOL, args)
+    _check_args(tool_for("hanabi", parameters, evidence=True), args)
     options = dict(args)
     outgoing = options.pop("hints", False)
     result = _hanabi(parameters, **options, critical=True)
@@ -231,7 +245,8 @@ def hanabi_preview(parameters):
     if evidence["hints"]:
         lines.append(f"Partner playable slots {evidence['partner_playable']}. "
                      f"Guaranteed by clues alone {evidence['partner_clue_playable']}.")
-        lines.append("Legal hints (color or rank from 0): touched / narrowed / newly guaranteed playable. "
+        units = "1..5" if parameters.get("rank_base") else "from 0"
+        lines.append(f"Legal hints (color or rank {units}): touched / narrowed / newly guaranteed playable. "
                      "Partner response unknown.")
         lines.append(" | ".join(f"{h['hint']} {h['touched']}/{h['changed']}/{h['new_playable']}"
                                 for h in evidence["hints"]))

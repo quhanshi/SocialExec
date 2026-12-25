@@ -327,6 +327,9 @@ class ShellWorkspace:
         if not self.unified_mode or self.round != -1 or self.files or self.audit:
             raise ValueError("Install only into a fresh unified workspace")
         self.files = template.checkout(benchmark)
+        if benchmark == "hanabi":
+            from .initial import bind_hanabi
+            bind_hanabi(self.files, self._lib)
         self.initial_workspace_sha256 = template.sha256
 
     def ready_for_auto(self):
@@ -454,7 +457,7 @@ class ShellWorkspace:
         if "partner_hand" in parameters:
             return ("Each k in c['own_card_knowledge'] or c['partner_card_knowledge'] has k['color'], "
                     "k['rank'] (None if unknown), k['plausible_colors'], k['plausible_ranks']. "
-                    "c['partner_hand'][i] has color and rank (0..4). Read moves[i]['move']['action_type']. "
+                    "c['partner_hand'][i] has color and rank (1..5). Next playable rank is fireworks[color]+1. Read moves[i]['move']['action_type']. "
                     "Your move first in replies.")
         if "round_history" in parameters:
             return ("moves == c['round_history']. Read moves[i]['my_choice'] and moves[i]['opponent_choice']. "

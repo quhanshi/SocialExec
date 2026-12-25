@@ -253,8 +253,11 @@ def test_native_examples(case, action, expected, tmp_path, monkeypatch):
     seat = task.evaluated_seat
     public = p.SEATS[bench]()
     with p.replay(prefix.source, prefix.history) as (adapter, state):
-        assert adapter.render_turn_prompt(state, seat) == public.render_turn_prompt(prefix.visible, seat)
-        assert (adapter.shell_projection(state, seat, prefix.visible.decision)
+        # The archive parser authenticates HLE indices. Check the model against the real live seat.
+        assert adapter.seat_view(state, seat) == prefix.visible.view
+        live = hanabi.HanabiAdapter() if bench == "hanabi" else adapter
+        assert live.render_turn_prompt(state, seat) == public.render_turn_prompt(prefix.visible, seat)
+        assert (live.shell_projection(state, seat, prefix.visible.decision)
                 == public.shell_projection(prefix.visible, seat, 1))
     assert len(prefix.prior_views) == prefix.visible.decision - 1
     for i, previous in enumerate(prefix.prior_views):
@@ -280,14 +283,15 @@ def _native_workspace_inputs(prefix):
     seat = source["evaluated_seat"]
     ws = ShellWorkspace(episode="control", seat=seat, compact=True, with_trials=True)
     adapter = p.ADAPTERS[source["benchmark"]]()
+    live = hanabi.HanabiAdapter() if source["benchmark"] == "hanabi" else adapter
     state = adapter.initialize(source, seed=source["env_seed"])
     step = 0
     try:
         for event in [*prefix.history, None]:
             if adapter.current_actor(state) == seat:
                 step += 1
-                ws.begin_turn(**adapter.shell_projection(state, seat, step),
-                              public_moves=adapter.workspace_moves(state, seat))
+                ws.begin_turn(**live.shell_projection(state, seat, step),
+                              public_moves=live.workspace_moves(state, seat))
                 if event is None:
                     return ws._inputs
                 adapter.execute_action(state, p._recorded_action(adapter, state, seat, event))

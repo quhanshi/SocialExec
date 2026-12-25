@@ -37,7 +37,10 @@ def view_hint(c, moves, signals=()):
     if c.get("own_card_knowledge"):
         lines.append("w.c['own_card_knowledge'][i] " + fields(c["own_card_knowledge"]) + ".")
     if "rank_copies" in c and "fireworks" in c:
-        lines.append("All rank fields are zero-based. Playable iff rank == w.c['fireworks'][color].")
+        if c.get("rank_base") == 1:
+            lines.append("Card ranks are 1..5. Playable iff rank == w.c['fireworks'][color]+1.")
+        else:
+            lines.append("All rank fields are zero-based. Playable iff rank == w.c['fireworks'][color].")
     if signals:
         lines.append("Use signals." + signals[0] + "(...) for the helper module, not w." + signals[0] + ".")
     return "\n".join(lines)[:1100]

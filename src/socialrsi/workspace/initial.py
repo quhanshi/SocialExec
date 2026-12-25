@@ -64,3 +64,31 @@ class InitialWorkspace:
         if self.benchmark != benchmark or self.build(benchmark, self.export()["files"]) != self:
             raise ValueError("Initial workspace contents or task changed")
         return ShellFiles(self._blobs)
+
+
+def bind_hanabi(files, library):
+    """Adapt a v1 template in its guest. Keep strategy, signals and original snapshot intact."""
+    from . import hanabi_faces
+
+    # Only auto.py is a project-owned, byte-checked entry point. Never patch model-authored code.
+    call = b"    move, evidence = strategy.advise(w.c, w.moves, memory)"
+    seed = b'    random.seed(json.dumps(w.c, sort_keys=True, separators=(",", ":")))'
+    launcher = files["auto.py"]
+    if launcher.count(call) != 1 or launcher.count(seed) != 1:
+        raise ValueError("Unrecognized v1 advisor launcher")
+    library["w/hanabi_faces.py"] = Path(hanabi_faces.__file__).read_bytes().replace(b"\r\n", b"\n")
+    files["auto.py"] = launcher.replace(seed, b"""    # v1 strategy.advise uses HLE indices. Other workspace code sees face ranks.
+    from w.hanabi_faces import to_faces, to_indices
+    c, moves = w.c, w.moves
+    faces = c.get("rank_base") == 1
+    if faces:
+        c, moves = to_indices(c), to_indices(moves)
+        c.pop("rank_base")
+    random.seed(json.dumps(c, sort_keys=True, separators=(",", ":")))""").replace(
+        call, b"""    move, evidence = strategy.advise(c, moves, memory)
+    if faces:
+        move = to_faces(move)
+        # The comparison advisor returns structured actions alongside free-form evidence.
+        if isinstance(evidence, dict) and "prefer_alternative" in evidence:
+            evidence = {k: to_faces(v) if k in ("prior", "alternative") else v
+                        for k, v in evidence.items()}""")

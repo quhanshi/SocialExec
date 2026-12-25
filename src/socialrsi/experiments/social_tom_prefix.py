@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from socialrsi.adapters.models.tool_chat import ToolChat
 from socialrsi.agents.social_tom import build_social_tom_agent, resolve_method_id
 from socialrsi.agents.social_tom.workspace_c import workspace_episode_metrics
+from socialrsi.adapters.benchmarks.hanabi.adapter import NativeHanabiAdapter
+from socialrsi.workspace.hanabi_faces import to_faces
 from socialrsi.experiments import ct, hanabi, rhs
 from socialrsi.experiments.resources import ROOT
 from socialrsi.experiments.social_tom_suite import (
@@ -29,7 +31,8 @@ from socialrsi.runtime.storage import load_completed_keys, read_jsonl, save_snap
 
 QUEUES = {"p1": "socialtom_state_pool_p1", "p2": "socialtom_generalization_p2"}
 BENCHMARKS = {"ct": ct, "hanabi": hanabi, "rhs": rhs}
-ADAPTERS = {"ct": ct.ColoredTrailsAdapter, "hanabi": hanabi.HanabiAdapter,
+
+ADAPTERS = {"ct": ct.ColoredTrailsAdapter, "hanabi": NativeHanabiAdapter,
             "rhs": rhs.RepeatedHideSeekAdapter}
 SCOPE = ("One fresh decision plus at most one partner reply (RHS simultaneous). "
          "No continuation or estimated final score.")
@@ -94,7 +97,19 @@ class _CTSeat(_SeatOnly, ct.ColoredTrailsAdapter):
 
 
 class _HanabiSeat(_SeatOnly, hanabi.HanabiAdapter):
-    pass
+    def seat_view(self, state, seat_name):
+        from dataclasses import is_dataclass, replace
+
+        view = super().seat_view(state, seat_name)
+        ex = to_faces(view.extra_visible)
+        history = self.public_history(state)
+        for entry, move in zip(ex.get("recent_public_moves", []), history[-6:]):
+            entry["summary"] = move["summary"]
+        messages = tuple({**msg, "content": row["summary"]}
+                         for msg, row in zip(view.visible_messages, history, strict=True))
+        if is_dataclass(view):
+            return replace(view, extra_visible=ex, visible_messages=messages)
+        return SimpleNamespace(**{**vars(view), "extra_visible": ex, "visible_messages": messages})
 
 
 class _RHSSeat(_SeatOnly, rhs.RepeatedHideSeekAdapter):
@@ -141,6 +156,9 @@ def _recorded_action(adapter, state, seat, event):
 
 def _trial_projection(adapter, state, seat, step):
     """Only the native seat inputs. Freeze them before applying the next recorded move."""
+    if isinstance(adapter, NativeHanabiAdapter):
+        # This projection is used for model context, not historical trace verification.
+        adapter = hanabi.HanabiAdapter()
     projection = adapter.shell_projection(state, seat, step)
     # Older RHS adapters expose the identical visible rows only in their projection.
     moves = (adapter.workspace_moves(state, seat) if hasattr(adapter, "workspace_moves")
@@ -282,8 +300,14 @@ def load_prefix(label, runs_root, upstream, *, prior_views=False):
                     or current != _trial_projection(SEATS[bench](), visible, seat, visible.decision)):
                 raise ValueError(f"Inconsistent visible trial history: {label}")
         evidence = trace["turns"][visible.decision - 1]
+        # A new seat reads face ranks. Authenticate the source in its own recorded units.
+        expected_view = visible.view
+        if bench == "hanabi" and frozen.get("extra", {}).get("model_rank_schema") is not None:
+            if frozen["extra"]["model_rank_schema"] != hanabi.FACE_SCHEMA:
+                raise ValueError(f"Unsupported source rank schema: {label}")
+            expected_view = hanabi.HanabiAdapter().seat_view(state, seat)
         if (evidence["round_no"] != turn or evidence["seat_name"] != seat or
-                evidence["visible_evidence_summary"] != json.dumps(visible.view.extra_visible, ensure_ascii=False)[:600]):
+                evidence["visible_evidence_summary"] != json.dumps(expected_view.extra_visible, ensure_ascii=False)[:600]):
             raise ValueError(f"Source observation mismatch: {label}")
         original = branch(adapter, state, _recorded_action(adapter, state, seat, target))
         if state.events != events[:len(state.events)] or (original["terminal"] and
@@ -344,7 +368,8 @@ def plan(args):
         experiment_id="workspace/prefix", benchmark="prefix",
         protocol_version="screen_prefix_prior_views_v1" if args.prior_views else "screen_prefix_v1",
         upstream_meta=upstream, episodes=tasks, source_files=sources, h_prediction_schema=schemas,
-        extra_meta={"scope": SCOPE, "cases": {key: p.metadata() for key, p in prefixes.items()}},
+        extra_meta={"scope": SCOPE, **({"model_rank_schema": hanabi.FACE_SCHEMA} if "hanabi" in benches else {}),
+                    "cases": {key: p.metadata() for key, p in prefixes.items()}},
     )
     return prefixes, tasks, frozen_with_transport(manifest)
 

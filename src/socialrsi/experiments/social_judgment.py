@@ -110,6 +110,9 @@ def build_probe(benchmark, snapshot, candidate=None, *, messages=()):
                 or (benchmark == "hanabi" and candidate["action_type"] not in _HINTS)):
             raise ValueError("Expected an eligible fixed proposal or hint")
         target = "opponent's immediate response" if benchmark == "ct" else "partner's next action type"
+        if benchmark == "hanabi":
+            from socialrsi.workspace.hanabi_faces import to_faces
+            candidate = to_faces(candidate)
         question = f"Suppose you play exactly {_json(candidate)}. Predict the {target} if they get a turn."
     seat = snapshot.view.seat_name
     rules, (base,) = SEATS[benchmark]().render_turn_prompt(snapshot, seat)

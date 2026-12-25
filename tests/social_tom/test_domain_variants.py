@@ -181,7 +181,9 @@ def test_r15_controls_deliver_identical_domain_evidence_only_to_d_and_sd(game, v
     else:
         opening = _hanabi_opening()
         options = ReviewOptions(mode="off", hanabi_evidence=variant)
-        tool, query = (domain.HANABI_EVIDENCE_TOOL, {"hints": True}) if variant else (domain.TOOLS[game], {})
+        tool = domain.tool_for(game, {"rank_base": 1}, evidence=variant)
+        assert tool["input_schema"]["properties"]["hint"]["enum"] == list("RYGWB12345")
+        query = {"hints": True} if variant else {}
         payload, key = opening.view.extra_visible["legal_moves"][0], "hanabi_evidence"
         marker = "Private Hanabi calculation."
     receipts = []

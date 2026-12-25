@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from socialrsi.workspace.hanabi_faces import visible_move
 from copy import copy
 import json
 import posixpath
@@ -752,7 +753,7 @@ class SocialExecWorkspaceAgent:
                 if self.method_id == METHOD_POOL:
                     if "rank_copies" in proj["parameters"]:
                         instructions += (
-                            " c['rank_copies'] gives counts per color. from w.pool import marginals. "
+                            " c['rank_copies'][r-1] gives copies per color of rank r (1..5). from w.pool import marginals. "
                             "marginals(remaining_counts, allowed_per_slot) returns per-slot probability "
                             "dicts for uniform draws without replacement. Example in lib/README.md."
                         )
@@ -877,9 +878,9 @@ class SocialExecWorkspaceAgent:
                 hanabi_preview["elapsed_s"] = monotonic() - started
                 last = base_messages[-1]
                 base_messages = [*base_messages[:-1], {**last, "content": last["content"] + "\n\n" + hanabi_preview["text"]}]
-                tools.append(domain.HANABI_EVIDENCE_TOOL)
+                tools.append(domain.tool_for("hanabi", proj["parameters"], evidence=True))
             else:
-                tools.append(ct_offers.DOMAIN_TOOL if ct_domain else domain.TOOLS[adapter.name])
+                tools.append(ct_offers.DOMAIN_TOOL if ct_domain else domain.tool_for(adapter.name, proj["parameters"]))
 
         evidence = None
         if self.deliberation_revision:
@@ -1088,7 +1089,7 @@ class SocialExecWorkspaceAgent:
                 if text.strip():
                     candidate, _, _ = adapter.parse_action(copy(state), seat_name, text)
                     if candidate is not None:
-                        proposed = {"name": candidate.name, "payload": candidate.payload}
+                        proposed = {"name": candidate.name, "payload": visible_move(adapter, candidate.payload)}
             return response
 
         # A caller can supply the model's explicit plan for this decision.
@@ -1212,7 +1213,7 @@ class SocialExecWorkspaceAgent:
                 system=system, messages=repair_messages, action=action, text=final_text, used_fallback=used_fb,
                 call_model=self.call_model, model=self.model, effort=self.reasoning_effort, meter=meter,
                 tag=f"{tag_prefix}/t{turn_idx}/review", table=table, due=adaptation_stats.get("review_due", False))
-        submitted = {"name": action.name, "payload": action.payload} if action else None
+        submitted = {"name": action.name, "payload": visible_move(adapter, action.payload)} if action else None
         if self.workspace.compare_actions:
             selection = branches.commit(turn_audit, self.workspace.files, None if used_fb else submitted)
         comparable = (proposed is not None and submitted is not None and not repaired and not used_fb

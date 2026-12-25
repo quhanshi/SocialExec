@@ -19,6 +19,7 @@ from openai.types.chat import ChatCompletion
 
 from socialrsi.runtime.accounting import ACTIVE_REQUEST, guard_paid_request, pulse, record_request, streaming_enabled
 from socialrsi.runtime.billing import budget_cause
+from socialrsi.runtime.reasoning import diagnostic_text, reasoning_content, response_reasoning
 from socialrsi.runtime.streaming import StreamInterruptedError, collect_sync
 
 _CAPTURE = ContextVar("ci_request_capture", default=None)
@@ -44,7 +45,7 @@ def _on_response(response):
     ):
         cap["stream_accepted"] = True
         return
-    usage, request_id = None, response.headers.get("x-request-id")
+    body, usage, request_id = None, None, response.headers.get("x-request-id")
     try:
         response.read()
         body = response.json()
@@ -60,6 +61,7 @@ def _on_response(response):
         status=status,
         success=200 <= status < 300,
         usage=usage,
+        reasoning_content=response_reasoning(body, api_key=cap.get("api_key")) if 200 <= status < 300 else None,
         request_id=request_id,
         elapsed_s=time.perf_counter() - response.request.extensions.get("socialrsi_started", cap["started"]),
     )
@@ -101,7 +103,8 @@ class StreamingClient:
                 response = ChatCompletion.model_validate(result)
             except Exception as exc:
                 raise StreamInterruptedError(
-                    "Reconstructed stream has invalid response schema", result.get("usage"), result.get("id")
+                    "Reconstructed stream has invalid response schema", result.get("usage"), result.get("id"),
+                    response_reasoning(result, api_key=cap.get("api_key"))
                 ) from exc
             row = record_request(
                 model=cap["model"],
@@ -109,6 +112,7 @@ class StreamingClient:
                 role=cap["role"],
                 status=200,
                 usage=result.get("usage"),
+                reasoning_content=response_reasoning(result, api_key=cap.get("api_key")),
                 request_id=result.get("id"),
                 elapsed_s=time.perf_counter() - started,
             )
@@ -128,6 +132,7 @@ class StreamingClient:
                     status=200,
                     success=False,
                     usage=getattr(exc, "usage", None),
+                    reasoning_content=diagnostic_text(getattr(exc, "reasoning_content", None), cap.get("api_key")),
                     request_id=getattr(exc, "request_id", None),
                     elapsed_s=time.perf_counter() - started,
                 )
@@ -214,6 +219,8 @@ def metered_ci_call(llm_mod, original, model, provider, *args, **kwargs):
         else "ci_other"
     )
     cap = dict(model=actual, alias=model, role=role, rows=[], started=time.perf_counter())
+    if cfg.get("api_key_env"):
+        cap["api_key"] = os.environ.get(cfg["api_key_env"])
     token = _CAPTURE.set(cap)
     try:
         result, extra = original(model, provider, *args, **kwargs)
@@ -232,6 +239,8 @@ def metered_ci_call(llm_mod, original, model, provider, *args, **kwargs):
                     ),
                 },
                 success=True,
+                reasoning_content=(response_reasoning(result, api_key=cap.get("api_key"))
+                                   or reasoning_content(result, api_key=cap.get("api_key"))),
                 request_id=extra.get("request_id") if isinstance(extra, dict) else None,
                 elapsed_s=time.perf_counter() - cap["started"],
             )

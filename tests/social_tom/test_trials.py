@@ -51,6 +51,7 @@ def test_trial_hints_use_real_keys_and_count_only_prior_decisions(fields, access
 
 
 def test_hanabi_prompt_labels_match_the_actual_context_keys(monkeypatch):
+    from socialrsi.workspace import hanabi_faces
     from socialrsi.adapters.benchmarks.hanabi import HanabiAdapter
 
     adapter = HanabiAdapter()
@@ -59,7 +60,7 @@ def test_hanabi_prompt_labels_match_the_actual_context_keys(monkeypatch):
     fields = dict(rank_copies=[3,2,2,2,1], fireworks={"Y": 0}, partner_hand=[card],
                   own_card_knowledge=[known], partner_card_knowledge=[known], discard_pile=[],
                   deck_size=40, life_tokens=3, information_tokens=8, legal_moves=[])
-    view = SimpleNamespace(extra_visible=fields, visible_messages=[])
+    view = SimpleNamespace(extra_visible=hanabi_faces.to_faces(fields), visible_messages=[])
     monkeypatch.setattr(adapter, "seat_view", lambda state, seat: view)
     state = SimpleNamespace(public_log=[])
     _, messages = adapter.render_turn_prompt(state, "P0")
@@ -68,7 +69,8 @@ def test_hanabi_prompt_labels_match_the_actual_context_keys(monkeypatch):
     for key in projection["own_card_knowledge"][0]:
         assert f"{key}=" in shown
     assert "hinted_color=" not in shown and "rank_idx=" not in shown
-    assert "Y2 (rank=1)" in shown
+    assert "Y2 (rank=2)" in shown
+    assert "ranks 1..5" in shown
 
 
 def test_projection_keeps_public_contexts_and_exact_action_windows():

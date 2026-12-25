@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from socialrsi.workspace.hanabi_faces import visible_move
 from typing import Any
 
 from socialrsi.agents.social_tom.methods import (
@@ -219,7 +220,7 @@ class CACHanabiAgent:
             tag_prefix=f"{tag_prefix}/t{turn_idx}",
         )
         mapped_move, final_is_legal = map_candidate_to_legal_move(
-            action.payload if action else None, legal_moves
+            visible_move(adapter, action.payload) if action else None, legal_moves
         )
         mapped_action_id = None
         if final_is_legal and mapped_move is not None:

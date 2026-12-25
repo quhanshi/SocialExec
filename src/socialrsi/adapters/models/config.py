@@ -6,17 +6,20 @@ from pathlib import Path
 from typing import Any
 
 from socialrsi.env import (
+    DEEPSEEK_FLASH,
     DEFAULT_WORKSPACE_ROOT,
+    FLASH_1214,
     ModelCredentials,
     configure_workspace_env,
     load_credentials,
     load_gateway_credentials,
+    wire_model,
 )
 
 
-DEFAULT_MODEL = "deepseek-v4.1-flash-1214"
+DEFAULT_MODEL = DEEPSEEK_FLASH
 LEGACY_FLASH = "deepseek-v4.1-flash-1017"
-CI_MODELS = (DEFAULT_MODEL, LEGACY_FLASH, "qwen4-max")
+CI_MODELS = (DEFAULT_MODEL, FLASH_1214, LEGACY_FLASH, "qwen4-max")
 
 
 @dataclass(frozen=True)
@@ -36,7 +39,7 @@ class ModelRoleSpec:
         return {
             "base_url": creds.base_url,
             "api_key_env": self.api_key_env,
-            "model": self.actual_model,
+            "model": wire_model(creds.base_url, self.actual_model),
             "extra": extra,
         }
 

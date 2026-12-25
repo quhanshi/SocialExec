@@ -111,8 +111,8 @@ class CheckedSocialExecAgent(AdaptiveSocialExecAgent):
                 self._brief = self._brief.removesuffix(self._guide) + qualified
                 self._guide = qualified
         if self._game == "hanabi":
-            self._guide += ("\nFor revise(), ranks are zero-based and a play succeeds exactly when "
-                            "the rank equals fireworks[color]. A provably impossible play invalidates the rule. "
+            self._guide += ("\nFor revise(), card ranks are 1..5 and a play succeeds exactly when "
+                            "the rank equals fireworks[color]+1. A provably impossible play invalidates the rule. "
                             + ("An uncertain new play is withheld. " if play_check != "possible" else "")
                             + "Do not import helpers inside revise().")
         elif self._game == "rhs":

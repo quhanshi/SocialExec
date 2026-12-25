@@ -15,6 +15,7 @@ import uuid
 
 from socialrsi.runtime.storage import append_jsonl_atomic, read_jsonl
 from socialrsi.runtime.billing import BudgetStop
+from socialrsi.runtime.reasoning import ReasoningCoverage
 
 ACTIVE_REQUEST = ContextVar("socialrsi_request_scope", default=None)
 
@@ -162,7 +163,9 @@ def usage_report(run_dir: Path, *, arm_by_key: dict[str, str] | None = None,
     records = defaultdict(_empty)
     if include_records:
         records.update({key: _empty() for key in (arm_by_key or {})})
+    coverage = ReasoningCoverage()
     for row in read_jsonl(path):
+        coverage.add(row.get("reasoning_content"), (row.get("usage") or {}).get("reasoning_tokens"))
         for stats in (total, roles[row.get("role","unknown")], models[row.get("model","unknown")]):
             _accumulate(stats, row)
         if include_records:
@@ -172,7 +175,7 @@ def usage_report(run_dir: Path, *, arm_by_key: dict[str, str] | None = None,
             if arm not in arms:
                 arms[arm] = _empty()
             _accumulate(arms[arm], row)
-    result = {"mode": "request_journal", **total, "by_role": dict(roles), "by_model": dict(models)}
+    result = {"mode": "request_journal", **total, **coverage.counts(), "by_role": dict(roles), "by_model": dict(models)}
     if arm_by_key is not None:
         result["by_arm"] = arms
     if include_records:
@@ -219,7 +222,7 @@ class UsageJournal:
             return dict(self.total)
 
     def record(self, scope, *, model, role, usage=None, status=None, success=True,
-               request_id=None, alias=None, elapsed_s=None):
+               request_id=None, alias=None, elapsed_s=None, reasoning_content=None):
         cost, origin, tokens = price_call(model, usage, self.prices, status=status, success=success)
         row = dict(ts=time.time(), record_key=scope.record_key, attempt=scope.attempt,
                    model=model, alias=alias, role=role, evaluated_model=scope.evaluated_model,
@@ -234,7 +237,8 @@ class UsageJournal:
             _accumulate(self.total, row)
             _accumulate(scope.attempt_usage, row)
             try:
-                append_jsonl_atomic(self.path, row)
+                # Diagnostics belong to this physical request only. Observers receive metadata.
+                append_jsonl_atomic(self.path, {**row, "reasoning_content": reasoning_content})
             except (OSError, TypeError, ValueError) as exc:
                 self.write_failed = True
                 scope.blocked_reason = RequestWriteError.reason

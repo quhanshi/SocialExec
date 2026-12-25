@@ -10,6 +10,19 @@ from pathlib import Path
 
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MAX_OUTPUT_TOKENS = 32768
+DEEPSEEK_BASE = "https://api.deepseek.com"
+DEEPSEEK_FLASH = "deepseek-flash"
+FLASH_1214 = "deepseek-v4.1-flash-1214"
+
+
+def is_deepseek(url: str) -> bool:
+    """Only the official OpenAI-compatible endpoint may receive the official key."""
+    return str(url).strip().rstrip("/") in (DEEPSEEK_BASE, DEEPSEEK_BASE + "/v1")
+
+
+def wire_model(base_url: str, model: str) -> str:
+    # Versioned 1214 plans predate the direct route. Do not remap any other model.
+    return DEEPSEEK_FLASH if is_deepseek(base_url) and model == FLASH_1214 else model
 
 
 @dataclass(frozen=True)
@@ -54,8 +67,10 @@ def configure_workspace_env(root: Path | str | None = None) -> Path:
 
 
 def _normalize_openai_base_url(url: str) -> str:
-    """Normalize base URL to include /v1 unless already present."""
+    """Keep DeepSeek's native root and normalize other OpenAI-style gateways."""
     clean = url.strip().rstrip("/")
+    if is_deepseek(clean):
+        return DEEPSEEK_BASE
     if not clean:
         return clean
     if clean.endswith("/v1"):
@@ -134,10 +149,26 @@ def load_gateway_credentials(
             model=values["model"],
         )
 
-    values = {
-        key: os.environ.get(env_name, "").strip() or string_value(default_table, key, "default")
-        for key, env_name in fields.items()
-    }
+    configured_url = string_value(default_table, "base_url", "default")
+    url = os.environ.get("SOCIALRSI_BASE_URL", "").strip() or configured_url
+    official = is_deepseek(url)
+    model = os.environ.get("SOCIALRSI_MODEL", "").strip() or string_value(default_table, "model", "default")
+    if official:
+        # A legacy SOCIALRSI_API_KEY may still belong to a different gateway.
+        key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not key and is_deepseek(configured_url):
+            key = default_table.get("api_key", "")
+            if not isinstance(key, str):
+                raise ValueError("llm.toml default.api_key must be a quoted string.")
+            key = key.strip()
+        if not key or key.startswith(("<", "sk-your-")):
+            raise ValueError("Set DEEPSEEK_API_KEY or fill [default].api_key in llm.toml.")
+        model = wire_model(url, model or DEEPSEEK_FLASH)
+    else:
+        key = os.environ.get("SOCIALRSI_API_KEY", "").strip()
+        if not key and not is_deepseek(configured_url):
+            key = string_value(default_table, "api_key", "default")
+    values = {"base_url": url, "api_key": key, "model": model}
     missing = [key for key, value in values.items() if not value]
     if missing:
         names = ", ".join(missing)
@@ -153,8 +184,11 @@ def load_gateway_credentials(
             raise ValueError(f"llm.toml {label}.model is required.")
         if model in by_model:
             raise ValueError("Each llm.toml profile must declare a distinct model ID.")
+        profile_url = string_value(profile, "base_url", label, values["base_url"])
+        if is_deepseek(profile_url) != official and "api_key" not in profile:
+            raise ValueError(f"llm.toml {label} requires its own api_key for a different provider.")
         by_model[model] = credentials({
-            "base_url": string_value(profile, "base_url", label, values["base_url"]),
+            "base_url": profile_url,
             "api_key": string_value(profile, "api_key", label, values["api_key"]),
             "model": model,
         })
