@@ -1,5 +1,7 @@
 # SocialExec 自主授权循环
 
+默认使用 Docker。已有外层隔离的 Linux 机器可按[免 Docker 运行指南](../../../../docs/benchmarks_5tom/Linux沙箱.md)设置 `SOCIALRSI_SANDBOX=linux`。三个任务共用这个开关。
+
 独立开发入口，使用原生 Colored Trails、Hanabi、Repeated Hide and Seek 的 screen 开局，各 12 局。每局分别运行冻结初始程序和可授权版本。原有实验和默认入口保持不变。
 
 ## 组件

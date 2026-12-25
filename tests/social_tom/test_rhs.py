@@ -12,8 +12,9 @@ from socialrsi.adapters.benchmarks.rhs import (
     score_fixed_history_probe,
     tomsup_env_ready,
 )
-from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import TOMSUP_PYTHON, _worker_environment
+from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import tomsup_python, _worker_environment
 from socialrsi.core.models import Action
+from socialrsi.workspace import linux_sandbox
 
 
 def test_tomsup_limit_only_changes_child_processes(monkeypatch, tmp_path):
@@ -25,6 +26,7 @@ def test_tomsup_limit_only_changes_child_processes(monkeypatch, tmp_path):
     python = tmp_path / "tom-python"
     python.touch()
     monkeypatch.setattr(bridge, "TOMSUP_PYTHON", python)
+    monkeypatch.delenv("SOCIALRSI_TOMSUP_PYTHON", raising=False)
     monkeypatch.setenv("OPENBLAS_NUM_THREADS", "24")
     monkeypatch.setenv("RHS_PARENT_SETTING", "preserved")
     calls = []
@@ -38,7 +40,10 @@ def test_tomsup_limit_only_changes_child_processes(monkeypatch, tmp_path):
     bridge.TomSupSession(python_path=python).start()
     assert len(calls) == 2 and os.environ["OPENBLAS_NUM_THREADS"] == "24"
     for child in calls:
-        assert child["RHS_PARENT_SETTING"] == "preserved"
+        if linux_sandbox.enabled():
+            assert "RHS_PARENT_SETTING" not in child
+        else:
+            assert child["RHS_PARENT_SETTING"] == "preserved"
         assert all(child[k] == "1" for k in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"))
 
 
@@ -108,7 +113,7 @@ print(json.dumps(out))
 """
     # The independent parity process imports the full TomSup stack. Give it
     # the worker's thread settings and the same cold-start limit as preflight.
-    raw = subprocess.check_output([str(TOMSUP_PYTHON), "-X", "utf8", "-c", script],
+    raw = subprocess.check_output([str(tomsup_python()), "-X", "utf8", "-c", script],
                                   text=True, env=_worker_environment(), timeout=60)
     expected = json.loads(raw.strip())
 

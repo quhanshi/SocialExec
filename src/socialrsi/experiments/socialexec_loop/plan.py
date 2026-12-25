@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from socialrsi.workspace import hanabi_faces
+from socialrsi.workspace import hanabi_faces, linux_sandbox
 from socialrsi.runtime import reasoning
 from socialrsi.experiments.socialexec_study import design
 
@@ -46,17 +46,39 @@ def jobs():
     return selected
 
 
-def check_images():
-    ids = subprocess.check_output(["docker", "image", "inspect", *IMAGES, "--format", "{{.Id}}"],
+def check_images(*, benchmarks=("ct", "rhs", "hanabi")):
+    require(benchmarks and set(benchmarks) <= PANEL.keys(), "unknown workspace benchmark")
+    if linux_sandbox.enabled():
+        linux_sandbox.check_python()
+        if "hanabi" in benchmarks:
+            from socialrsi.adapters.benchmarks.hanabi.linux_hle import identity
+            identity()
+        if "rhs" in benchmarks:
+            from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import tomsup_env_ready
+            ok, version = tomsup_env_ready()
+            require(ok, version)
+        return
+    images = IMAGES if "hanabi" in benchmarks else {IMAGE: IMAGES[IMAGE]}
+    ids = subprocess.check_output(["docker", "image", "inspect", *images, "--format", "{{.Id}}"],
                                   timeout=20, text=True).splitlines()
-    require(ids == ["sha256:" + digest for digest in IMAGES.values()], "Docker image drift")
+    require(ids == ["sha256:" + digest for digest in images.values()], "Docker image drift")
 
 
 def fingerprint(items):
+    items = list(items)
+    images = IMAGES
+    if linux_sandbox.enabled():
+        images = {"backend": "linux", "guest": linux_sandbox.identity()}
+        if any(j.data.benchmark == "hanabi" for j in items):
+            from socialrsi.adapters.benchmarks.hanabi.linux_hle import identity
+            images["environment"] = identity()
+        if any(j.data.benchmark == "rhs" for j in items):
+            from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import linux_identity
+            images["tomsup"] = linux_identity()
     files = {p.relative_to(HERE).as_posix(): sha(p.read_bytes())
              for p in HERE.rglob("*.py") if p.name not in ("report.py", "test_loop.py")}
     for module in (hanabi_faces, reasoning):
         files[module.__name__] = sha(Path(module.__file__).read_bytes())
     return dict(protocol="socialexec_loop_screen_02", hanabi_ranks=hanabi_faces.SCHEMA,
                 model=MODEL, concurrency=WORKERS,
-                max_usd=5, images=IMAGES, source=files, jobs=[j.spec for j in items])
+                max_usd=5, images=images, source=files, jobs=[j.spec for j in items])

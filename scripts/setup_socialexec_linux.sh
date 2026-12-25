@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Prepare dedicated Linux environments and run only the scripted, no-wallet smoke test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+benchmark="${1:-rhs}"
+case "$benchmark" in rhs|ct|hanabi|all) ;; *) echo "usage: bash $0 [rhs|ct|hanabi|all]" >&2; exit 2 ;; esac
+[[ "$(uname -s)" == Linux ]] || { echo "Run this in the target Linux sandbox." >&2; exit 2; }
+
+# Existing upstream checkouts are read only. Never reset or replace a researcher's tree.
+if [[ "$benchmark" == ct || "$benchmark" == all ]]; then
+    if [[ ! -f external/Theory-of-Mind-in-LLMs/boards_50.json ]]; then
+        echo "Missing external/Theory-of-Mind-in-LLMs at 21fcdb9. See docs/benchmarks_5tom/Linux沙箱.md." >&2
+        exit 2
+    fi
+fi
+if [[ "$benchmark" == hanabi || "$benchmark" == all ]]; then
+    if [[ ! -f external/hanabi-learning-environment/hanabi_learning_environment/pyhanabi.cc ]]; then
+        echo "Missing external/hanabi-learning-environment at 54e7959. See docs/benchmarks_5tom/Linux沙箱.md." >&2
+        exit 2
+    fi
+    command -v g++ >/dev/null || { echo "Hanabi requires g++." >&2; exit 2; }
+fi
+
+base="$PWD/.cache/socialrsi-linux"
+export SOCIALRSI_SANDBOX=linux PYTHONPATH="$PWD/src"
+mkdir -p "$base"
+install_venv() {
+    local target="$1"
+    shift
+    if [[ ! -x "$target/bin/python" && -e "$target" ]]; then
+        echo "Cannot use existing non-Linux environment at $target." >&2
+        exit 2
+    fi
+    if command -v uv >/dev/null; then
+        [[ -x "$target/bin/python" ]] || uv venv --python 3.12 "$target"
+        uv pip install --python "$target/bin/python" "$@"
+    else
+        [[ -x "$target/bin/python" ]] || python3.12 -m venv "$target"
+        "$target/bin/python" -m pip install "$@"
+    fi
+}
+
+host=( 'httpx[socks]>=0.27' 'openai>=1.50' 'pydantic>=2.9' pyyaml rich tqdm
+       'pytest==9.1.1' 'pluggy==1.6.0' 'iniconfig==2.3.0' 'packaging==26.3' 'pygments==2.21.0' )
+if [[ "$benchmark" == hanabi || "$benchmark" == all ]]; then
+    host+=(cffi 'numpy>=2')
+fi
+install_venv "$base/host" "${host[@]}"
+py="$base/host/bin/python"
+"$py" -B -c 'from socialrsi.workspace.linux_sandbox import check_python; check_python()'
+if [[ "$benchmark" == rhs || "$benchmark" == all ]]; then
+    # Keep the upstream opponent's NumPy pin out of the main Python environment.
+    install_venv "$base/rhs" 'tomsup==1.4.1' 'numpy==1.26.4' 'scipy==1.17.1' 'pandas==3.0.6'
+    export SOCIALRSI_TOMSUP_PYTHON="$base/rhs/bin/python"
+fi
+if [[ "$benchmark" == hanabi || "$benchmark" == all ]]; then
+    "$py" -B -m socialrsi.adapters.benchmarks.hanabi.linux_hle
+fi
+"$py" -B -m socialrsi.experiments.socialexec_skill.shadow dry --benchmark "$benchmark"
+echo "Run these in your shell from the repository root:"
+echo 'source .cache/socialrsi-linux/host/bin/activate'
+echo 'export SOCIALRSI_SANDBOX=linux PYTHONPATH="$PWD/src"'
+if [[ "$benchmark" == rhs || "$benchmark" == all ]]; then
+    echo 'export SOCIALRSI_TOMSUP_PYTHON="$PWD/.cache/socialrsi-linux/rhs/bin/python"'
+fi

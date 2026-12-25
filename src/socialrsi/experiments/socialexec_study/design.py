@@ -243,11 +243,28 @@ def jobs(suite, only=(), folder=STUDY, **engine_options):
 
 
 def environment(jobs):
-    """Pin the concrete local images. Called for execution only, never for preview."""
+    """Pin concrete runtimes. Called for execution only, never for preview."""
+    from socialrsi.workspace import linux_sandbox
     from socialrsi.experiments.social_tom_suite import _docker_image_id
     from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import tomsup_env_ready
 
     names = {j.spec.get("benchmark") for j in jobs}
+    if linux_sandbox.enabled():
+        from socialrsi.adapters.benchmarks.hanabi import linux_hle
+        from socialrsi.adapters.benchmarks.rhs.tomsup_bridge import linux_identity
+        needs_shell = any(j.arm not in ALIASES and j.arm != "Text" for j in jobs)
+        if needs_shell:
+            linux_sandbox.check_shell()
+        if any(j.arm in ("CodeAct", "CodeActMemory") for j in jobs):
+            linux_sandbox.check_python(checked=False)
+        ids = {"backend": "linux", "guest": linux_sandbox.identity(shell=needs_shell)}
+        if "hanabi" in names:
+            ids["environment"] = linux_hle.identity()
+        if "rhs" in names:
+            ok, version = tomsup_env_ready()
+            require(ok, version)
+            ids["tomsup"] = linux_identity()
+        return ids
     ids = {}
     for key, tag in IMAGES.items():
         if key == "environment" and "hanabi" not in names:

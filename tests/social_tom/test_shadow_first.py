@@ -16,7 +16,11 @@ from socialrsi.experiments.socialexec_skill.history import batch as history
 from socialrsi.experiments.socialexec_skill.shadow import batch, dry, panel, runtime, verify
 from socialrsi.experiments.socialexec_study import design, games
 
-docker = pytest.mark.skipif(os.getenv("LOOP_DOCKER_TESTS") != "1", reason="opt-in isolated policy guest")
+guest = pytest.mark.skipif(
+    not (os.getenv("LOOP_LINUX_TESTS") == "1" if os.getenv("SOCIALRSI_SANDBOX") == "linux"
+         else os.getenv("LOOP_DOCKER_TESTS") == "1"),
+    reason="opt-in isolated policy guest",
+)
 DECISION = {"move": "run", "auto": False}
 
 
@@ -142,7 +146,7 @@ def finish(game, state, ws, seat, answer):
     return result, ws.send("settle", feedback)
 
 
-@docker
+@guest
 def test_no_immediate_install_no_stale_tickets_and_exact_promotion():
     task = panel.panel(1)[0][1].data
     seat = task.evaluated_seat
@@ -174,7 +178,7 @@ def test_no_immediate_install_no_stale_tickets_and_exact_promotion():
         assert (back["version"], back["backup"]) == ("base", sha(GOOD))
 
 
-@docker
+@guest
 def test_failing_current_preview_keeps_old_policy_and_allows_drop():
     task = panel.panel(1)[0][1].data
     seat = task.evaluated_seat
@@ -193,7 +197,7 @@ def test_failing_current_preview_keeps_old_policy_and_allows_drop():
         assert not result["changed"] and "shadow" not in settled and ws.shadow_code is None
 
 
-@docker
+@guest
 def test_same_workspace_on_other_games():
     for _, job in history.panel(1):
         if job.data.benchmark != "rhs":
@@ -226,7 +230,7 @@ class LocalMeter:
         pass
 
 
-@docker
+@guest
 def test_paired_resume_and_replay(tmp_path):
     cap = batch.budget("1")
     with patch.object(ledger, "Meter", LocalMeter):

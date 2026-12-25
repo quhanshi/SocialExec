@@ -1,4 +1,4 @@
-"""Execute a shell command in an ephemeral, Docker-isolated private workspace."""
+"""Run a shell command in a fresh Docker or Linux bubblewrap workspace."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ import re
 import secrets
 import subprocess
 import tarfile
+import tempfile
 import threading
 import time
 from typing import BinaryIO
 
 from socialrsi.workspace.errors import DockerSandboxUnavailableError, WorkspaceValidationError
+from socialrsi.workspace import linux_sandbox
 from socialrsi.workspace.paths import MAX_BYTES, MAX_FILE, MAX_FILES, check_files, safe_path
 from socialrsi.workspace.sandbox import BashExecResult, IsolatedDockerSandbox, inject_raw_tar
 
@@ -230,8 +232,9 @@ class _Captured:
     command_json: bytes | None = None
 
 
-def _capture(args: list[str], *, timeout: float, stdout_limit: int, marker: bytes | None = None) -> _Captured:
-    """Drain both Docker streams concurrently while bounding allocations."""
+def _capture(args: list[str], *, timeout: float, stdout_limit: int, marker: bytes | None = None,
+             seed_fd: int | None = None) -> _Captured:
+    """Drain both streams concurrently while bounding allocations."""
     failures: list[OSError] = []
     outputs = [bytearray(), bytearray()]
     overflow = [False, False]
@@ -255,7 +258,9 @@ def _capture(args: list[str], *, timeout: float, stdout_limit: int, marker: byte
             failures.append(exc)
             ready.set()
 
-    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+    options = {} if seed_fd is None else {"pass_fds": (seed_fd,), "env": {}}
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          **options) as proc:
         assert proc.stdout is not None and proc.stderr is not None
         readers = [
             threading.Thread(target=read, args=(proc.stdout, 0, stdout_limit)),
@@ -289,7 +294,7 @@ def _capture(args: list[str], *, timeout: float, stdout_limit: int, marker: byte
         raise DockerSandboxUnavailableError("Could not read the Docker process output") from failures[0]
     if marker is not None and command_json is None:
         detail = outputs[1].decode("utf-8", "replace").strip()
-        raise DockerSandboxUnavailableError(f"Docker command execution failed: {detail or 'invalid command frame'}")
+        raise DockerSandboxUnavailableError(f"Workspace command execution failed: {detail or 'invalid command frame'}")
     stderr = b"Workspace export timed out" if export_timeout else bytes(outputs[1])
     return _Captured(exit_code, bytes(outputs[0]), stderr, any(overflow), command_json)
 
@@ -403,51 +408,49 @@ class ShellBackend:
                     or inputs.keys() - INPUT_FILES):
                 raise WorkspaceValidationError("Invalid use of a reserved shell input path")
 
-            image_id = self._local_image_id()
-            sandbox = IsolatedDockerSandbox(image=image_id, name_prefix="socialexec_shell")
-            posture = sandbox.start()
-            if (
-                posture.get("image_id") != image_id
-                or posture.get("network_mode") != "none"
-                or posture.get("user") != "1000:1000"
-                or not posture.get("readonly_rootfs")
-                or posture.get("binds")
-                or posture.get("mounts")
-                or "ALL" not in (posture.get("cap_drop") or [])
-                or "no-new-privileges:true" not in (posture.get("security_opt") or [])
-            ):
-                raise DockerSandboxUnavailableError("Docker shell isolation could not be verified")
-
             # The supervisor reads and unlinks this file before launching Bash.
             # Keep the one-use frame marker out of its argv and environment.
             marker = secrets.token_hex(16).encode("ascii")
-            inject_raw_tar(
-                sandbox,
-                {
-                    **inputs,
-                    _COMMAND_FILE: marker + command_data,
-                    **files,
-                    **{f"lib/{path}": data for path, data in library.items()},
-                },
-                directories=("lib", *sorted(getattr(files, "directories", ()))),
-                executables=frozenset(getattr(files, "executables", ())),
-            )
+            payload = {**inputs, _COMMAND_FILE: marker + command_data, **files,
+                       **{f"lib/{path}": data for path, data in library.items()}}
+            directories = ("lib", *sorted(getattr(files, "directories", ())))
+            executables = frozenset(getattr(files, "executables", ()))
+            args = [f"/work/{_COMMAND_FILE}", str(_STDOUT_LIMIT), str(_STDERR_LIMIT),
+                    _TMP_DIR, str(len(inputs)), *sorted(inputs), _EXPORT_FILES, str(MAX_FILES),
+                    str(MAX_BYTES), str(MAX_FILE), str(_INVALID_SNAPSHOT), _TMP_DIR, *sorted(_RESERVED)]
+            linux = linux_sandbox.enabled()
+            if not linux:
+                image_id = self._local_image_id()
+                sandbox = IsolatedDockerSandbox(image=image_id, name_prefix="socialexec_shell")
+                posture = sandbox.start()
+                if (
+                    posture.get("image_id") != image_id
+                    or posture.get("network_mode") != "none"
+                    or posture.get("user") != "1000:1000"
+                    or not posture.get("readonly_rootfs")
+                    or posture.get("binds")
+                    or posture.get("mounts")
+                    or "ALL" not in (posture.get("cap_drop") or [])
+                    or "no-new-privileges:true" not in (posture.get("security_opt") or [])
+                ):
+                    raise DockerSandboxUnavailableError("Docker shell isolation could not be verified")
+                inject_raw_tar(sandbox, payload, directories=directories, executables=executables)
             try:
-                archive = _capture(
-                    [
+                if linux:
+                    with tempfile.TemporaryFile() as stream:
+                        cmd = linux_sandbox.shell_command(stream, payload, directories, executables)
+                        archive = _capture([*cmd, linux_sandbox.SHELL_INIT + _RUN_COMMAND, *args],
+                                           timeout=self.timeout_s, stdout_limit=_ARCHIVE_LIMIT,
+                                           marker=marker, seed_fd=stream.fileno())
+                else:
+                    cmd = [
                         "docker", "exec", "-u", "1000:1000", "-w", "/work",
                         "-e", "PYTHONPATH=/work/lib:/work",
                         "-e", "PYTHONDONTWRITEBYTECODE=1",
                         sandbox.container_name, "/usr/local/bin/python", "-I", "-S", "-B", "-c",
-                        _RUN_COMMAND, f"/work/{_COMMAND_FILE}", str(_STDOUT_LIMIT), str(_STDERR_LIMIT),
-                        _TMP_DIR, str(len(inputs)), *sorted(inputs),
-                        _EXPORT_FILES, str(MAX_FILES), str(MAX_BYTES), str(MAX_FILE),
-                        str(_INVALID_SNAPSHOT), _TMP_DIR, *sorted(_RESERVED),
-                    ],
-                    timeout=self.timeout_s,
-                    stdout_limit=_ARCHIVE_LIMIT,
-                    marker=marker,
-                )
+                        _RUN_COMMAND, *args,
+                    ]
+                    archive = _capture(cmd, timeout=self.timeout_s, stdout_limit=_ARCHIVE_LIMIT, marker=marker)
             except subprocess.TimeoutExpired:
                 result.timed_out = True
                 result.stderr = f"Command exceeded {self.timeout_s:g}s timeout and was terminated."

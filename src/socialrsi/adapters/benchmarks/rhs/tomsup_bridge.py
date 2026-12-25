@@ -8,24 +8,59 @@ import subprocess
 from typing import Any
 
 from socialrsi.experiments.resources import ROOT
+from socialrsi.workspace import linux_sandbox
 
 _VENV = ROOT / ".cache" / "rhs_tomsup_141"
 TOMSUP_PYTHON = _VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 TOMSUP_WORKER = Path(__file__).with_name("tomsup_worker.py")
 
 
+def tomsup_python() -> Path:
+    """Resolve both the preflight and the actual worker to the same virtual environment."""
+    selected = os.environ.get("SOCIALRSI_TOMSUP_PYTHON")
+    if selected and linux_sandbox.enabled():
+        path = Path(selected)
+        if not path.is_absolute():
+            raise ValueError("SOCIALRSI_TOMSUP_PYTHON needs an absolute interpreter path")
+        return path  # Preserve the virtualenv path, even when bin/python is a symlink.
+    return TOMSUP_PYTHON
+
+
 def _worker_environment() -> dict[str, str]:
     # Each game already gets its own process. Per-core BLAS pools in every
     # opponent can exhaust host commit space even with ample physical RAM.
-    return {**os.environ, "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
+    env = os.environ
+    if linux_sandbox.enabled():
+        env = {"PATH": os.defpath, "LANG": "C.UTF-8",
+               **{key: os.environ[key] for key in ("HOME", "MPLCONFIGDIR", "XDG_CACHE_HOME") if key in os.environ}}
+    return {**env, "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
+
+
+def linux_identity() -> str:
+    """Bind a local batch to the actual upstream interpreter and numerical dependencies."""
+    if not linux_sandbox.enabled():
+        raise RuntimeError("Linux backend not selected")
+    interpreter = tomsup_python()
+    if not interpreter.is_file():
+        raise RuntimeError(f"Missing tomsup interpreter at {interpreter}. Set SOCIALRSI_TOMSUP_PYTHON.")
+    versions = subprocess.check_output(
+        [str(interpreter), "-I", "-B", "-c",
+         "import sys,importlib.metadata as m; print(sys.version.split()[0],"
+         "*(m.version(n) for n in ['tomsup','numpy','scipy','pandas']))"],
+        env=_worker_environment(), timeout=30, text=True,
+    ).strip()
+    if len(versions.split()) != 5 or versions.split()[1] != "1.4.1":
+        raise RuntimeError("Expected tomsup==1.4.1")
+    return "linux-tomsup:" + versions.replace(" ", "/")
 
 
 def tomsup_env_ready() -> tuple[bool, str]:
-    if not TOMSUP_PYTHON.is_file():
-        return False, f"Missing isolated tomsup venv python at {TOMSUP_PYTHON}"
+    interpreter = tomsup_python()
+    if not interpreter.is_file():
+        return False, f"Missing isolated tomsup venv python at {interpreter}"
     try:
         res = subprocess.run(
-            [str(TOMSUP_PYTHON), "-I", "-X", "utf8", "-c", "import tomsup; print(tomsup.__version__)"],
+            [str(interpreter), "-I", "-X", "utf8", "-c", "import tomsup; print(tomsup.__version__)"],
             env=_worker_environment(),
             capture_output=True,
             text=True,
@@ -44,8 +79,8 @@ def tomsup_env_ready() -> tuple[bool, str]:
 class TomSupSession:
     """Isolated per-episode subprocess hosting upstream tomsup==1.4.1 opponents."""
 
-    def __init__(self, python_path: Path = TOMSUP_PYTHON) -> None:
-        self.python_path = python_path
+    def __init__(self, python_path: Path | None = None) -> None:
+        self.python_path = tomsup_python() if python_path is None else python_path
         self._proc: subprocess.Popen[str] | None = None
         self._req_id = 0
 

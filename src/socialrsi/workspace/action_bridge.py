@@ -150,7 +150,8 @@ if "post_message" in EXPORTED_ACTIONS and "final_answer" not in EXPORTED_ACTIONS
 '''
 
 
-def _guest_repl_worker_source(nonce: str, max_output_chars: int) -> str:
+def _guest_repl_worker_source(nonce: str, max_output_chars: int, *,
+                              work: str = "/work", tmp: str = "/tmp") -> str:
     return f'''"""Persistent isolated Python REPL worker communicating over private protocol FDs."""
 from __future__ import annotations
 
@@ -162,6 +163,8 @@ import traceback
 
 _NONCE = {nonce!r}
 _MAX_OUT = {int(max_output_chars)}
+_WORK = {work!r}
+_TMP = {tmp!r}
 
 
 def _read_bounded(path: str, limit: int) -> str:
@@ -214,8 +217,8 @@ def main() -> None:
     proto_out = os.fdopen(proto_out_fd, "w", encoding="utf-8", buffering=1)
 
     devnull_fd = os.open("/dev/null", os.O_RDONLY)
-    out_fd = os.open("/tmp/_step_stdout.txt", os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
-    err_fd = os.open("/tmp/_step_stderr.txt", os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+    out_fd = os.open(_TMP + "/_step_stdout.txt", os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+    err_fd = os.open(_TMP + "/_step_stderr.txt", os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     os.dup2(devnull_fd, 0)
     os.dup2(out_fd, 1)
     os.dup2(err_fd, 2)
@@ -226,7 +229,7 @@ def main() -> None:
     sys.stdout = os.fdopen(1, "w", encoding="utf-8", buffering=1)
     sys.stderr = os.fdopen(2, "w", encoding="utf-8", buffering=1)
 
-    sys.path.extend(["/work/_action_bridge", "/work"])
+    sys.path.extend([_WORK + "/_action_bridge", _WORK])
     import env_actions
     env_actions._configure(proto_in, proto_out, _NONCE)
 
@@ -259,8 +262,8 @@ def main() -> None:
         except Exception:
             pass
 
-        u_out = _read_bounded("/tmp/_step_stdout.txt", _MAX_OUT)
-        u_err = _read_bounded("/tmp/_step_stderr.txt", _MAX_OUT)
+        u_out = _read_bounded(_TMP + "/_step_stdout.txt", _MAX_OUT)
+        u_err = _read_bounded(_TMP + "/_step_stderr.txt", _MAX_OUT)
         done = {{
             "type": "step_done",
             "nonce": _NONCE,
@@ -392,18 +395,27 @@ class DockerCodeActSession(TurnCodeSession):
             return
         if self._closed:
             raise RuntimeError("DockerCodeActSession is already closed")
+        if self._proc is not None:
+            raise RuntimeError("Guest exited between steps, refusing to reset private state")
+        sandbox, proc = self._launch()
+        self._attach(sandbox, proc)
+
+    def _payload(self, **paths):
+        payload = dict(self.initial_files)
+        payload[f"{ACTION_BRIDGE_DIR}/env_actions.py"] = _guest_env_actions_source(self.action_specs).encode("utf-8")
+        payload[f"{ACTION_BRIDGE_DIR}/_worker.py"] = _guest_repl_worker_source(
+            self._nonce, self.budget.max_tool_output_chars, **paths
+        ).encode("utf-8")
+        return payload
+
+    def _launch(self):
         status = check_docker_sandbox_ready(self.budget.docker_image)
         if not status.get("ready"):
             reason = str(status.get("reason") or "Docker sandbox unavailable")
             self.infrastructure_errors.append(reason)
             raise DockerSandboxUnavailableError(f"Refusing host execution because Docker sandbox is not ready: {reason}")
 
-        payload = dict(self.initial_files)
-        payload[f"{ACTION_BRIDGE_DIR}/env_actions.py"] = _guest_env_actions_source(self.action_specs).encode("utf-8")
-        payload[f"{ACTION_BRIDGE_DIR}/_worker.py"] = _guest_repl_worker_source(
-            self._nonce, self.budget.max_tool_output_chars
-        ).encode("utf-8")
-
+        payload = self._payload()
         sandbox = IsolatedDockerSandbox(
             image=self.budget.docker_image,
             name_prefix="socialexec_codeact",
@@ -448,6 +460,9 @@ class DockerCodeActSession(TurnCodeSession):
             sandbox.cleanup()
             raise
 
+        return sandbox, proc
+
+    def _attach(self, sandbox, proc) -> None:
         line_q: queue.Queue[str | None] = queue.Queue()
 
         def _reader() -> None:

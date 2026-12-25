@@ -1,11 +1,13 @@
 """Small local smoke test. Both arms start from the identical tested draft."""
 import json
 
-from socialrsi.experiments.socialexec_loop import gateway
-from socialrsi.experiments.socialexec_loop.plan import dump, require
+from socialrsi.experiments.socialexec_loop import gateway, plan
+from socialrsi.experiments.socialexec_loop.plan import dump, require, sha
 from socialrsi.experiments.socialexec_skill.checked.dry import GOOD
 from socialrsi.experiments.socialexec_skill.history.batch import check_pair
-from . import panel, runtime, verify
+from socialrsi.experiments.socialexec_study import games
+from socialrsi.workspace import linux_sandbox
+from . import panel, runtime
 
 
 def scripted(owner, turn, trial, messages):
@@ -48,8 +50,36 @@ def pair(arms, job, opening):
     return rows
 
 
-def run():
-    verify.check_image()
-    rows = [r for arms, job in panel.panel(1) for r in pair(arms, job, panel.opening)]
-    return dict(model_calls=0, paths=len(rows), turns=sum(len(r["payload"]["turns"]) for r in rows),
+def interaction_digest(rows):
+    """Cross-platform comparison only. Keep raw scores, actions, requests and feedback."""
+    public = []
+    for row in rows:
+        if row["game"] == "rhs":
+            # The native numerical libraries can differ in the low bits of the evaluator's q.
+            payload = row["payload"]
+            turns = [{k: value for k, value in turn.items() if k != "offline_q"} for turn in payload["turns"]]
+            row = dict(row, payload=dict(payload, turns=turns))
+        public.append(row)
+    return sha(dump(public))
+
+
+def run(benchmark="rhs"):
+    """A reproducible no-wallet integration test, including a per-task parity digest."""
+    tasks = tuple(plan.PANEL) if benchmark == "all" else (benchmark,)
+    plan.check_images(benchmarks=tasks)
+    rows = []
+    if "rhs" in tasks:
+        for arms, job in panel.panel(1):
+            rows.extend(pair(arms, job, panel.opening))
+    if set(tasks) - {"rhs"}:
+        jobs = plan.jobs()
+        for game in ("ct", "hanabi"):
+            if game in tasks:
+                job = next(j for j in jobs if j.data.benchmark == game)
+                rows.extend(pair("FS", job, games.opening))
+    groups = {game: [r for r in rows if r["game"] == game] for game in tasks}
+    return dict(backend="linux" if linux_sandbox.enabled() else "docker",
+                trajectories={game: sha(dump(group)) for game, group in groups.items()},
+                interactions={game: interaction_digest(group) for game, group in groups.items()},
+                model_calls=0, paths=len(rows), turns=sum(len(r["payload"]["turns"]) for r in rows),
                 scores={r["arm"] + r["scenario"]: r["payload"]["score"] for r in rows})

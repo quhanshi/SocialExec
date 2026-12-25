@@ -14,7 +14,9 @@
 
 ## 本机检查
 
-从项目根目录使用 Python 3.12 的项目虚拟环境。预览和状态查询不读取密钥。整局演练和重放需要安装 `socialexec-ci:py312` 镜像及 `.cache/rhs_tomsup_141` 中的 tomsup 1.4.1。跨任务沙盒测试另需 CT 上游和花火镜像，详见[环境说明](../../../../../docs/benchmarks_5tom/README.md)。
+预览和状态查询不读取密钥。已有外层隔离的 Linux 机器可以在仓库根目录运行 `bash scripts/setup_socialexec_linux.sh rhs`，在独立虚拟环境中安装依赖并演练，无需 Docker。用 `all` 同时检查三个任务。详见[Linux 沙箱运行指南](../../../../../docs/benchmarks_5tom/Linux沙箱.md)。
+
+默认 Docker 路径沿用 Python 3.12、`socialexec-ci:py312` 镜像和 `.cache/rhs_tomsup_141` 中的 tomsup 1.4.1。跨任务测试还需 CT 上游和花火镜像，详见[环境说明](../../../../../docs/benchmarks_5tom/README.md)。
 
 ```powershell
 $mod = 'socialrsi.experiments.socialexec_skill.shadow'
@@ -24,7 +26,7 @@ $env:LOOP_DOCKER_TESTS = '1'
 .venv/Scripts/python.exe -B -m pytest -q tests/social_tom/test_shadow_first.py
 ```
 
-`dry` 在同一个种子的两席各运行一对完整对局，使用本地脚本回答。可复用的 `runtime.episode(job, request)` 在三项原生开发任务中均支持先旁路。此处命令行的开局清单只覆盖 RHS 的 24 个自定义开发种子，与 2026-12-25 的 48 对授权实验一致。
+`dry` 默认在同一个 RHS 种子的两席各运行一对完整对局，使用本地脚本回答。`dry --benchmark all` 额外包含 CT 和花火各一对。可复用的 `runtime.episode(job, request)` 在三项原生开发任务中均支持先旁路。`game` 的开局清单仍只覆盖 RHS 的 24 个自定义开发种子，与 2026-12-25 的 48 对授权实验一致。
 
 ## 新批次与恢复
 

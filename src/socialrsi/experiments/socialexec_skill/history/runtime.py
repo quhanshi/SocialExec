@@ -61,7 +61,7 @@ class Workspace(checked.Workspace):
         self.active, self.previous = "", None
         self.name, self.direct = task.benchmark, False
         self.session = python_session(plan.IMAGE, threading.BoundedSemaphore(1),
-                                      files=checkout(task) if files is None else files)
+                                      files=checkout(task) if files is None else files, checked=True)
         self.tickets = {}
         self.since_change = 0
         self.latest = self.shadow_code = None

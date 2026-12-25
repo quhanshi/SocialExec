@@ -10,7 +10,8 @@ from . import batch, panel, verify
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="op", required=True)
-    commands.add_parser("dry", help="script both authorization paths in isolated local games")
+    dry_run = commands.add_parser("dry", help="script both authorization paths in isolated local games")
+    dry_run.add_argument("--benchmark", choices=("rhs", "ct", "hanabi", "all"), default="rhs")
     for name in ("preview", "game", "status", "replay"):
         p = commands.add_parser(name)
         if name != "preview":
@@ -30,7 +31,7 @@ def main(argv=None):
                    paths=sum(len(a) for a, _ in jobs), model=plan.MODEL, model_calls=0)
     elif args.op == "dry":
         from .dry import run
-        ledger.log(**run())
+        ledger.log(**run(args.benchmark))
     elif args.op == "game":
         ledger.log(**batch.run(args.root.resolve(), args.seeds, args.mode, args.max_usd))
     elif args.op == "replay":

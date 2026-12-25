@@ -1,14 +1,19 @@
-"""Isolated Docker stdio JSON-RPC bridge to Google DeepMind HLE@54e7959."""
+"""Stdio JSON-RPC bridge to Google DeepMind HLE@54e7959. Docker is the default."""
 from __future__ import annotations
 
 import json
 import subprocess
 from typing import Any
 
+from socialrsi.workspace import linux_sandbox
+
 HLE_DOCKER_IMAGE = "socialexec-hle:54e7959"
 
 
 def hle_image_id(image: str = HLE_DOCKER_IMAGE) -> str | None:
+    if linux_sandbox.enabled():
+        from . import linux_hle
+        return linux_hle.identity()
     try:
         res = subprocess.run(
             ["docker", "image", "inspect", image, "--format", "{{.Id}}"],
@@ -24,7 +29,7 @@ def hle_image_id(image: str = HLE_DOCKER_IMAGE) -> str | None:
 
 
 class HLEDockerSession:
-    """Persistent ephemeral Docker container running hle_worker.py over stdio JSON lines."""
+    """Keep the original session API for both backends. Only the launch command differs."""
 
     def __init__(self, image: str = HLE_DOCKER_IMAGE) -> None:
         self.image = image
@@ -33,6 +38,10 @@ class HLEDockerSession:
 
     def start(self) -> None:
         if self._proc is not None:
+            return
+        if linux_sandbox.enabled():
+            from . import linux_hle
+            self._proc = linux_hle.launch()
             return
         img_id = hle_image_id(self.image)
         if img_id is None:
@@ -73,7 +82,7 @@ class HLEDockerSession:
         line = self._proc.stdout.readline()
         if not line:
             stderr = self._proc.stderr.read() if self._proc.stderr else ""
-            raise RuntimeError(f"HLE Docker worker exited unexpectedly: {stderr[:500]}")
+            raise RuntimeError(f"HLE worker exited unexpectedly: {stderr[:500]}")
         resp = json.loads(line)
         if not resp.get("ok"):
             raise RuntimeError(f"HLE worker error on {cmd}: {resp.get('error')}")

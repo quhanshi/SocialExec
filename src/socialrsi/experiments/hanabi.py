@@ -20,6 +20,7 @@ from socialrsi.adapters.benchmarks.hanabi import (
 )
 from socialrsi.adapters.benchmarks.hanabi.splits import DEFAULT_SPLITS_PATH
 from socialrsi.workspace.hanabi_faces import SCHEMA as FACE_SCHEMA
+from socialrsi.workspace import linux_sandbox
 from socialrsi.adapters.models.config import DEFAULT_MODEL
 from socialrsi.agents.social_tom import HANABI_FIVE_METHODS, WORKSPACE_METHODS, resolve_method_id
 from socialrsi.analysis.social_tom_summary import summarize_social_tom_run
@@ -46,14 +47,17 @@ SEATS = ("P0", "P1")
 
 
 def check_deps() -> dict[str, Any]:
-    img_id = hle_image_id(HLE_DOCKER_IMAGE)
+    try:
+        img_id = hle_image_id(HLE_DOCKER_IMAGE)
+    except (RuntimeError, OSError, ImportError) as exc:
+        return {"benchmark": "hanabi", "ready": False, "error": str(exc)}
     decks = load_hanabi_decks()
     out = {
         "benchmark": "hanabi",
         "ready": bool(img_id),
         "upstream_commit": UPSTREAM_COMMIT,
-        "hle_docker_image": HLE_DOCKER_IMAGE,
-        "hle_docker_image_id": img_id,
+        **({"hle_backend": "linux", "hle_id": img_id} if linux_sandbox.enabled() else
+           {"hle_docker_image": HLE_DOCKER_IMAGE, "hle_docker_image_id": img_id}),
         "decks_count": len(decks),
         "splits_file": str(DEFAULT_SPLITS_PATH),
     }
@@ -141,8 +145,9 @@ def build_manifest(episodes: list[SocialTomEpisode]) -> dict[str, Any]:
         upstream_meta={
             "repo": "https://github.com/google-deepmind/hanabi-learning-environment",
             "commit": UPSTREAM_COMMIT,
-            "hle_docker_image": HLE_DOCKER_IMAGE,
-            "hle_docker_image_id": hle_image_id(HLE_DOCKER_IMAGE),
+            **({"hle_backend": "linux", "hle_id": hle_image_id(HLE_DOCKER_IMAGE)}
+               if linux_sandbox.enabled() else
+               {"hle_docker_image": HLE_DOCKER_IMAGE, "hle_docker_image_id": hle_image_id(HLE_DOCKER_IMAGE)}),
         },
         episodes=episodes,
         extra_meta={
@@ -325,7 +330,7 @@ def smoke(args: Any) -> dict[str, Any]:
 def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = subparsers.add_parser("hanabi", help="Hanabi Cross-Play benchmark")
     sub = p.add_subparsers(dest="hanabi_cmd", required=True)
-    sub.add_parser("deps", help="Verify HLE Docker image and deck splits")
+    sub.add_parser("deps", help="Verify the selected HLE runtime and deck splits")
 
     for name in ("preview", "run", "smoke"):
         c = sub.add_parser(name, help=f"{name.capitalize()} Hanabi benchmark")

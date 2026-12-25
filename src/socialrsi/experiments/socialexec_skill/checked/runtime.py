@@ -37,7 +37,7 @@ class Workspace(workspace.Workspace):
     def __init__(self, task, direct=False):
         self.active, self.previous = '', None
         self.name, self.direct = task.benchmark, direct
-        self.session = python_session(plan.IMAGE, threading.BoundedSemaphore(1), files=checkout(task))
+        self.session = python_session(plan.IMAGE, threading.BoundedSemaphore(1), files=checkout(task), checked=True)
 
 
 def check_report(game, report, code):

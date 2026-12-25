@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
-import subprocess
 
 from socialrsi.experiments.socialexec_loop import gateway, ledger, plan
 from socialrsi.experiments.socialexec_loop.plan import dump, require, sha
@@ -12,9 +11,7 @@ from . import panel, runtime
 
 
 def check_image():
-    image_id = subprocess.check_output(
-        ["docker", "image", "inspect", plan.IMAGE, "--format", "{{.Id}}"], timeout=20, text=True)
-    require(image_id.strip() == "sha256:" + plan.IMAGES[plan.IMAGE], "policy image drift")
+    plan.check_images(benchmarks=("rhs",))
 
 
 def read(db):

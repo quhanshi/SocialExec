@@ -42,6 +42,7 @@ from socialrsi.runtime.accounting import ACTIVE_REQUEST, decision_scope, load_pr
 from socialrsi.runtime.billing import BalanceReading, load_billing
 from socialrsi.runtime.storage import ResultWriteError, save_snapshot
 from socialrsi.workspace.initial import FILES, TEMPLATE, InitialWorkspace
+from socialrsi.workspace import linux_sandbox
 from socialrsi.workspace.shell import ShellWorkspace
 
 
@@ -248,8 +249,14 @@ def build_frozen_manifest(
 ) -> dict[str, Any]:
     """Freeze exact code, dataset, protocol, budget, method, and pairing manifest."""
     arms = sorted({ep.arm for ep in episodes}, key=lambda a: [ep.arm for ep in episodes].index(a))
-    needs_docker = any(a in WORKSPACE_METHODS or a in PYTHON_METHODS for a in arms)
-    img_id = _docker_image_id(docker_image) if needs_docker else None
+    needs_guest = any(a in WORKSPACE_METHODS or a in PYTHON_METHODS for a in arms)
+    if needs_guest and linux_sandbox.enabled():
+        # Keep the frozen manifest slots for readers of earlier run directories.
+        shell = any(a in WORKSPACE_METHODS for a in arms)
+        docker_image = "linux-bubblewrap" if shell else "linux-python"
+        img_id = linux_sandbox.identity(shell=shell)
+    else:
+        img_id = _docker_image_id(docker_image) if needs_guest else None
     # Changes to the shared methods, prompts or feedback logic must also prevent mixed resumes.
     src = ROOT / "src" / "socialrsi"
     source_files = [*source_files, Path(__file__), src / "experiments" / "social_tom_checkpoint.py",
@@ -356,7 +363,7 @@ def build_frozen_manifest(
                 else {"initial": "configured", "after_tool": "none" if a == METHOD_THINK_ONCE else "configured"})
             for a in workspaces
         },
-        "docker_image": docker_image if needs_docker else None,
+        "docker_image": docker_image if needs_guest else None,
         "docker_image_id": img_id,
         "h_prediction_schema": h_prediction_schema,
         "episodes": len(episodes),
@@ -774,8 +781,17 @@ def run_live_or_offline_batch(
                 if (not BINARY.is_file() or sha256_file(BINARY) !=
                         manifest["hashes"].get(BINARY.relative_to(ROOT).as_posix())):
                     raise RuntimeError("SmartBot missing or changed. Build it before preview and run.")
-            if any(a in WORKSPACE_METHODS or a in PYTHON_METHODS for a in manifest.get("arms") or []):
-                if not image_id or _docker_image_id(image_id) != image_id:
+            methods = set(manifest.get("arms") or [])
+            if methods.intersection(WORKSPACE_METHODS) or methods.intersection(PYTHON_METHODS):
+                if linux_sandbox.enabled():
+                    shell = bool(methods.intersection(WORKSPACE_METHODS))
+                    if image_id != linux_sandbox.identity(shell=shell):
+                        raise RuntimeError("Frozen Linux workspace changed")
+                    if shell:
+                        linux_sandbox.check_shell()
+                    if methods.intersection(PYTHON_METHODS):
+                        linux_sandbox.check_python(checked=False)
+                elif not image_id or _docker_image_id(image_id) != image_id:
                     raise RuntimeError(f"Frozen Docker image {image_id or docker_image!r} is missing")
 
         def worker(task: SocialTomEpisode, scheduler: Any) -> dict[str, Any]:
