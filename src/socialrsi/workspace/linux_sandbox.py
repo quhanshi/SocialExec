@@ -23,13 +23,18 @@ SETTING = "SOCIALRSI_SANDBOX"
 BOOTSTRAP = Path(__file__).with_name("linux_guest.py")
 
 
+def backend() -> str:
+    selected = os.environ.get(SETTING, "docker")
+    if selected not in ("docker", "linux", "wasm"):
+        raise ValueError(f"{SETTING} must be docker, linux or wasm, got {selected!r}")
+    if selected != "docker" and sys.platform != "linux":
+        raise RuntimeError(f"{SETTING}={selected} needs a Linux sandbox. Docker was not attempted.")
+    return selected
+
+
 def enabled() -> bool:
-    backend = os.environ.get(SETTING, "docker")
-    if backend not in ("docker", "linux"):
-        raise ValueError(f"{SETTING} must be docker or linux, got {backend!r}")
-    if backend == "linux" and sys.platform != "linux":
-        raise RuntimeError(f"{SETTING}=linux needs a Linux sandbox. Docker was not attempted.")
-    return backend == "linux"
+    """Native benchmark environment (Linux or WASM guest, rather than Docker)."""
+    return backend() != "docker"
 
 
 def _digest(path):
@@ -40,6 +45,11 @@ def identity(*, shell=False) -> str:
     """Content identity for resume. No local paths or secrets go into the manifest."""
     if not enabled():
         raise RuntimeError("Linux backend not selected")
+    if backend() == "wasm":
+        if shell:
+            raise RuntimeError("WASM does not support Bash workspaces")
+        from .wasm_sandbox import identity as wasm_identity
+        return wasm_identity()
     parts = [platform.machine(), sys.version, _digest(sys.executable),
              _digest(__file__), _digest(BOOTSTRAP), _digest(Path(__file__).with_name("action_bridge.py"))]
     for dist in ("pytest", "pluggy", "iniconfig", "packaging", "pygments"):
@@ -99,7 +109,7 @@ class LinuxCodeActSession(DockerCodeActSession):
     mode = "repl"
 
     def _launch(self):
-        if not enabled():
+        if backend() != "linux":
             raise RuntimeError("Linux backend not selected")
         sandbox = PrivateDirectory()
         try:
@@ -132,6 +142,9 @@ class CheckedSession(LinuxCodeActSession):
 
 def check_python(*, checked=True) -> None:
     """Exercise the actual worker and optional pytest child before any paid requests."""
+    if backend() == "wasm":
+        from .wasm_sandbox import check_python as check_wasm
+        return check_wasm(checked=checked)
     cls = CheckedSession if checked else LinuxCodeActSession
     session = cls(action_specs=(), action_handler=lambda *_: {})
     try:
@@ -150,6 +163,8 @@ def check_python(*, checked=True) -> None:
 
 def check_shell() -> None:
     """Fail before inference if the outer sandbox does not permit nested namespaces."""
+    if backend() == "wasm":
+        raise RuntimeError("WASM does not support Bash workspaces")
     from .shell_backend import ShellBackend
     result, saved = ShellBackend().run("printf ok > probe", {}, {}, {})
     if result.sandbox_error or result.exit_code != 0 or saved.get("probe") != b"ok":
@@ -159,8 +174,8 @@ def check_shell() -> None:
 
 def shell_command(stream, files, directories, executables):
     """Start the existing /work shell supervisor only inside a private PID namespace."""
-    if not enabled():
-        raise RuntimeError("Linux backend not selected")
+    if backend() != "linux":
+        raise RuntimeError("Only the Linux backend supports Bash workspaces")
     with tarfile.open(fileobj=stream, mode="w") as archive:
         for name in directories:
             item = tarfile.TarInfo(safe_path(name))

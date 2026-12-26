@@ -22,7 +22,8 @@ if [[ "$benchmark" == hanabi || "$benchmark" == all ]]; then
 fi
 
 base="$PWD/.cache/socialrsi-linux"
-export SOCIALRSI_SANDBOX=linux PYTHONPATH="$PWD/src"
+export SOCIALRSI_SANDBOX="${SOCIALRSI_SANDBOX:-linux}" PYTHONPATH="$PWD/src"
+case "$SOCIALRSI_SANDBOX" in linux|wasm) ;; *) echo "Use linux or wasm with this setup script." >&2; exit 2 ;; esac
 mkdir -p "$base"
 install_venv() {
     local target="$1"
@@ -45,6 +46,11 @@ host=( 'httpx[socks]>=0.27' 'openai>=1.50' 'pydantic>=2.9' pyyaml rich tqdm
 if [[ "$benchmark" == hanabi || "$benchmark" == all ]]; then
     host+=(cffi 'numpy>=2')
 fi
+if [[ "$SOCIALRSI_SANDBOX" == wasm ]]; then
+    host+=('wasi-python==0.1.8' 'wasmtime==51.0.0')
+    export WASI_PYTHON_CACHE="${WASI_PYTHON_CACHE:-$base/wasm-cache}"
+    mkdir -p -m 700 "$WASI_PYTHON_CACHE"
+fi
 install_venv "$base/host" "${host[@]}"
 py="$base/host/bin/python"
 "$py" -B -c 'from socialrsi.workspace.linux_sandbox import check_python; check_python()'
@@ -59,7 +65,10 @@ fi
 "$py" -B -m socialrsi.experiments.socialexec_skill.shadow dry --benchmark "$benchmark"
 echo "Run these in your shell from the repository root:"
 echo 'source .cache/socialrsi-linux/host/bin/activate'
-echo 'export SOCIALRSI_SANDBOX=linux PYTHONPATH="$PWD/src"'
+echo "export SOCIALRSI_SANDBOX=$SOCIALRSI_SANDBOX PYTHONPATH=\"\$PWD/src\""
+if [[ "$SOCIALRSI_SANDBOX" == wasm ]]; then
+    printf 'export WASI_PYTHON_CACHE=%q\n' "$WASI_PYTHON_CACHE"
+fi
 if [[ "$benchmark" == rhs || "$benchmark" == all ]]; then
     echo 'export SOCIALRSI_TOMSUP_PYTHON="$PWD/.cache/socialrsi-linux/rhs/bin/python"'
 fi

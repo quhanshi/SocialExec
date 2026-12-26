@@ -78,7 +78,7 @@ def run(benchmark="rhs"):
                 job = next(j for j in jobs if j.data.benchmark == game)
                 rows.extend(pair("FS", job, games.opening))
     groups = {game: [r for r in rows if r["game"] == game] for game in tasks}
-    return dict(backend="linux" if linux_sandbox.enabled() else "docker",
+    return dict(backend=linux_sandbox.backend(),
                 trajectories={game: sha(dump(group)) for game, group in groups.items()},
                 interactions={game: interaction_digest(group) for game, group in groups.items()},
                 model_calls=0, paths=len(rows), turns=sum(len(r["payload"]["turns"]) for r in rows),

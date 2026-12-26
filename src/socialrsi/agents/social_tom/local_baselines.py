@@ -24,7 +24,12 @@ def python_session(image, semaphore, *, files=None, action_specs=(), action_hand
     from socialrsi.workspace.sandbox import DEFAULT_WORKSPACE_LIMITS
 
     session = DockerCodeActSession
-    if linux_sandbox.enabled():
+    if linux_sandbox.backend() == "wasm":
+        if not checked:
+            raise RuntimeError("WASM currently supports only the checked policy workflow")
+        from socialrsi.workspace.wasm_sandbox import WasmCheckedSession
+        session = WasmCheckedSession
+    elif linux_sandbox.enabled():
         session = linux_sandbox.CheckedSession if checked else linux_sandbox.LinuxCodeActSession
     return session(
         action_specs=action_specs, action_handler=action_handler or (lambda *_: {"ok": False}),

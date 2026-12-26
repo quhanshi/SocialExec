@@ -68,7 +68,7 @@ def fingerprint(items):
     items = list(items)
     images = IMAGES
     if linux_sandbox.enabled():
-        images = {"backend": "linux", "guest": linux_sandbox.identity()}
+        images = {"backend": linux_sandbox.backend(), "guest": linux_sandbox.identity()}
         if any(j.data.benchmark == "hanabi" for j in items):
             from socialrsi.adapters.benchmarks.hanabi.linux_hle import identity
             images["environment"] = identity()

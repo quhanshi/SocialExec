@@ -66,3 +66,38 @@ LOOP_LINUX_TESTS=1 python -B -m pytest -q tests/social_tom/test_linux_sandbox.py
 - 仅旧式任意 Bash 工作区还需要 [Bubblewrap](https://manpages.debian.org/bookworm/bubblewrap/bwrap.1.en.html) 和可用的用户、网络与 PID 命名空间。缺少这些能力时，当前先旁路流程仍可独立运行。系统不支持内核过滤时，请使用支持这些能力的沙箱或保留原来的 Docker 后端。
 - [先旁路入口](../../src/socialrsi/experiments/socialexec_skill/shadow/README.md)的付费 `game` 仍只接受 RHS 开局。旧的 `socialexec_loop`、`socialexec_skill` 及 `socialexec_study` 原生整局路径共用后端开关。其他项目命令仍按各自的环境说明运行。
 - 给新后端使用独立的运行目录。同一批续跑要求后端、代码、依赖指纹及实验参数匹配。保留 `PAUSE`、`CLOSED` 和预算账本。只读 `replay` 仍严格核对原始记录，演练中的交互摘要不会放宽验收条件。使用 `unset SOCIALRSI_SANDBOX` 可恢复默认 Docker 路径。
+
+## 可选 WASM 后端（优先用于当前受限云电脑）
+
+如果现有 Linux 沙箱不提供 Landlock 或嵌套命名空间，可以选用 `wasm`。
+目前只支持 **checked policy / history / F/S shadow-first** 这类调用固定工作区协议的
+Python 工作区，不支持 Bash、一般 CodeAct 动作 RPC 或任意旧版实验。
+Docker 和原生 Linux 后端仍为独立选项，绝不会自动降级为宿主 Python。
+
+```bash
+SOCIALRSI_SANDBOX=wasm bash scripts/setup_socialexec_linux.sh rhs
+```
+
+这使用锁定的 `wasi-python==0.1.8`、`wasmtime==51.0.0` 及原有 pytest 版本；
+首次下载和 JIT 编译较慢，缓存必须是当前用户私有目录。原有 RHS 对手仍使用独立的
+本机 tomsup 环境。之后从仓库根目录运行：
+
+```bash
+source .cache/socialrsi-linux/host/bin/activate
+export SOCIALRSI_SANDBOX=wasm PYTHONPATH="$PWD/src"
+export WASI_PYTHON_CACHE="$PWD/.cache/socialrsi-linux/wasm-cache"
+export SOCIALRSI_TOMSUP_PYTHON="$PWD/.cache/socialrsi-linux/rhs/bin/python"
+python -B -m socialrsi.experiments.socialexec_skill.shadow dry --benchmark rhs
+LOOP_WASM_TESTS=1 python -B -m pytest -q tests/social_tom/test_wasm_sandbox.py
+```
+
+预期 `backend=wasm`、`paths=4`、`turns=200`、`model_calls=0`。
+每席位与每次公开 pytest 检查分别在独立 WASM 实例执行，仅挂载明确白名单的源文件与
+私有暂存位置。不继承 API 密钥、宿主环境、项目根目录或其他席位资料，不提供网络、
+通用宿主执行或任意 RPC。内存、每步耗时、输出和工作区文件有限额。pytest 仍执行
+同一 `public_checks` 和 `public_cases`，WASI 下只关闭不兼容的日志与 fault handler
+诊断插件；用兼容适配层调用独立测试实例，归档 guest 源码不变。
+
+WASM Python 为 3.15.2，原 Docker 为 3.12；使用新的运行目录，后端及实际运行时和
+pytest 依赖哈希纳入指纹，不把 WASM 结果混入旧版运行。原有模型服务及预算网关不变。
+上线前应比较同样的固定脚本轨迹和较长期资源占用；默认并发开大之前先小规模测试。

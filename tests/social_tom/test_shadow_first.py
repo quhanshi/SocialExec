@@ -17,7 +17,8 @@ from socialrsi.experiments.socialexec_skill.shadow import batch, dry, panel, run
 from socialrsi.experiments.socialexec_study import design, games
 
 guest = pytest.mark.skipif(
-    not (os.getenv("LOOP_LINUX_TESTS") == "1" if os.getenv("SOCIALRSI_SANDBOX") == "linux"
+    not (os.getenv("LOOP_WASM_TESTS") == "1" if os.getenv("SOCIALRSI_SANDBOX") == "wasm"
+         else os.getenv("LOOP_LINUX_TESTS") == "1" if os.getenv("SOCIALRSI_SANDBOX") == "linux"
          else os.getenv("LOOP_DOCKER_TESTS") == "1"),
     reason="opt-in isolated policy guest",
 )

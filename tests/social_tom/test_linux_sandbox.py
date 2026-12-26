@@ -49,7 +49,7 @@ def test_default_docker_explicit_only_and_invalid_selection(monkeypatch):
 def test_worker_fingerprint_prevents_mixed_resume(monkeypatch, tmp_path):
     monkeypatch.setenv(linux.SETTING, "docker")
     docker = plan.fingerprint([])
-    monkeypatch.setattr(linux, "enabled", lambda: True)
+    monkeypatch.setenv(linux.SETTING, "linux")
     monkeypatch.setattr(linux, "identity", lambda: "linux:one")
     first = plan.fingerprint([])
     assert first["images"] == {"backend": "linux", "guest": "linux:one"}
@@ -63,7 +63,7 @@ def test_worker_fingerprint_prevents_mixed_resume(monkeypatch, tmp_path):
 
 
 def test_no_unsandboxed_shell_on_missing_bwrap(monkeypatch):
-    monkeypatch.setattr(linux, "enabled", lambda: True)
+    monkeypatch.setenv(linux.SETTING, "linux")
     monkeypatch.setattr(linux.shutil, "which", lambda _: None)
     before = {"a": b"orig"}
     result, after = ShellBackend().run("echo changed > a", before, {}, {})
