@@ -17,13 +17,13 @@ Stepwise ablation outcomes for Skill, State, Solver, and Guard arms on full48.
 
 ## Legacy Paths
 
-- `phase12/`
+- `docs/archive/phase12/`
 - `src/socialrsi/phase12/`
 
 ## Run IDs / Data Locations
 
-- `phase12/runs/`
+- `docs/archive/phase12/runs/`
 
 ## Historical Reports
 
-- [PHASE12_SUMMARY.md](../../../phase12/PHASE12_SUMMARY.md)
+- [PHASE12_SUMMARY.md](../../../docs/archive/phase12/PHASE12_SUMMARY.md)

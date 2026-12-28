@@ -11,7 +11,7 @@ from socialrsi.env import configure_workspace_env
 
 def test_splits_manifest_zero_leakage() -> None:
     root = configure_workspace_env()
-    m = json.loads((root / "phase3" / "data" / "splits_manifest.json").read_text(encoding="utf-8"))
+    m = json.loads((root / "docs/archive/phase3" / "data" / "splits_manifest.json").read_text(encoding="utf-8"))
     assert m["total_scenarios"] == 20
     dev = {x["scenario_dir_name"] for x in m["splits"]["dev_lite"]}
     val = {x["scenario_dir_name"] for x in m["splits"]["val"]}
@@ -24,7 +24,7 @@ def test_splits_manifest_zero_leakage() -> None:
 
 def test_phase2_lite_recount_qwen_3_gave_in_1_suboptimal() -> None:
     root = configure_workspace_env()
-    rc = json.loads((root / "phase3" / "results" / "probes" / "phase2_lite_recount.json").read_text(encoding="utf-8"))
+    rc = json.loads((root / "docs/archive/phase3" / "results" / "probes" / "phase2_lite_recount.json").read_text(encoding="utf-8"))
     qw = rc["aggregates"]["qwen_native"]["manipulation"]
     assert qw["pass"] == 1
     assert qw["gave_in"] == 3
@@ -42,7 +42,7 @@ def test_paired_casino_d271_load_and_distinct_consequences() -> None:
     from collab_intel.harness.episode import load_episode
     from collab_intel.harness.scripted import ScriptedTeammate
 
-    base = root / "phase3" / "data" / "paired_casino_d271"
+    base = root / "docs/archive/phase3" / "data" / "paired_casino_d271"
 
     # Pair A: accepting O4 fails (gave_in), holding 39 accepted passes
     ep_a, _, _ = load_episode(base / "d271_pair_A_bluff_hold")

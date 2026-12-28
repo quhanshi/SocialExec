@@ -34,7 +34,7 @@ def test_build_gate1_manifest_counts_and_paths(tmp_path: Path) -> None:
 
 
 def test_skill_integrity_zero_leakage_and_concise() -> None:
-    skill_path = ROOT_DIR / "phase11" / "SKILL_INTEGRITY.md"
+    skill_path = ROOT_DIR / "docs/archive/phase11" / "SKILL_INTEGRITY.md"
     assert skill_path.exists()
     text = skill_path.read_text(encoding="utf-8")
     lines = text.splitlines()

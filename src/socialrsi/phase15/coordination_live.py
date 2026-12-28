@@ -21,7 +21,7 @@ from socialrsi.phase15.replay_runtime import Gateway, Ledger, RequestRunner, Sha
 from socialrsi.phase15.replay_score import classify, parse_rating, rating_consensus
 from socialrsi.phase15.sources import HistoricalSources, SourceMismatch, load_snapshots
 
-AUDIT = Path("phase15/audit/coordination_check")
+AUDIT = Path("docs/archive/phase15/audit/coordination_check")
 HOST = "api.galaxywaveai.com"
 STAGE_ATTEMPTS = {"drafts": 1, "paired": 2}
 

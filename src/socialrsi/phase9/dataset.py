@@ -8,9 +8,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from socialrsi.archive import repo_path
+
 ROOT_DIR = Path(__file__).resolve().parents[3]
-DEFAULT_GOLD_JSONL = ROOT_DIR / "phase9" / "data" / "sotopia_tom_raw" / "gold.jsonl"
-DEFAULT_GATE1_MANIFEST = ROOT_DIR / "phase9" / "data" / "gate1_manifest.json"
+DEFAULT_GOLD_JSONL = repo_path(ROOT_DIR, "phase9") / "data" / "sotopia_tom_raw" / "gold.jsonl"
+DEFAULT_GATE1_MANIFEST = repo_path(ROOT_DIR, "phase9") / "data" / "gate1_manifest.json"
 
 
 @dataclass(frozen=True)

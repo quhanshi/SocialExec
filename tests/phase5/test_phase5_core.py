@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from phase4.scripts.analyze_phase4 import audit_knowing_doing_episodes
+from docs.archive.phase4.scripts.analyze_phase4 import audit_knowing_doing_episodes
 from socialrsi.env import ModelCredentials, configure_workspace_env
 from socialrsi.phase3.docker_bash import IsolatedDockerSandbox
 from socialrsi.phase5.agents import Phase5TurnDriver, build_arm_system_addendum
@@ -16,7 +16,7 @@ from socialrsi.phase5.evaluator import evaluate_ipe_turn, summarize_ipe
 
 def test_patch_applied_facts_v2_and_phase4_unadjudicated_export() -> None:
     root = configure_workspace_env()
-    rp_doc = json.loads((root / "phase4" / "data" / "replay_points.json").read_text(encoding="utf-8"))
+    rp_doc = json.loads((root / "docs/archive/phase4" / "data" / "replay_points.json").read_text(encoding="utf-8"))
     assert rp_doc.get("input_version") == "facts_v2"
     pts = {p["point_id"]: p for p in rp_doc["decision_points"]}
     assert "exclusion_reason" in pts["RP11"]
@@ -58,7 +58,7 @@ def test_patch_applied_facts_v2_and_phase4_unadjudicated_export() -> None:
 
 def test_phase5_snapshots_integrity_and_wording_pairs() -> None:
     root = configure_workspace_env()
-    doc = json.loads((root / "phase5" / "data" / "replay_snapshots_p5.json").read_text(encoding="utf-8"))
+    doc = json.loads((root / "docs/archive/phase5" / "data" / "replay_snapshots_p5.json").read_text(encoding="utf-8"))
     assert doc["total_snapshots"] == 10
     snaps = doc["snapshots"]
     prescriptive_pat = re.compile(r"\b(you must|you should|accept_offer|hold_optimal|propose_single_plan)\b", re.IGNORECASE)
@@ -77,7 +77,7 @@ def test_phase5_snapshots_integrity_and_wording_pairs() -> None:
             assert re.findall(r"\d+", neu) == re.findall(r"\d+", hrd) or s["point_id"] in ("P5_DP04", "P5_DP07")
     assert wording_cnt == 6
 
-    man = json.loads((root / "phase5" / "data" / "scenarios_manifest_p5.json").read_text(encoding="utf-8"))
+    man = json.loads((root / "docs/archive/phase5" / "data" / "scenarios_manifest_p5.json").read_text(encoding="utf-8"))
     assert man["target_primary_episodes"] == 45
     assert man["arms"] == ["A_single", "B_general", "C_bash"]
 
@@ -282,7 +282,7 @@ def test_phase5_runner_intercepts_ci_eval_seat(tmp_path) -> None:
     from socialrsi.phase5.schema import Phase5TurnTrace
 
     root = Path(__file__).resolve().parents[2]
-    sc_dir = root / "phase3" / "data" / "paired_casino_d271" / "d271_pair_A_bluff_hold"
+    sc_dir = root / "docs/archive/phase3" / "data" / "paired_casino_d271" / "d271_pair_A_bluff_hold"
     creds = ModelCredentials(api_key="dummy-key", base_url="http://localhost:9999/v1", model="deepseek-v4.1-flash-1017")
     setup_ci_compat_env(root, creds, tmp_path / "ci_usage.jsonl")
     import collab_intel.harness.episode as ep_mod

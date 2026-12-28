@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
+from socialrsi.archive import repo_path
 from socialrsi.adapters.models.config import DEFAULT_MODEL, LEGACY_FLASH
 from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
@@ -328,7 +329,7 @@ def preview_tool_access(
 ) -> dict[str, Any]:
     """Zero-API preview of Phase 3 tool-access splits and task manifest."""
     root_dir = Path(root) if root is not None else Path(__file__).resolve().parents[3]
-    manifest_path = root_dir / "phase3" / "data" / "splits_manifest.json"
+    manifest_path = repo_path(root_dir, "phase3") / "data" / "splits_manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Missing tool_access splits manifest: {manifest_path}")
     raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))

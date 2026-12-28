@@ -18,7 +18,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 def test_phase13_72_episode_regression_audit_artifact() -> None:
-    audit_path = ROOT_DIR / "phase14" / "audit" / "p13_regression_audit.json"
+    audit_path = ROOT_DIR / "docs/archive/phase14" / "audit" / "p13_regression_audit.json"
     assert audit_path.exists()
     data = json.loads(audit_path.read_text(encoding="utf-8"))
     assert data["episodes_checked"] == 72

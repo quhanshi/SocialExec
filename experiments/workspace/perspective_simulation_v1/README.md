@@ -15,7 +15,7 @@
 
 ## 协议要点
 
-- **冻结开场**：默认从 `phase17/runs/p17_next408_v1` 读取 Base seed 0、从 `phase17/runs/p17_social60_s12_v1` 读取 Base seed 1/2（可用 `--source-root` 覆盖）。完整保留 6 个首轮公共 `event` 消息（`h2_l_ctg_resigned_junior` 与 `h2_l_midazolam_error_guilt` 各 3 种子），前置模型伙伴分布为 `0: 22, 1: 22, 2: 16`。
+- **冻结开场**：默认从 `docs/archive/phase17/runs/p17_next408_v1` 读取 Base seed 0、从 `docs/archive/phase17/runs/p17_social60_s12_v1` 读取 Base seed 1/2（可用 `--source-root` 覆盖）。完整保留 6 个首轮公共 `event` 消息（`h2_l_ctg_resigned_junior` 与 `h2_l_midazolam_error_guilt` 各 3 种子），前置模型伙伴分布为 `0: 22, 1: 22, 2: 16`。
 - **首轮强制三步 + 后续自主调用（`strict_forced_first_v1`）**：
   1. 首轮第 ① 步采用各组完全相同的中性私有草稿提示，不暴露组别、接口或视角。
   2. 首轮第 ② 步对原样草稿执行真实工具或真实隔离 Docker Python 调用（目标为公开频道第一位发言的真实队友，排除系统事件与被测方），正常首轮共 3 次模型调用（含 1 次子调用）、1 次逻辑工具执行。

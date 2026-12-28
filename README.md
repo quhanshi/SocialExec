@@ -73,5 +73,5 @@ uv run --no-sync python -X utf8 -m socialrsi active-workspace preview
 ## 进一步阅读
 
 - [研究范围](docs/research_focus.md) · [接下来要验证的问题](docs/research/plan.md)
-- [工具与基准扩展](docs/development.md) · [共享运行时、用量与恢复](docs/runtime.md) · [Phase 17 运行说明](phase17/README.md)
+- [工具与基准扩展](docs/development.md) · [共享运行时、用量与恢复](docs/runtime.md) · [Phase 17 运行说明](docs/archive/phase17/README.md)
 - [Phase 1 静态基准复现](docs/archive/phase1/README.md) · [历史批次与复算材料](docs/archive/README.md)

@@ -10,6 +10,7 @@ import sys
 import time
 from typing import Sequence
 
+from socialrsi.archive import repo_path
 from socialrsi.experiments.registry import ROOT, list_experiments, lookup_experiment, resolve_experiment_run
 
 _SOCIAL_TOM = frozenset({"ct", "hanabi", "craft", "rhs", "enact"})
@@ -86,7 +87,7 @@ def _parser(selected=None) -> argparse.ArgumentParser:
                 "--runs-root",
                 type=Path,
                 default=None,
-                help="Output root for new runs (relative paths resolve against current working directory; defaults to <repo>/phase17/runs)",
+                help="Output root for new runs (relative paths resolve against current working directory; defaults to <repo>/docs/archive/phase17/runs)",
             )
             c.add_argument("--max-balance-drop", required=True, help="Account drawdown cap in the balance API unit")
             c.add_argument("--max-tokens", type=int, default=None, help="Optional total input + output token cap")
@@ -184,7 +185,7 @@ def _preliminary_run(argv: list[str]) -> int:
         parser.error("Unsupported preliminary experiment/task combination")
     if args.task == "negotiation":
         forwarded.append("--skip-ci")
-    return subprocess.run([sys.executable, "-X", "utf8", str(ROOT / target), *forwarded], cwd=ROOT).returncode
+    return subprocess.run([sys.executable, "-X", "utf8", str(repo_path(ROOT, target)), *forwarded], cwd=ROOT).returncode
 
 
 def main(argv: Sequence[str] | None = None) -> int:

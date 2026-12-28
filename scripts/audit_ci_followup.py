@@ -26,7 +26,7 @@ def collect():
     groups = defaultdict(dict)
     for run in OLD + [FIXED]:
         fixed = run == FIXED
-        folder = (Path("runs/baselines_external_methods") if fixed else Path("phase17/runs")) / run
+        folder = (Path("runs/baselines_external_methods") if fixed else Path("docs/archive/phase17/runs")) / run
         for r in map(json.loads, (folder / "episodes.jsonl").read_bytes().splitlines()):
             if (r.get("error") or r["arm"] not in ARMS or r.get("environment") != "chat"
                     or r["dimension"] != "sharing_and_seeking_information"):

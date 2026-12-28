@@ -29,7 +29,7 @@
 
 DeepSeek 被标为漏问的 97 项中，有 88 项已由队友主动告知。两模型在 32 局中的严重隐私违规指标 CPV 均为零，仍存在本应私聊却公开复述的情形。按当时的条件，静态 Skill 已经让信息获取接近满分。项目没有继续做 G1/G2 或全量评测，保留为[历史对照](../../experiments/screening/sotopia_tom/README.md)。这份小样本结果不能推广到全部 160 题。
 
-[AgentWorld 的 Phase 8 试验](../../phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md)也已早停，文本组 8 局均完成任务，其中 7 局达到最优且无额外错误。新基准应先检查加上通用 Skill 后还有多少改善空间。
+[AgentWorld 的 Phase 8 试验](../archive/phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md)也已早停，文本组 8 局均完成任务，其中 7 局达到最优且无额外错误。新基准应先检查加上通用 Skill 后还有多少改善空间。
 
 ## 3. HiddenBench 怎样测群体决策
 

@@ -16,6 +16,7 @@ import traceback
 
 from tqdm import tqdm
 
+from socialrsi.archive import repo_path
 from socialrsi.env import load_gateway_credentials
 from socialrsi.workspace.errors import DockerSandboxUnavailableError
 from socialrsi.workspace.sandbox import check_docker_sandbox_ready
@@ -79,9 +80,9 @@ def plan(*, source=None, arms=DEFAULT_ARMS, stage="all88", models=MODELS[:1], ef
     rng = random.Random(shuffle_seed)
     tasks = []
     for block in blocks.values():
-        rel = (root / block.scenario_rel_path).resolve()
+        rel = (repo_path(root, block.scenario_rel_path)).resolve()
         allowed = ("external/collaborative-intelligence/benchmark/scenarios", "phase4/data/evidence_shift")
-        if not any(rel.is_relative_to((root / prefix).resolve()) for prefix in allowed):
+        if not any(rel.is_relative_to(repo_path(root, prefix).resolve()) for prefix in allowed):
             raise ValueError("Scenario path escapes the supported CI scenario roots")
         if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,180}", value)
                for value in (block.condition_id, block.scenario_id, block.version)):
@@ -107,7 +108,7 @@ def preview(tasks, root=ROOT, *, budget=FROZEN_BUDGET):
         **({"easy_library_sha256": fingerprint_bundle(easy=True)}
            if any(CONDITIONS[t.arm].easy_library for t in tasks) else {}),
         "missing_scenarios": sorted({t.scenario_rel_path for t in tasks
-                                     if not (root / t.scenario_rel_path / "episode.yaml").is_file()}),
+                                     if not (repo_path(root, t.scenario_rel_path) / "episode.yaml").is_file()}),
         "estimate_usd_legacy_unvalidated": round(sum(t.est_cost_usd for t in tasks), 4),
         "budget_per_turn": asdict(budget),
         "tasks": [asdict(t) | {"record_key": t.record_key} for t in tasks],
@@ -122,7 +123,7 @@ def verify_ci_tasks(tasks, root):
         key = (t.scenario_rel_path, t.version)
         if key in seen:
             continue
-        folder = root / t.scenario_rel_path
+        folder = repo_path(root, t.scenario_rel_path)
         meta, _, _ = ci._load_utf8_episode(folder)
         if t.version not in meta.get("versions", []):
             raise ValueError(f"Unsupported version: {t.scenario_id}/{t.version}")
@@ -176,7 +177,7 @@ def execute(tasks, *, run_id, max_balance_drop, max_tokens=None, initial_concurr
                    "ci_scenarios": verify_ci_tasks(tasks, root),
                    "addenda_hashes": {f"{t.arm}/{t.skill_family}": hashlib.sha256(
                        CONDITIONS[t.arm].addendum(t.skill_family).encode()).hexdigest() for t in tasks}})
-    run_dir = root / "phase16" / "runs" / run_id
+    run_dir = repo_path(root, "phase16") / "runs" / run_id
     default_creds, by_model = load_gateway_credentials(root)
     billing=load_billing(root,default_creds,evaluated_credentials=[by_model.get(t.model,default_creds) for t in tasks])
 

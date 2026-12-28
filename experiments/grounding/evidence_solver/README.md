@@ -17,18 +17,18 @@ Source-bound evidence extractions, solver outputs, and cross-model/reasoning aud
 
 ## Legacy Paths
 
-- `phase6/`
-- `phase7/`
+- `docs/archive/phase6/`
+- `docs/archive/phase7/`
 - `src/socialrsi/phase6/`
 - `src/socialrsi/phase7/`
 
 ## Run IDs / Data Locations
 
-- `phase6/results/`
-- `phase7/results/`
+- `docs/archive/phase6/results/`
+- `docs/archive/phase7/results/`
 
 ## Historical Reports
 
-- [phase6/SUMMARY.md](../../../phase6/SUMMARY.md)
-- [phase7/SUMMARY.md](../../../phase7/SUMMARY.md)
-- [phase7/MODEL_AND_REASONING_CHECK.md](../../../phase7/MODEL_AND_REASONING_CHECK.md)
+- [phase6/SUMMARY.md](../../../docs/archive/phase6/SUMMARY.md)
+- [phase7/SUMMARY.md](../../../docs/archive/phase7/SUMMARY.md)
+- [phase7/MODEL_AND_REASONING_CHECK.md](../../../docs/archive/phase7/MODEL_AND_REASONING_CHECK.md)

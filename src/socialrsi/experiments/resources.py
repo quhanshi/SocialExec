@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from socialrsi.archive import repo_path
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -62,7 +64,7 @@ def resolve_resource_path(resource_id: str, *, root: Path = ROOT, verify_hash: b
     spec = RESOURCE_SPECS[resource_id]
     root_path = Path(root)
     canonical = root_path / spec.canonical_rel
-    legacy = root_path / spec.legacy_rel if spec.legacy_rel else None
+    legacy = repo_path(root_path, spec.legacy_rel) if spec.legacy_rel else None
     if canonical.is_file():
         chosen = canonical
     elif legacy and legacy.is_file():
@@ -102,4 +104,4 @@ def resolve_docker_context(root: Path = ROOT, *, resource_id: str = "ci_sandbox_
 
 def resolve_default_runs_root(root: Path = ROOT, *, experiment_id: str = "workspace/social_interaction") -> Path:
     rel = _LEGACY_DEFAULT_RUNS_ROOT.get(experiment_id, f"runs/{experiment_id.replace('/', '_')}")
-    return (Path(root) / rel).resolve()
+    return repo_path(root, rel).resolve()

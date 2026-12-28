@@ -14,7 +14,7 @@ from socialrsi.phase14.scheduler import FatalQuotaOrAuthError
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-FROZEN_R3 = ROOT_DIR / "phase14" / "runs" / "p14_r3" / "frozen_manifest.json"
+FROZEN_R3 = ROOT_DIR / "docs/archive/phase14" / "runs" / "p14_r3" / "frozen_manifest.json"
 
 
 def test_stage1_manifest_selects_same_22_blocks_and_preserves_historical_keys() -> None:

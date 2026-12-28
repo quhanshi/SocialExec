@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from socialrsi.archive import repo_path
 from .engine import evaluate
 from .engine_numeric import payoff_model, solve, visible_offers
 from .engine_state import reconstruct
@@ -117,7 +118,7 @@ def main() -> None:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    result = write_traces(args.root, args.output or args.root / "phase15/verification/engine_traces")
+    result = write_traces(args.root, args.output or repo_path(args.root, "phase15/verification/engine_traces"))
     print(f"{result['snapshot_count']} offline fixture traces")
 
 

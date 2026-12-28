@@ -9,7 +9,7 @@
 
 ## Summary
 
-Evaluates universal static SKILL transfer on CI handling_conflict and pins the exact SHA256 fingerprint of phase10/SKILL_UNIVERSAL.md.
+Evaluates universal static SKILL transfer on CI handling_conflict and pins the exact SHA256 fingerprint of docs/archive/phase10/SKILL_UNIVERSAL.md.
 
 ## Outputs
 
@@ -17,13 +17,13 @@ Conflict backtest records for DeepSeek and Qwen with frozen universal SKILL.
 
 ## Legacy Paths
 
-- `phase10/`
+- `docs/archive/phase10/`
 - `src/socialrsi/phase10/`
 - `reports/phase10/`
 
 ## Run IDs / Data Locations
 
-- `phase10/runs/`
+- `docs/archive/phase10/runs/`
 
 ## Historical Reports
 

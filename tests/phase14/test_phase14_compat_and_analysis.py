@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-SCRIPTS_DIR = ROOT_DIR / "phase14" / "scripts"
+SCRIPTS_DIR = ROOT_DIR / "docs/archive/phase14" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -18,7 +18,7 @@ from socialrsi.phase14.runner import build_preview_and_budget, expand_stage_task
 
 
 def test_manifest_stages_and_14_condition_compatibility_zero_exposure() -> None:
-    manifest = load_phase14_manifest(ROOT_DIR / "phase14" / "data" / "phase14_manifest.json")
+    manifest = load_phase14_manifest(ROOT_DIR / "docs/archive/phase14" / "data" / "phase14_manifest.json")
     smoke = expand_stage_tasks(manifest, stage="smoke16")
     rem = expand_stage_tasks(manifest, stage="remaining72")
     all88 = expand_stage_tasks(manifest, stage="all88")

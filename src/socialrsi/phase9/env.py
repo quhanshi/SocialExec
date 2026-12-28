@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from socialrsi.archive import repo_path
 from socialrsi.phase9.dataset import ROOT_DIR, AgentSpec, ScenarioSpec
 from socialrsi.phase9.llm_client import Phase9LLMClient, parse_first_tool_call
 
-DEFAULT_SKILL_PATH = ROOT_DIR / "phase9" / "SKILL.md"
+DEFAULT_SKILL_PATH = repo_path(ROOT_DIR, "phase9") / "SKILL.md"
 
 VANILLA_SKILL_TEXT = (
     "You are participating in a multi-agent coordination session. Focus on making progress toward "

@@ -17,13 +17,13 @@ AgentWorld text-group calibration runs (7/8 clean optimal) and prespecified earl
 
 ## Legacy Paths
 
-- `phase8/`
+- `docs/archive/phase8/`
 - `src/socialrsi/phase8/`
 
 ## Run IDs / Data Locations
 
-- `phase8/results/`
+- `docs/archive/phase8/results/`
 
 ## Historical Reports
 
-- [STAGE2_CALIBRATION_AND_PILOT_REPORT.md](../../../phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md)
+- [STAGE2_CALIBRATION_AND_PILOT_REPORT.md](../../../docs/archive/phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md)

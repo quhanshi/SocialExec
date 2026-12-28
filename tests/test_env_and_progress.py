@@ -272,7 +272,7 @@ def test_progress_reporter_tty_tqdm_path(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_phase14_cross_model_arms_filter_preview_and_ci_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     root_dir = Path(__file__).resolve().parents[1]
-    manifest = p14_runner.load_phase14_manifest(root_dir / "phase14" / "data" / "phase14_manifest.json")
+    manifest = p14_runner.load_phase14_manifest(root_dir / "docs/archive/phase14" / "data" / "phase14_manifest.json")
     monkeypatch.setattr(
         p14_runner,
         "check_docker_sandbox_ready",
@@ -333,10 +333,10 @@ def test_phase14_and_phase13_batch_runners_emit_progress_and_preserve_outputs(
     (tmp_path / "phase12").mkdir(parents=True)
     (tmp_path / "phase10").mkdir(parents=True)
     (tmp_path / "phase12" / "SKILL_P12.md").write_text(
-        (root_dir / "phase12" / "SKILL_P12.md").read_text(encoding="utf-8"), encoding="utf-8"
+        (root_dir / "docs/archive/phase12" / "SKILL_P12.md").read_text(encoding="utf-8"), encoding="utf-8"
     )
     (tmp_path / "phase10" / "SKILL_UNIVERSAL.md").write_text(
-        (root_dir / "phase10" / "SKILL_UNIVERSAL.md").read_text(encoding="utf-8"), encoding="utf-8"
+        (root_dir / "docs/archive/phase10" / "SKILL_UNIVERSAL.md").read_text(encoding="utf-8"), encoding="utf-8"
     )
 
     # Phase 14 offline batch execution with mocked task runner
@@ -364,7 +364,7 @@ def test_phase14_and_phase13_batch_runners_emit_progress_and_preserve_outputs(
     res14 = p14_runner.run_phase14_batch(
         run_id="mock_p14",
         stage="smoke16",
-        manifest_path=root_dir / "phase14" / "data" / "phase14_manifest.json",
+        manifest_path=root_dir / "docs/archive/phase14" / "data" / "phase14_manifest.json",
         root=tmp_path,
         arms_filter=("B_notes",),
         initial_concurrency=2,
@@ -387,7 +387,7 @@ def test_phase14_and_phase13_batch_runners_emit_progress_and_preserve_outputs(
     monkeypatch.setattr(p13_runner, "check_docker_sandbox_ready", lambda *_a, **_kw: {"ready": True, "reason": "mocked"})
     monkeypatch.setattr(p13_runner, "compute_code_fingerprints", lambda *_a, **_kw: {"mock": "1234"})
 
-    p13_manifest = json.loads((root_dir / "phase13" / "data" / "phase13_manifest.json").read_text(encoding="utf-8"))
+    p13_manifest = json.loads((root_dir / "docs/archive/phase13" / "data" / "phase13_manifest.json").read_text(encoding="utf-8"))
     # Shrink smoke16 to 1 condition for fast unit check
     p13_manifest["stages"]["smoke16"]["items"] = p13_manifest["stages"]["smoke16"]["items"][:1]
     p13_m_path = tmp_path / "p13_small.json"

@@ -68,7 +68,7 @@ def sandbox():
         ("p17_initiative7_v1", ["exec", "exec_observed"], 14),
         ("p17_initiative_extension4_v1", ["exec", "exec_observed"], 12),
     ]:
-        directory = ROOT / "phase17/runs" / run
+        directory = ROOT / "docs/archive/phase17/runs" / run
         if not (directory / "episodes.jsonl").exists():
             print("Skipping absent local run", run)
             continue
@@ -82,7 +82,7 @@ def sandbox():
 
 
 def interfaces():
-    for file in sorted((ROOT / "phase16/runs").glob("p16_*/episodes.jsonl")):
+    for file in sorted((ROOT / "docs/archive/phase16/runs").glob("p16_*/episodes.jsonl")):
         groups = defaultdict(list)
         for r in load_rows(file.parent):
             if r["analysis_group"] != "check_cond":

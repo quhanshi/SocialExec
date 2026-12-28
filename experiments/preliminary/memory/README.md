@@ -17,14 +17,14 @@ Negotiation traces comparing fixed Bash against automatic structured memory inje
 
 ## Legacy Paths
 
-- `phase4/`
+- `docs/archive/phase4/`
 - `src/socialrsi/phase4/`
 
 ## Run IDs / Data Locations
 
-- `phase4/results/`
+- `docs/archive/phase4/results/`
 
 ## Historical Reports
 
-- [SUMMARY.md](../../../phase4/SUMMARY.md)
+- [SUMMARY.md](../../../docs/archive/phase4/SUMMARY.md)
 - [phase1-4.md](../../../docs/archive/phase1-4.md)

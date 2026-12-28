@@ -17,13 +17,13 @@ Signal-audit transcripts showing proactive teammate disclosure (219/229 acquired
 
 ## Legacy Paths
 
-- `phase9/`
+- `docs/archive/phase9/`
 - `src/socialrsi/phase9/`
 - `reports/phase9/`
 
 ## Run IDs / Data Locations
 
-- `phase9/results/`
+- `docs/archive/phase9/results/`
 
 ## Historical Reports
 

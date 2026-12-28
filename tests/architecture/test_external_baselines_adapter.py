@@ -1354,7 +1354,7 @@ def test_p0_3_and_4_fixed_openings_all_8_arms_and_unified_budgets(tmp_path: Path
 
 
 @pytest.mark.skipif(
-    not all((ROOT / "phase17/runs" / r).is_dir() for r in eb.DEFAULT_OPENING_SOURCES),
+    not all((ROOT / "docs/archive/phase17/runs" / r).is_dir() for r in eb.DEFAULT_OPENING_SOURCES),
     reason="Local frozen Phase 17 runs not present",
 )
 def test_check_openings_offline_across_all_8_arms_on_social60_sample() -> None:

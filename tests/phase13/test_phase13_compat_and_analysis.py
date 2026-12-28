@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from phase13.scripts.verify_scenario_compat import run_verification
+from docs.archive.phase13.scripts.verify_scenario_compat import run_verification
 from socialrsi.phase13.analysis import aggregate_phase13_results, classify_workspace_behavior
 from socialrsi.phase13.runner import build_preview_and_budget, load_phase13_manifest
 

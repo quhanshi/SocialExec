@@ -77,7 +77,7 @@ uv run --no-sync python -X utf8 -m socialrsi summary --ablations p17_initiative1
 foreach ($id in @('static', 'interactive', 'tool_access', 'memory')) {
     uv run --no-sync python -X utf8 -m socialrsi preview --experiment "preliminary/$id"
 }
-uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/memory --input phase4/results/raw
+uv run --no-sync python -X utf8 -m socialrsi summary --experiment preliminary/memory --input docs/archive/phase4/results/raw
 uv run --no-sync python -X utf8 -m socialrsi run --experiment preliminary/interactive --task negotiation -- --help
 ```
 

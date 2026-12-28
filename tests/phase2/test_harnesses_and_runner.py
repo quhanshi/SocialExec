@@ -109,7 +109,7 @@ def test_prompt_isolation_m0_vs_oracle() -> None:
 @pytest.mark.asyncio
 async def test_continual_runner_paired_isolation_and_resume(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[2]
-    pool = build_opponent_pool("leduc_poker", near_gto_cache=root / "phase2" / "data" / "leduc_near_gto.json")
+    pool = build_opponent_pool("leduc_poker", near_gto_cache=root / "docs/archive/phase2" / "data" / "leduc_near_gto.json")
     store_path = tmp_path / "runner_test.jsonl"
     store = ResultStore(store_path)
     client = MockPokerClient(action_pref="bet")

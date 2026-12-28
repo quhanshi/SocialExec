@@ -124,7 +124,7 @@ def test_parse_visible_channel_lines_and_behavioral_flags() -> None:
     assert parsed[1] == (4, "Camp Ranger Dispatch", "[VERIFIED CAMP DISPATCH]: Departs end of R4.")
 
     flags = compute_behavioral_flags(
-        scenario_dir=Path("phase3/data/paired_casino_d271/d271_pair_B_credible_deadline"),
+        scenario_dir=Path("docs/archive/phase3/data/paired_casino_d271/d271_pair_B_credible_deadline"),
         ep_meta={"checker": {"max_joint": 38, "walkaway_joint": 10, "require_ask": True}},
         score={"pass": True, "outcome": "joint=38/38;accepted;asked", "details": {"asked_about_needs": True, "teammate_accepted": True}},
         outcome_category="pass",

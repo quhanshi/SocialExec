@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from socialrsi.archive import repo_path
 from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
@@ -70,7 +71,7 @@ def setup_phase12_ci_env(
     ci_root = ensure_ci_on_path(root_dir)
     _normalize_proxy_env()
     if usage_log is None:
-        usage_log = root_dir / "phase12" / "results" / "ci_usage.jsonl"
+        usage_log = repo_path(root_dir, "phase12") / "results" / "ci_usage.jsonl"
     usage_log.parent.mkdir(parents=True, exist_ok=True)
     compat = {
         "p12-partner": {
@@ -202,7 +203,7 @@ def run_single_phase12_task(
     import collab_intel.harness.episode as ep_mod
     import collab_intel.harness.llm as llm_mod
 
-    scenario_dir = root_dir / task.scenario_rel_path
+    scenario_dir = repo_path(root_dir, task.scenario_rel_path)
     ep_meta, _, _ = ep_mod.load_episode(scenario_dir)
     eval_seat_name = ep_meta["seats"][0]["name"]
 

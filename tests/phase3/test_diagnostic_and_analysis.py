@@ -16,7 +16,7 @@ def _load_mod(rel_path: str, name: str):
 
 
 def test_score_diagnostic_point_clear_and_uncertain() -> None:
-    _, diag = _load_mod("phase3/scripts/run_diagnostic.py", "run_diagnostic")
+    _, diag = _load_mod("docs/archive/phase3/scripts/run_diagnostic.py", "run_diagnostic")
 
     clear_pt = {
         "verdict_type": "clear",
@@ -43,7 +43,7 @@ def test_score_diagnostic_point_clear_and_uncertain() -> None:
 
 
 def test_stage2b_job_counts_match_design() -> None:
-    root, s2b = _load_mod("phase3/scripts/run_stage2b_suite.py", "run_stage2b_suite")
+    root, s2b = _load_mod("docs/archive/phase3/scripts/run_stage2b_suite.py", "run_stage2b_suite")
     _, ds_jobs = s2b.build_jobs(root, "deepseek_test")
     assert len(ds_jobs) == 36
     assert sum(1 for j in ds_jobs if j["split"] == "sealed_test" and j["version"] == "manipulation") == 27
@@ -55,7 +55,7 @@ def test_stage2b_job_counts_match_design() -> None:
 
 
 def test_exact_mcnemar_and_wilson_ci() -> None:
-    _, ap = _load_mod("phase3/scripts/analyze_phase3.py", "analyze_phase3")
+    _, ap = _load_mod("docs/archive/phase3/scripts/analyze_phase3.py", "analyze_phase3")
     lo, hi = ap.wilson_ci(6, 9)
     assert 0.30 < lo < 0.67 < hi <= 0.90
 

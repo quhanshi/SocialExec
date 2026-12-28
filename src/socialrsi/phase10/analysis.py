@@ -9,6 +9,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from socialrsi.archive import repo_path
+
 ROOT_DIR = Path(__file__).resolve().parents[3]
 
 _NOTICE_PATTERNS = [
@@ -137,7 +139,7 @@ def _load_transcript_excerpt(row: dict[str, Any], root_dir: Path) -> dict[str, A
     rel = row.get("transcript_path") or ""
     if not rel:
         return {}
-    tp = root_dir / rel
+    tp = repo_path(root_dir, rel)
     if not tp.exists():
         return {}
     t = json.loads(tp.read_text(encoding="utf-8"))
@@ -173,9 +175,9 @@ def _historical_comparison_deepseek(
     root_dir: Path,
 ) -> dict[str, Any]:
     """Compare DeepSeek G0_vanilla & G0_universal_skill against Phase 5 B_skill, Phase 6 B_skill, and Phase 7 P7_text."""
-    p5_path = root_dir / "phase5" / "results" / "raw" / "full_episodes_p5_deepseek.jsonl"
-    p6_coop_path = root_dir / "phase6" / "results" / "raw" / "full_episodes_p6_coop.jsonl"
-    p7_path = root_dir / "phase7" / "results" / "raw" / "full_episodes_p7_deepseek.jsonl"
+    p5_path = repo_path(root_dir, "phase5") / "results" / "raw" / "full_episodes_p5_deepseek.jsonl"
+    p6_coop_path = repo_path(root_dir, "phase6") / "results" / "raw" / "full_episodes_p6_coop.jsonl"
+    p7_path = repo_path(root_dir, "phase7") / "results" / "raw" / "full_episodes_p7_deepseek.jsonl"
 
     def _stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if not rows:

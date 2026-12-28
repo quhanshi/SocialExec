@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from phase4.scripts.run_replay import (
+from docs.archive.phase4.scripts.run_replay import (
     _ACCEPT_PHRASE_RE,
     _ASK_RE,
     _CONDITIONAL_CAVE_RE,

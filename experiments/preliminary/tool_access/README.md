@@ -17,14 +17,14 @@ Isolated Linux container bash execution transcripts and CI negotiation outcomes 
 
 ## Legacy Paths
 
-- `phase3/`
+- `docs/archive/phase3/`
 - `src/socialrsi/phase3/`
 
 ## Run IDs / Data Locations
 
-- `phase3/results/`
+- `docs/archive/phase3/results/`
 
 ## Historical Reports
 
-- [SUMMARY.md](../../../phase3/SUMMARY.md)
+- [SUMMARY.md](../../../docs/archive/phase3/SUMMARY.md)
 - [phase1-4.md](../../../docs/archive/phase1-4.md)

@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from socialrsi.adapters.benchmarks.ci.dual_workspace import ARM_MODES, interface_note, tools_for
-from socialrsi.analysis.loader import EpisodeConflictError, load_episode_report, load_valid_episodes
+from socialrsi.analysis.loader import (
+    EpisodeConflictError, load_episode_report, load_valid_episodes, resolve_episode_artifact, resolve_legacy_run,
+)
 from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches, summary
 from socialrsi.experiments import preliminary, social_interaction as si
 from socialrsi.experiments.registry import list_experiments, lookup_experiment
@@ -15,10 +17,10 @@ from socialrsi.experiments.registry import list_experiments, lookup_experiment
 ROOT = Path(__file__).resolve().parents[2]
 CI_FINAL_SET = ROOT / "external" / "collaborative-intelligence" / "benchmark" / "final_set.json"
 FROZEN_RUNS = {
-    "initiative12": ROOT / "phase17" / "runs" / "p17_initiative12_workspace_v2",
-    "wb6": ROOT / "phase17" / "runs" / "p17_wb6_skill150_v1",
-    "next408": ROOT / "phase17" / "runs" / "p17_next408_v1",
-    "s12": ROOT / "phase17" / "runs" / "p17_social60_s12_v1",
+    "initiative12": ROOT / "docs/archive/phase17" / "runs" / "p17_initiative12_workspace_v2",
+    "wb6": ROOT / "docs/archive/phase17" / "runs" / "p17_wb6_skill150_v1",
+    "next408": ROOT / "docs/archive/phase17" / "runs" / "p17_next408_v1",
+    "s12": ROOT / "docs/archive/phase17" / "runs" / "p17_social60_s12_v1",
 }
 
 
@@ -37,10 +39,22 @@ def test_experiment_registry_covers_all_17_historical_phases() -> None:
     assert lookup_experiment("phase17", root=ROOT).experiment_id == "workspace/social_interaction"
     assert lookup_experiment("1", root=ROOT).experiment_id == "preliminary/static"
     conflict_rec = lookup_experiment("transfer/conflict", root=ROOT)
-    skill_path = ROOT / "phase10" / "SKILL_UNIVERSAL.md"
+    skill_path = ROOT / "docs/archive/phase10" / "SKILL_UNIVERSAL.md"
     assert conflict_rec.raw["pinned_assets"]["phase10/SKILL_UNIVERSAL.md"] == hashlib.sha256(
         skill_path.read_bytes()
     ).hexdigest()
+
+
+@pytest.mark.parametrize("base", ["", "docs/archive"])
+def test_historical_paths_resolve_in_original_and_archived_layouts(tmp_path: Path, base: str) -> None:
+    run = tmp_path / base / "phase17/runs/sample"
+    run.mkdir(parents=True)
+    transcript = run / "official.json"
+    transcript.write_text("{}", encoding="utf-8")
+    row = {"transcript_path": "phase17/runs/sample/official.json"}
+    assert resolve_legacy_run(tmp_path, "sample") == run
+    assert resolve_episode_artifact(run, row, "transcript_path", "official.json", repo_root=tmp_path) == transcript
+    assert row["transcript_path"] == "phase17/runs/sample/official.json"
 
 
 def test_conflict_valid_records_raise_explicit_error_and_offline_read_is_readonly(tmp_path: Path) -> None:

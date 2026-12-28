@@ -17,13 +17,13 @@ Reconstructed dev-set replays, blind rescores, and action-change audits (dev set
 
 ## Legacy Paths
 
-- `phase15/`
+- `docs/archive/phase15/`
 - `src/socialrsi/phase15/`
 
 ## Run IDs / Data Locations
 
-- `phase15/runs/`
+- `docs/archive/phase15/runs/`
 
 ## Historical Reports
 
-- [PHASE15_REPORT.md](../../../phase15/PHASE15_REPORT.md)
+- [PHASE15_REPORT.md](../../../docs/archive/phase15/PHASE15_REPORT.md)

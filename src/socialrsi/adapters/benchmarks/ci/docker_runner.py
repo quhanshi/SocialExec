@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+from socialrsi.archive import repo_path
 from socialrsi.adapters.benchmarks.ci.loader import ROOT
 from socialrsi.runtime.accounting import activity, diagnostic_error
 from socialrsi.workspace.errors import SandboxInfrastructureError
@@ -67,7 +68,7 @@ def build_image(
     ctx_dir = docker_context
     if ctx_dir is None:
         canonical = Path(root) / "resources" / "docker" / "ci_sandbox_v1"
-        ctx_dir = canonical if (canonical / "Dockerfile").is_file() else (Path(root) / "phase17" / "docker")
+        ctx_dir = canonical if (canonical / "Dockerfile").is_file() else (repo_path(Path(root), "phase17") / "docker")
     cmd = ["docker", "build", "--pull=false", "--build-arg", f"BASE_IMAGE={base}"]
     if pip_index_url:
         cmd += ["--build-arg", f"PIP_INDEX_URL={pip_index_url}"]

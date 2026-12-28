@@ -98,10 +98,10 @@ The old --max-budget-usd and --allow-unpriced flags are removed for Phase16/17.
 
 ## Operations from the repository root
 
-    uv run --no-sync python -m socialrsi.runtime status phase16/runs/MY_RUN
-    uv run --no-sync python -m socialrsi.runtime status phase16/runs/MY_RUN --watch 2
-    uv run --no-sync python -m socialrsi.runtime usage phase16/runs/MY_RUN
-    uv run --no-sync python -m socialrsi.runtime pause phase16/runs/MY_RUN
+    uv run --no-sync python -m socialrsi.runtime status docs/archive/phase16/runs/MY_RUN
+    uv run --no-sync python -m socialrsi.runtime status docs/archive/phase16/runs/MY_RUN --watch 2
+    uv run --no-sync python -m socialrsi.runtime usage docs/archive/phase16/runs/MY_RUN
+    uv run --no-sync python -m socialrsi.runtime pause docs/archive/phase16/runs/MY_RUN
 
 Python API: query_progress(Path(...)), request_pause(Path(...)) in
 runtime.controller; usage_report(Path(...)) in runtime.accounting.
@@ -132,8 +132,8 @@ smoke before a paid run.
 
 ## Inspect tasks and reprice historical runs
 
-    uv run --no-sync python -m socialrsi.runtime task phase16/runs/MY_RUN "RECORD_KEY"
-    uv run --no-sync python -m socialrsi.runtime reprice phase16/runs/OLD_RUN --alias p14-judge=deepseek-v4.1-flash-1017 --alias p14-partner=deepseek-v4.1-flash-1017
+    uv run --no-sync python -m socialrsi.runtime task docs/archive/phase16/runs/MY_RUN "RECORD_KEY"
+    uv run --no-sync python -m socialrsi.runtime reprice docs/archive/phase16/runs/OLD_RUN --alias p14-judge=deepseek-v4.1-flash-1017 --alias p14-partner=deepseek-v4.1-flash-1017
 
 The repricer ignores old cost_usd and uses the configured token prices and
 explicit alias mapping. Missing usage/rates remain unknown. This is a fresh

@@ -176,7 +176,7 @@ def test_preliminary_runner_dispatch_is_explicit_and_forwards_exit_code(monkeypa
 
     def dispatch(cmd, cwd):
         assert cwd == ROOT
-        assert Path(cmd[3]) == ROOT / "phase2/scripts/run_t3_social_pressure.py"
+        assert Path(cmd[3]) == ROOT / "docs/archive/phase2/scripts/run_t3_social_pressure.py"
         assert cmd[4:] == ["--help", "--skip-ci"]
         return subprocess.CompletedProcess(cmd, 7)
 

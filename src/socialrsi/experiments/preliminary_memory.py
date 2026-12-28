@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
+from socialrsi.archive import repo_path
 from socialrsi.analysis.preliminary_records import result_rows
 from socialrsi.env import ModelCredentials
 from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
@@ -406,7 +407,7 @@ def run_phase4_episode(
 def preview_memory(*, root: Path | None = None) -> dict[str, Any]:
     """Zero-API preview of Phase 4 fixed-bash vs automatic-memory-injection manifest."""
     root_dir = Path(root) if root is not None else Path(__file__).resolve().parents[3]
-    manifest_path = root_dir / "phase4" / "data" / "scenarios_manifest.json"
+    manifest_path = repo_path(root_dir, "phase4") / "data" / "scenarios_manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Missing memory scenarios manifest: {manifest_path}")
     raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))

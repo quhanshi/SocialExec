@@ -18,10 +18,10 @@ from socialrsi.analysis.workspace_behavior import (
 
 ROOT = Path(__file__).resolve().parents[2]
 FROZEN_RUNS = {
-    "initiative12": ROOT / "phase17" / "runs" / "p17_initiative12_workspace_v2",
-    "wb6": ROOT / "phase17" / "runs" / "p17_wb6_skill150_v1",
-    "next408": ROOT / "phase17" / "runs" / "p17_next408_v1",
-    "s12": ROOT / "phase17" / "runs" / "p17_social60_s12_v1",
+    "initiative12": ROOT / "docs/archive/phase17" / "runs" / "p17_initiative12_workspace_v2",
+    "wb6": ROOT / "docs/archive/phase17" / "runs" / "p17_wb6_skill150_v1",
+    "next408": ROOT / "docs/archive/phase17" / "runs" / "p17_next408_v1",
+    "s12": ROOT / "docs/archive/phase17" / "runs" / "p17_social60_s12_v1",
 }
 
 

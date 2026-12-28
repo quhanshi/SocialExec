@@ -14,8 +14,8 @@ from .replay_render import EXECUTION_MARKER, branch_payloads, draft_payload, vis
 from .replay_runtime import fingerprint
 from .sources import ROOT, load_snapshots, read_json
 
-AUDIT = Path("phase15/audit/six_prefix")
-RUN = Path("phase15/runs/development_diagnostic_v1")
+AUDIT = Path("docs/archive/phase15/audit/six_prefix")
+RUN = Path("docs/archive/phase15/runs/development_diagnostic_v1")
 FROZEN_MODULES = (
     "engine.py", "engine_state.py", "engine_numeric.py", "engine_draft.py", "replay_render.py",
     "replay_runtime.py", "sources.py",

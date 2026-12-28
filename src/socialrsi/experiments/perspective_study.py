@@ -455,7 +455,7 @@ def add_parser(commands) -> None:
         help="Study B: 2x2 same-model perspective simulation & Python consult (20 EI scenarios x 3 seeds x 4 arms = 240)",
     )
     parser.add_argument("action", choices=("preview", "check", "smoke", "run", "summary"))
-    parser.add_argument("--source-root", type=Path, help="Parent of historical Base run directories (default: phase17/runs)")
+    parser.add_argument("--source-root", type=Path, help="Parent of historical Base run directories (default: docs/archive/phase17/runs)")
     parser.add_argument("--runs-root", type=Path, help="Destination parent for Study B runs (default: <repo>/runs)")
     parser.add_argument("--run-id", default=DEFAULT_RUN_ID)
     parser.add_argument("--max-balance-drop", help="Account balance drawdown cap in provider unit (required for run)")

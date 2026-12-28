@@ -15,6 +15,7 @@ import time
 import sys
 from typing import Any, Literal, Sequence
 
+from socialrsi.archive import repo_path
 from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env, install_ci_transport, metered_ci_call
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path, load_utf8_episode as _load_utf8_episode
 from socialrsi.adapters.benchmarks.ci.scoring import (
@@ -44,7 +45,7 @@ from socialrsi.workspace.errors import DockerSandboxUnavailableError
 from socialrsi.workspace.sandbox import check_docker_sandbox_ready
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
-DEFAULT_MANIFEST_PATH = ROOT_DIR / "phase14" / "data" / "phase14_manifest.json"
+DEFAULT_MANIFEST_PATH = repo_path(ROOT_DIR, "phase14") / "data" / "phase14_manifest.json"
 STAGE1_NAME = "stage1_text22"
 STAGE1_MANIFEST_PATH = DEFAULT_MANIFEST_PATH.with_name("stage1_text22.json")
 StageName = Literal["smoke16", "remaining72", "all88", "stage1_text22"]
@@ -654,7 +655,7 @@ def run_single_phase14_task(
     import collab_intel.harness.episode as ep_mod
     import collab_intel.harness.llm as llm_mod
 
-    scenario_dir = root_dir / task.scenario_rel_path
+    scenario_dir = repo_path(root_dir, task.scenario_rel_path)
     is_text_control = task.text_control_interface_note is not None
     ep_meta, rec, _ = ep_mod.load_episode(scenario_dir)
     driver_options: dict[str, Any] = {}
@@ -823,7 +824,7 @@ def run_phase14_batch(
 ) -> dict[str, Any]:
     root_dir = root or ROOT_DIR
     manifest = load_phase14_manifest(manifest_path or (
-        root_dir / "phase14" / "data" / STAGE1_MANIFEST_PATH.name if stage == STAGE1_NAME else None
+        repo_path(root_dir, "phase14") / "data" / STAGE1_MANIFEST_PATH.name if stage == STAGE1_NAME else None
     ))
     preview = build_preview_and_budget(
         manifest,
@@ -857,13 +858,13 @@ def run_phase14_batch(
     )
     if stage1:
         for path in {t.scenario_rel_path for t in tasks if t.text_control_interface_note is not None}:
-            ep, _, _ = _load_utf8_episode(root_dir / path)
+            ep, _, _ = _load_utf8_episode(repo_path(root_dir, path))
             if not isinstance(ep.get("checker"), dict) or not ep["checker"]:
                 raise ValueError(f"Stage 1 text-control episode lacks its original checker: {path}")
     if any(t.arm in {"D_exec", "F_full"} for t in tasks) and not preview["docker_sandbox_status"].get("ready"):
         raise DockerSandboxUnavailableError(f"Docker sandbox unavailable: {preview['docker_sandbox_status'].get('reason')}")
 
-    run_dir = root_dir / "phase14" / "runs" / run_id
+    run_dir = repo_path(root_dir, "phase14") / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     frozen = run_dir / "frozen_manifest.json"
     usage_log = run_dir / "ci_usage.jsonl"

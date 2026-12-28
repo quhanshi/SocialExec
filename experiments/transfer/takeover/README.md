@@ -17,13 +17,13 @@ Takeover calibration runs separating error detection, real action opportunity, s
 
 ## Legacy Paths
 
-- `phase11/`
+- `docs/archive/phase11/`
 - `src/socialrsi/phase11/`
 
 ## Run IDs / Data Locations
 
-- `phase11/runs/`
+- `docs/archive/phase11/runs/`
 
 ## Historical Reports
 
-- [PHASE11_STAGE1_GATE1_REPORT.md](../../../phase11/PHASE11_STAGE1_GATE1_REPORT.md)
+- [PHASE11_STAGE1_GATE1_REPORT.md](../../../docs/archive/phase11/PHASE11_STAGE1_GATE1_REPORT.md)

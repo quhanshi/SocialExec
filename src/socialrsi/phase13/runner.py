@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Any, Literal
 
+from socialrsi.archive import repo_path
 from socialrsi.runtime.ci_gateway import configure_ci_env
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
@@ -33,7 +34,7 @@ from socialrsi.workspace.errors import DockerSandboxUnavailableError
 from socialrsi.workspace.sandbox import check_docker_sandbox_ready
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
-DEFAULT_MANIFEST_PATH = ROOT_DIR / "phase13" / "data" / "phase13_manifest.json"
+DEFAULT_MANIFEST_PATH = repo_path(ROOT_DIR, "phase13") / "data" / "phase13_manifest.json"
 
 StageName = Literal["smoke16", "stage2_seed0", "stage3_seed1", "seed0_all", "all72"]
 
@@ -143,7 +144,7 @@ def build_preview_and_budget(
     root_dir = root or ROOT_DIR
     cond_by_id = {c["condition_id"]: c for c in manifest["conditions"]}
     tasks = expand_stage_tasks(manifest, stage=stage)
-    _, skill_sha = load_frozen_skill(root_dir / manifest["skill_path"])
+    _, skill_sha = load_frozen_skill(repo_path(root_dir, manifest["skill_path"]))
     docker_status = check_docker_sandbox_ready(str((manifest.get("budgets") or {}).get("docker_image") or FROZEN_BUDGET.docker_image))
 
     total_low = 0.0
@@ -392,7 +393,7 @@ def run_single_phase13_task(
     import collab_intel.harness.episode as ep_mod
     import collab_intel.harness.llm as llm_mod
 
-    scenario_dir = root_dir / task.scenario_rel_path
+    scenario_dir = repo_path(root_dir, task.scenario_rel_path)
     ep_meta, rec, _ = ep_mod.load_episode(scenario_dir)
     eval_seat_name = str(ep_meta["seats"][0]["name"])
     ep_out_dir = run_dir / "transcripts" / task.arm / f"{task.scenario_id}__{task.version}"
@@ -506,7 +507,7 @@ def run_phase13_batch(
             f"Docker sandbox unavailable; cannot execute run: {preview['docker_sandbox_status'].get('reason')}"
         )
 
-    run_dir = root_dir / "phase13" / "runs" / run_id
+    run_dir = repo_path(root_dir, "phase13") / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "frozen_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "run_meta.json").write_text(

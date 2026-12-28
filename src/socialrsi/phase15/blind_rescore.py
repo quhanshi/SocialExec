@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import time
 
+from socialrsi.archive import repo_path
 from socialrsi.phase15.replay import BLIND_SEED, DEFAULT_RESERVE_USD, MAX_ATTEMPTS, ROOT, RUBRIC_PATH, read_json
 from socialrsi.phase15.replay_render import judge_payload, visible
 from socialrsi.phase15.replay_runtime import Gateway, Ledger, RequestRunner, SharedQuota, fingerprint, run_lock, save_json
@@ -122,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--initial-concurrency", type=int, default=24)
     parser.add_argument("--max-concurrency", type=int, default=32)
     args = parser.parse_args(argv)
-    base = args.root / "phase15/runs"
+    base = repo_path(args.root, "phase15/runs")
     prior = base / "development_diagnostic_v1"
     output = base / "development_diagnostic_rescore_v1"
     try:

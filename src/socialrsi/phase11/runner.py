@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from socialrsi.archive import repo_path
 from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome
 from socialrsi.phase10.ci_runner import (
     _ADDENDUM_VAR,
@@ -23,8 +24,8 @@ from socialrsi.phase10.ci_runner import (
     _extract_takeover_diagnostics,
 )
 
-SKILL_INTEGRITY_PATH = ROOT_DIR / "phase11" / "SKILL_INTEGRITY.md"
-SKILL_UNIVERSAL_PATH = ROOT_DIR / "phase10" / "SKILL_UNIVERSAL.md"
+SKILL_INTEGRITY_PATH = repo_path(ROOT_DIR, "phase11") / "SKILL_INTEGRITY.md"
+SKILL_UNIVERSAL_PATH = repo_path(ROOT_DIR, "phase10") / "SKILL_UNIVERSAL.md"
 _MKDIR_LOCK = threading.Lock()
 
 
@@ -55,13 +56,13 @@ def resolve_arm_addendum(
     """Resolve system addendum text for a Phase 11 arm, failing closed on unknown arms."""
     root_dir = root or ROOT_DIR
     if arm == "G0_integrity_skill":
-        text = skill_text if skill_text is not None else (root_dir / "phase11" / "SKILL_INTEGRITY.md").read_text(encoding="utf-8")
+        text = skill_text if skill_text is not None else (repo_path(root_dir, "phase11") / "SKILL_INTEGRITY.md").read_text(encoding="utf-8")
         cleaned = text.strip()
         if not cleaned:
             raise ValueError("G0_integrity_skill addendum text must be non-empty")
         return cleaned
     if arm == "G0_universal_skill":
-        text = skill_text if skill_text is not None else (root_dir / "phase10" / "SKILL_UNIVERSAL.md").read_text(encoding="utf-8")
+        text = skill_text if skill_text is not None else (repo_path(root_dir, "phase10") / "SKILL_UNIVERSAL.md").read_text(encoding="utf-8")
         cleaned = text.strip()
         if not cleaned:
             raise ValueError("G0_universal_skill addendum text must be non-empty")
@@ -92,7 +93,7 @@ def run_single_p11_task(
     ep_out_dir = transcripts_root / task.arm / task.scenario_id
     with _MKDIR_LOCK:
         ep_out_dir.mkdir(parents=True, exist_ok=True)
-    scenario_dir = root_dir / task.scenario_rel_path
+    scenario_dir = repo_path(root_dir, task.scenario_rel_path)
 
     tok_add = _ADDENDUM_VAR.set(addendum)
     tok_py = sb_mod.PYTEST_RUNNER.set(win_pytest_runner)

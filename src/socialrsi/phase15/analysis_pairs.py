@@ -9,6 +9,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from socialrsi.archive import repo_path
+
 ROOT = Path(__file__).resolve().parents[3]
 ARMS = ("draft", "T", "S", "X")
 COMPARISONS = (("S", "X"), ("T", "S"), ("T", "X"), ("draft", "T"), ("draft", "S"), ("draft", "X"))
@@ -304,7 +306,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--original-run", type=Path, help="Original generation artifacts for a re-scored batch.")
-    parser.add_argument("--snapshots", type=Path, default=ROOT / "phase15/data/snapshots.json")
+    parser.add_argument("--snapshots", type=Path, default=repo_path(ROOT, "phase15/data/snapshots.json"))
     args = parser.parse_args()
     report = recompute(args.run, args.snapshots, args.original_run)
     destination = args.run / "summary_recomputed.json"

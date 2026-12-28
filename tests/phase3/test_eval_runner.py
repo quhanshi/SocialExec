@@ -10,7 +10,7 @@ import pytest
 
 def _load_eval_module():
     root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location("run_p3_eval", root / "phase3" / "scripts" / "run_p3_eval.py")
+    spec = importlib.util.spec_from_file_location("run_p3_eval", root / "docs/archive/phase3" / "scripts" / "run_p3_eval.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -29,7 +29,7 @@ def test_sealed_test_requires_explicit_flag() -> None:
 
 def test_walkaway_adjusted_joint_and_artifacts(tmp_path: Path) -> None:
     root, mod = _load_eval_module()
-    pair_b = root / "phase3" / "data" / "paired_casino_d271" / "d271_pair_B_credible_deadline"
+    pair_b = root / "docs/archive/phase3" / "data" / "paired_casino_d271" / "d271_pair_B_credible_deadline"
     impasse = mod.compute_walkaway_metrics(pair_b, False, "impasse_no_agreement", None, None)
     assert impasse["joint_max_resolved"] == 38.0
     assert impasse["walkaway_adjusted_joint"] == 10.0

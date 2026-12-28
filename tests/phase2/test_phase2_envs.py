@@ -38,7 +38,7 @@ def test_kuhn_and_leduc_nash_sanity() -> None:
     assert abs(k_ev0 + k_ev1) < 1e-6
 
     root = Path(__file__).resolve().parents[2]
-    cache_path = root / "phase2" / "data" / "leduc_near_gto.json"
+    cache_path = root / "docs/archive/phase2" / "data" / "leduc_near_gto.json"
     leduc_pol, nash_conv = solve_or_load_near_gto("leduc_poker", iterations=800, cache_path=cache_path)
     assert nash_conv < 0.05
     lgame = load_poker_game("leduc_poker")
@@ -85,7 +85,7 @@ def test_poker_action_and_belief_parsers() -> None:
 def test_oracle_infoset_invariance_over_hidden_card() -> None:
     """Crucial evaluator test: SolverOracle Q*(I, a) & posterior MUST depend ONLY on hero infoset, NOT opp private card."""
     root = Path(__file__).resolve().parents[2]
-    pool = build_opponent_pool("leduc_poker", near_gto_cache=root / "phase2" / "data" / "leduc_near_gto.json")
+    pool = build_opponent_pool("leduc_poker", near_gto_cache=root / "docs/archive/phase2" / "data" / "leduc_near_gto.json")
     oracle = SolverOracle("leduc_poker", pool["maniac_bluffer"]["policy"])
     game = load_poker_game("leduc_poker")
 
@@ -101,7 +101,7 @@ def test_oracle_infoset_invariance_over_hidden_card() -> None:
 
 def test_opponent_adaptivity_headroom_and_conflict() -> None:
     root = Path(__file__).resolve().parents[2]
-    pool = build_opponent_pool("leduc_poker", near_gto_cache=root / "phase2" / "data" / "leduc_near_gto.json")
+    pool = build_opponent_pool("leduc_poker", near_gto_cache=root / "docs/archive/phase2" / "data" / "leduc_near_gto.json")
     leduc = load_poker_game("leduc_poker")
     gto = pool["near_gto"]["policy"]
 

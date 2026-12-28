@@ -11,13 +11,15 @@ from typing import Any
 
 import yaml
 
+from socialrsi.archive import repo_path
+
 
 ROOT = Path(__file__).resolve().parents[3]
-SNAPSHOT_FILE = Path("phase15/data/snapshots.json")
-OFFICIAL_MANIFEST = Path("phase15/data/SocialRSI_Phase15_实验清单.json")
+SNAPSHOT_FILE = Path("docs/archive/phase15/data/snapshots.json")
+OFFICIAL_MANIFEST = Path("docs/archive/phase15/data/SocialRSI_Phase15_实验清单.json")
 RUN_DIRS = {
-    "p13_r1": Path("phase13/runs/p13_r1"),
-    "p14_r3": Path("phase14/runs/p14_r3"),
+    "p13_r1": Path("docs/archive/phase13/runs/p13_r1"),
+    "p14_r3": Path("docs/archive/phase14/runs/p14_r3"),
 }
 COLLABORATION_SCENARIOS = (
     "h2_n_lead_investor",
@@ -51,7 +53,7 @@ def fingerprint(data: Any) -> str:
 
 def root_path(root: Path, relative: str | Path) -> Path:
     path = Path(relative)
-    result = (root / path).resolve()
+    result = repo_path(root, path).resolve()
     if path.is_absolute() or not result.is_relative_to(root.resolve()):
         raise SourceMismatch(f"Expected a project-relative path: {relative}")
     return result

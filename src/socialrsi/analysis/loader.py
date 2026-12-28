@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from socialrsi.archive import repo_path
 from socialrsi.runtime.storage import read_jsonl
 
 
@@ -49,7 +50,7 @@ def resolve_episode_artifact(
             if candidate.is_relative_to(run_root) and candidate.is_file():
                 return candidate
             if repo_root is not None:
-                legacy = (Path(repo_root).resolve() / rel).resolve()
+                legacy = repo_path(Path(repo_root).resolve(), rel).resolve()
                 if legacy.is_file():
                     return legacy
     return transcript_folder(run_root, str(row["arm"]), str(row["record_key"])) / fallback_filename
@@ -148,9 +149,12 @@ def resolve_legacy_run(root: Path, run_id: str, *, legacy_phase: str | None = No
     candidate_direct = Path(run_id)
     if candidate_direct.is_dir():
         return candidate_direct
+    relocated = repo_path(root, candidate_direct)
+    if relocated != root / candidate_direct and relocated.is_dir():
+        return relocated
     phases = [legacy_phase] if legacy_phase else [f"phase{n}" for n in range(17, 1, -1)]
     for phase in phases:
-        candidate = root / phase / "runs" / run_id
+        candidate = repo_path(root, phase) / "runs" / run_id
         if candidate.is_dir():
             return candidate
     raise FileNotFoundError(f"Could not locate historical run directory for {run_id!r} under {root}")

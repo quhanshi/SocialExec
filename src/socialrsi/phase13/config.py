@@ -7,8 +7,10 @@ import hashlib
 from pathlib import Path
 from typing import Literal
 
+from socialrsi.archive import repo_path
+
 ROOT_DIR = Path(__file__).resolve().parents[3]
-SKILL_P12_PATH = ROOT_DIR / "phase12" / "SKILL_P12.md"
+SKILL_P12_PATH = repo_path(ROOT_DIR, "phase12") / "SKILL_P12.md"
 
 Phase13Arm = Literal["A_review", "B_notes", "C_exec_turn", "D_exec_persist"]
 ALL_PHASE13_ARMS: tuple[Phase13Arm, ...] = (

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 
+from socialrsi.archive import repo_path
 from socialrsi.phase15.engine import ASK_KINDS, evaluate
 from socialrsi.phase15.replay_render import EXECUTION_MARKER, branch_payloads, visible
 from socialrsi.phase15.replay_runtime import canonical, fingerprint
@@ -195,7 +196,7 @@ def audit(root: Path, output: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=ROOT, type=Path)
-    parser.add_argument("--run", default=ROOT / "phase15/runs/development_diagnostic_v1", type=Path)
+    parser.add_argument("--run", default=repo_path(ROOT, "phase15/runs/development_diagnostic_v1"), type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     result = audit(args.root, args.run)

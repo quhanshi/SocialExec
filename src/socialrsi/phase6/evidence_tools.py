@@ -11,6 +11,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from socialrsi.archive import repo_path
+
 EvidenceArm = Literal["G0_text", "G1_record", "G2_solver"]
 EVIDENCE_ARMS = ("G0_text", "G1_record", "G2_solver")
 SOLVER_ARMS = ("C_bash", "G2_solver")
@@ -20,7 +22,7 @@ SOLVER = "socialrsi_evidence_solver.py"
 INPUT = "socialrsi_evidence_input.json"
 COMMAND = f"python3 -I -B /work/{SOLVER} /work/{INPUT}"
 
-_DEFAULT_SKILL_FILE = Path(__file__).resolve().parents[3] / "phase6" / "SKILL.md"
+_DEFAULT_SKILL_FILE = repo_path(Path(__file__).resolve().parents[3], "phase6") / "SKILL.md"
 
 _FALLBACK_COMMON_PROTOCOL = """
 EVIDENCE TRIAL. When a claim or an uncertain precondition can change your next

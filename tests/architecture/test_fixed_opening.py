@@ -98,7 +98,7 @@ def test_matched_turns(arm):
         ci.CURRENT.reset(token)
 
 
-@pytest.mark.skipif(not all((study.si.ROOT / "phase17/runs" / r).exists() for r in study.SOURCES),
+@pytest.mark.skipif(not all((study.si.ROOT / "docs/archive/phase17/runs" / r).exists() for r in study.SOURCES),
                     reason="Local frozen opening sources unavailable")
 def test_frozen_openings_end_at_first_decision_without_model():
     proc = subprocess.run([sys.executable, "-X", "utf8", "-m", "socialrsi", "fixed-opening", "check"],

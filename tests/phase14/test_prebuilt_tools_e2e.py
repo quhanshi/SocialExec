@@ -362,7 +362,7 @@ def test_protocol_metadata_skill_strip_word_cap_and_draft_false_positive_guards(
     from pathlib import Path
     from socialrsi.phase14.state_ledger import parse_visible_protocol_metadata
 
-    skill_p12 = (Path(__file__).resolve().parents[2] / "phase12" / "SKILL_P12.md").read_text(encoding="utf-8")
+    skill_p12 = (Path(__file__).resolve().parents[2] / "docs/archive/phase12" / "SKILL_P12.md").read_text(encoding="utf-8")
 
     # 1. SKILL_P12 example "[SYSTEM NOTICE] ... Round 4" & "at most 120 words" must NEVER overwrite 6-round / 5-round limits
     sys_6 = f"Keep each message concise (at most 120 words). The chat lasts at most 6 rounds; in each round Peer posts first, then you.\n\n{skill_p12}"

@@ -13,6 +13,7 @@ import statistics
 import sys
 import time
 
+from socialrsi.archive import repo_path
 from socialrsi.phase15.engine import PROPOSAL_SCHEMA, evaluate
 from socialrsi.phase15.engine_preview import fixture_for
 from socialrsi.phase15.replay_render import (
@@ -26,7 +27,7 @@ from socialrsi.phase15.replay_score import GATE, collaboration_summary, negotiat
 from socialrsi.phase15.sources import OFFICIAL_MANIFEST, SourceMismatch, load_snapshots
 
 ROOT = Path(__file__).resolve().parents[3]
-RUBRIC_PATH = Path("phase15/data/REPLAY_RUBRIC.md")
+RUBRIC_PATH = Path("docs/archive/phase15/data/REPLAY_RUBRIC.md")
 MAX_ATTEMPTS = 3
 BLIND_SEED = 1542
 DEFAULT_RESERVE_USD = 0.25
@@ -47,7 +48,7 @@ def historical_cost(root: Path, reserve: float) -> dict:
     costs = defaultdict(list)
     episodes = []
     seen = set()
-    directory = root / "phase14/runs/p14_r3"
+    directory = repo_path(root, "phase14/runs/p14_r3")
     for path in sorted((directory / "usage").glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             row = json.loads(line)
@@ -279,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     diagnostic = args.development_diagnostic and not (args.root / OFFICIAL_MANIFEST).is_file()
     run_name = {"preview": "offline_preview", "mock": "offline_mock"}.get(args.mode, "development_diagnostic_v1" if diagnostic else "fixed_replay_v1")
-    output = args.output or args.root / "phase15" / "runs" / run_name
+    output = args.output or repo_path(args.root, "phase15") / "runs" / run_name
     try:
         if args.mode == "summary":
             report = summarize(output)

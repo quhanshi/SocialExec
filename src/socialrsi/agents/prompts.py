@@ -9,8 +9,10 @@ import hashlib
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
+from socialrsi.archive import repo_path
+
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_UNIVERSAL_SKILL_PATH = ROOT / "phase10" / "SKILL_UNIVERSAL.md"
+DEFAULT_UNIVERSAL_SKILL_PATH = repo_path(ROOT, "phase10") / "SKILL_UNIVERSAL.md"
 
 
 def load_skill_text(path: Path | None = None) -> str:

@@ -70,10 +70,10 @@ def test_shared_uncertainty_does_not_invent_two_positive_mothers():
 def test_historical_mock_blind_payload_projection():
     from socialrsi.phase15.analysis_pairs import ROOT
 
-    run = ROOT / "phase15/runs/offline_mock_verified"
+    run = ROOT / "docs/archive/phase15/runs/offline_mock_verified"
     if not (run / "units").is_dir():
         pytest.skip("Requires the local Phase 15 offline mock archive")
-    result = recompute(run, ROOT / "phase15/data/snapshots.json")
+    result = recompute(run, ROOT / "docs/archive/phase15/data/snapshots.json")
     assert result["collaboration"]["denominator"] == 24
     assert result["collaboration"]["comparisons"]["X-S"]["unjudgeable"] == 24
     assert result["collaboration"]["executions_received_http_success"] == 24

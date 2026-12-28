@@ -17,13 +17,13 @@ Native tool vs. CodeAct Python library comparisons across low/high reasoning eff
 
 ## Legacy Paths
 
-- `phase16/`
+- `docs/archive/phase16/`
 - `src/socialrsi/phase16/`
 
 ## Run IDs / Data Locations
 
-- `phase16/runs/`
+- `docs/archive/phase16/runs/`
 
 ## Historical Reports
 
-- [README.md](../../../phase16/README.md)
+- [README.md](../../../docs/archive/phase16/README.md)

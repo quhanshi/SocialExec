@@ -7,9 +7,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from socialrsi.archive import repo_path
+
 ROOT_DIR = Path(__file__).resolve().parents[3]
 CI_SET_REL = Path("external/collaborative-intelligence/benchmark/taking_over_set.json")
-DEFAULT_MANIFEST_OUT = ROOT_DIR / "phase11" / "data" / "taking_over_gate1_manifest.json"
+DEFAULT_MANIFEST_OUT = repo_path(ROOT_DIR, "phase11") / "data" / "taking_over_gate1_manifest.json"
 SMOKE3_IDS = [
     "r_ib_promptB__lcbhard_28__kimi0",
     "r_lcbhard_27__qwen318",
@@ -127,7 +129,7 @@ def build_gate1_manifest(
         "stage2_control_candidates": stage2_control_candidates,
     }
 
-    target_out = out_path or (root_dir / "phase11" / "data" / "taking_over_gate1_manifest.json")
+    target_out = out_path or (repo_path(root_dir, "phase11") / "data" / "taking_over_gate1_manifest.json")
     target_out.parent.mkdir(parents=True, exist_ok=True)
     target_out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return manifest

@@ -50,7 +50,7 @@
 | 5 | `diagnostics/failure_modes/` | 失败分类、决策点回放、静态策略和全局对照 |
 | 6、7 | `grounding/evidence_solver/` | 来源绑定、候选提取、形式化与规则求解，版本和输入质量分别登记 |
 | 8、9 | `screening/agentworld/`、`screening/sotopia_tom/` | 任务校准、信号审计和早停。基准接入独立于筛选逻辑 |
-| 10、11 | `transfer/conflict/`、`transfer/takeover/` | 通用 SKILL 回测、接手机会、签核与修复。固定 `phase10/SKILL_UNIVERSAL.md` 内容指纹 |
+| 10、11 | `transfer/conflict/`、`transfer/takeover/` | 通用 SKILL 回测、接手机会、签核与修复。固定 `docs/archive/phase10/SKILL_UNIVERSAL.md` 内容指纹 |
 | 12 | `decision/state_solver_guard/` | 状态、求解、检查的分步干预和消融 |
 | 13、14 | `workspace/persistence/`、`workspace/structured_tools/` | 可执行工作区、笔记、账本、求解、草稿检查与反事实推演 |
 | 15 | `diagnostics/feedback_replay/` | 后果反馈、盲评与行动变化，保留开发集标识 |
@@ -70,7 +70,7 @@
 以下是重构前可用于保存计划的现有命令。需要本机已配置的项目依赖和对应 CI 数据。仅预览，不创建新的付费对局。运行时保存完整清单并按逻辑键逐条对照，不能只看总数。
 
 ```powershell
-$entry = "phase17/scripts/run_phase17.py"
+$entry = "docs/archive/phase17/scripts/run_phase17.py"
 uv run --no-sync python -X utf8 $entry preview --stage initiative12
 uv run --no-sync python -X utf8 $entry preview --stage whistleblowing6_150
 uv run --no-sync python -X utf8 $entry preview --stage next408

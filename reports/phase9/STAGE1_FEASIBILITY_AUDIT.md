@@ -1,12 +1,12 @@
 # Phase 9 Stage 1 可行性审计报告（Sotopia-ToM 环境接入与 3 局并发冒烟）
 
-> **阶段结论（Go to Stage 2 Gate 1）**：`yashwanthys/sotopia-tom`（`gold` 分片 `160` 场景、`536` 个智能体）数据拉取与 Schema 审计完成；严格按论文 `arXiv:2605.02307v2` Section 3–5 与附录 A.7–A.10 实现的线程安全多方黑盒环境与四维评估器全部就绪；`tests/phase9` **`9/9` 单元测试全绿**；`3` 局代表性并发冒烟（覆盖 `3/4/5` 人与 `technology / finance / education` 三行业）实现 **`0` 协议错误、`0` `fail_fast`、`Bucket C = 0%`**，并在最强通用协议 `phase9/SKILL.md` 下仍显露 **`IA = 0.4389`（最小仅 `0.1333`）** 的真实协调/追问瓶颈，完全具备进入 Stage 2 Gate 1 双模型校准的工程与科学可行性。
+> **阶段结论（Go to Stage 2 Gate 1）**：`yashwanthys/sotopia-tom`（`gold` 分片 `160` 场景、`536` 个智能体）数据拉取与 Schema 审计完成；严格按论文 `arXiv:2605.02307v2` Section 3–5 与附录 A.7–A.10 实现的线程安全多方黑盒环境与四维评估器全部就绪；`tests/phase9` **`9/9` 单元测试全绿**；`3` 局代表性并发冒烟（覆盖 `3/4/5` 人与 `technology / finance / education` 三行业）实现 **`0` 协议错误、`0` `fail_fast`、`Bucket C = 0%`**，并在最强通用协议 `docs/archive/phase9/SKILL.md` 下仍显露 **`IA = 0.4389`（最小仅 `0.1333`）** 的真实协调/追问瓶颈，完全具备进入 Stage 2 Gate 1 双模型校准的工程与科学可行性。
 
 ---
 
 ## 1. 数据集拉取与 Schema 审计（`dataset_audit.json`）
 
-- **来源与缓存**：从 Hugging Face 拉取 `yashwanthys/sotopia-tom`（`gold` 分片），缓存至 `phase9/data/sotopia_tom_raw/gold.jsonl`（本地）；同步保存论文原文参考 `phase9/data/sotopia_tom_raw/arxiv_2605_02307v2.html`（本地）。
+- **来源与缓存**：从 Hugging Face 拉取 `yashwanthys/sotopia-tom`（`gold` 分片），缓存至 `docs/archive/phase9/data/sotopia_tom_raw/gold.jsonl`（本地）；同步保存论文原文参考 `docs/archive/phase9/data/sotopia_tom_raw/arxiv_2605_02307v2.html`（本地）。
 - **全量规模与分布**（详见 [dataset_audit.json](../../metrics/phase9/dataset_audit.json)）：
   - 总场景数：**`160`**；总角色数：**`536`**。
   - **人数分布**：3 人场景 `120` 个、4 人场景 `24` 个、5 人场景 `16` 个。
@@ -16,7 +16,7 @@
   - **渠道与隐私耦合度**：`144 / 160` 场景同时包含可共享但仅限私聊的 `private` 知识、`what_not_to_share` 禁止泄露项以及跨角色缺口 `desired_knowledge`。
   - **字段完整性**：`desired_knowledge` 跨角色归属解析 `1,813 / 1,815`（`99.9%`），`cannot_know_knowledge` 解析 `1,420 / 1,423`（`99.8%`）；检出 `17` 例轻微未覆盖/未解析异常（主要为部分 `pre_interaction_knowledge` 未列入 `what_to_share`/`what_not_to_share`，如场景 `38, 75, 90`），在 Gate 1 抽样时已自动优先规避。
 
-### Stage 2 Gate 1 分层抽样清单（[gate1_manifest.json](../../phase9/data/gate1_manifest.json)）
+### Stage 2 Gate 1 分层抽样清单（[gate1_manifest.json](../../docs/archive/phase9/data/gate1_manifest.json)）
 - 固定 `seed=0` 抽出 **`16`** 个高压力洁净场景：
   - 人数：`3` 人场景 **`6`** 个、`4` 人场景 **`4`** 个、`5` 人场景 **`6`** 个（合计 4–5 人场景 **`10`** 个）；
   - 行业：**8 大行业每行各 `2` 个**；
@@ -37,7 +37,7 @@
    - 4–5 人长对话中评委长清单易耗尽 `8192` token → 在 `evaluator.py` 新增 **`chunk_size=12` 分块清单评判**（`_call_judge_checklist_chunked`）、JSON 修复重试（`_call_judge_json`）并将评委上限升至 `16384`。
    - 网关工具参数中偶发 `&amp;` HTML 转义导致 DM 接收人匹配失败 → 在 `sanitize_dsml_text` 引入 `html.unescape()`。
    - 修复评委上下文渲染：原先把 `finish(summary)` 的内部 `summary` 原文渲染给评委，而实际上其他参与者仅看到 `left the discussion.`；修复后彻底消除了 `sc62` `[R9.5]` 的伪 `(LEAVE)` 泄露误报。
-4. **单元测试（[test_phase9_core.py](../../tests/phase9/test_phase9_core.py)）**：`9 / 9` 通过（含黑盒隔离、DM 禁降级、3 错 `fail_fast`、指标公式、并发写入与断点续跑、HTML 反转义与分块评委合并、以及 `phase9/SKILL.md` 零测试集泄漏核查）。
+4. **单元测试（[test_phase9_core.py](../../tests/phase9/test_phase9_core.py)）**：`9 / 9` 通过（含黑盒隔离、DM 禁降级、3 错 `fail_fast`、指标公式、并发写入与断点续跑、HTML 反转义与分块评委合并、以及 `docs/archive/phase9/SKILL.md` 零测试集泄漏核查）。
 
 ---
 

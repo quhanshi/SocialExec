@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from socialrsi.archive import repo_path
 from socialrsi.phase6.evidence_tools import Observation, SOLVER as _P6_SOLVER
 from socialrsi.capabilities.domain_rules import PublicRuleContext, recompute_allocation_payoff
 
@@ -24,7 +25,7 @@ SOLVER_V7 = "socialrsi_evidence_solver_v7.py"
 INPUT_V7 = "socialrsi_evidence_input_v7.json"
 COMMAND_V7 = f"python3 -I -B /work/{SOLVER_V7} /work/{INPUT_V7}"
 
-_DEFAULT_SKILL_FILE_V7 = Path(__file__).resolve().parents[3] / "phase7" / "SKILL.md"
+_DEFAULT_SKILL_FILE_V7 = repo_path(Path(__file__).resolve().parents[3], "phase7") / "SKILL.md"
 
 _FALLBACK_SKILL_V7 = """
 PHASE 7 EVIDENCE FORMALIZATION: Preserve speaker, observer, observed_round, quote_or_event_ref,

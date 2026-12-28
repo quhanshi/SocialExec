@@ -5,7 +5,7 @@
 - **Protocol Version**: `interactive_v2`
 - **Status**: `runnable`
 - **Entrypoint**: `python -m socialrsi preview --experiment preliminary/interactive`
-- **Legacy Entrypoint**: `phase2/scripts/ (see phase2/SUMMARY.md)`
+- **Legacy Entrypoint**: `docs/archive/phase2/scripts/ (see docs/archive/phase2/SUMMARY.md)`
 
 ## Summary
 
@@ -17,14 +17,14 @@ Multi-turn Poker and Negotiation episode traces measuring explicit plan vs. exec
 
 ## Legacy Paths
 
-- `phase2/`
+- `docs/archive/phase2/`
 - `src/socialrsi/phase2/`
 
 ## Run IDs / Data Locations
 
-- `phase2/results/`
+- `docs/archive/phase2/results/`
 
 ## Historical Reports
 
-- [SUMMARY.md](../../../phase2/SUMMARY.md)
+- [SUMMARY.md](../../../docs/archive/phase2/SUMMARY.md)
 - [phase1-4.md](../../../docs/archive/phase1-4.md)

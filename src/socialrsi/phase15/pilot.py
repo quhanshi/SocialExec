@@ -14,6 +14,7 @@ from pathlib import Path
 import sys
 import time
 
+from socialrsi.archive import repo_path
 from socialrsi.phase14.config import FROZEN_BUDGET
 from socialrsi.phase15.pilot_native import CURRENT, NativePilotTurn, load_native_episode, pilot_bindings
 from socialrsi.phase15.replay import DEFAULT_RESERVE_USD, MAX_ATTEMPTS, historical_cost, summarize
@@ -23,7 +24,7 @@ from socialrsi.phase15.sources import HistoricalSources, OFFICIAL_MANIFEST, ROOT
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 
 
-PREFLIGHT = Path("phase15/verification/pilot_primary_preflight.json")
+PREFLIGHT = Path("docs/archive/phase15/verification/pilot_primary_preflight.json")
 CASES = {
     "n_jersey_teams": ("information", "manipulation", "general_collab"),
     "x_sensor_placement": ("information", "manipulation", "general_collab"),
@@ -77,7 +78,7 @@ def pilot_plan(root: Path) -> dict:
         rec = {**rec, **{key: value for key, value in overrides.items() if key != "environment_seats"}}
         seats = build_seats(ep, rec, version, FROZEN_BUDGET.default_model, ["p14-partner"] * len(ep["seats"]))
         skill_meta = archived.runs["p14_r3"]["skills"][family]
-        skill_text = (root / skill_meta["path"]).read_text(encoding="utf-8").strip()
+        skill_text = (repo_path(root, skill_meta["path"])).read_text(encoding="utf-8").strip()
         if hashlib.sha256(skill_text.encode("utf-8")).hexdigest() != skill_meta["sha256"]:
             raise SourceMismatch(f"Phase 14 pilot SKILL fingerprint mismatch for {name}")
         scenarios[name] = {
@@ -137,12 +138,12 @@ def verified_gate(root: Path, replay_dir: Path, limit: float | None) -> dict:
 
 def _episode(task, plan, root, output, episode, loop, runner):
     spec = plan["scenarios"][task["scenario"]]
-    skill = (root / spec["skill_path"]).read_text(encoding="utf-8").strip()
+    skill = (repo_path(root, spec["skill_path"])).read_text(encoding="utf-8").strip()
     context = NativePilotTurn(task, loop, runner, spec["seat_names"], skill)
     token = CURRENT.set(context)
     try:
         transcript = episode.run_episode(
-            root / spec["source"], task["version"], plan["model"],
+            repo_path(root, spec["source"]), task["version"], plan["model"],
             ["p14-partner"] * len(spec["seat_names"]), seed=task["seed"],
         )
     finally:
@@ -265,8 +266,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-concurrency", type=int, default=32)
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    output = args.output or root / "phase15/runs/conditional_pilot_v1"
-    replay = args.replay or root / "phase15/runs/fixed_replay_v1"
+    output = args.output or repo_path(root, "phase15/runs/conditional_pilot_v1")
+    replay = args.replay or repo_path(root, "phase15/runs/fixed_replay_v1")
     try:
         if args.mode == "summary":
             result = aggregate_pilot(output)

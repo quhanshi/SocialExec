@@ -9,7 +9,7 @@
   - `adapters/models/` & `adapters/benchmarks/`：模型角色与响应清洗（DSML）、静态基准、交互基准协议 `InteractiveBenchmarkAdapter`（含 `interactive/` 扑克与谈判适配器及 `ci/` 官方 harness 适配层）
   - `capabilities/`：可复用的来源账本、约束求解器、草稿一致性检查、反事实推演、跨轮自动记忆（`auto_memory`）与领域规则（`domain_rules`）
   - `agents/` & `analysis/`：声明式工具注册表 `ToolRegistry`/`RegisteredTool`、统一私有聊天循环 `run_private_chat_turn`（支持受控同模型子调用）、Stirrup 驱动、模拟工具演示（`simulation_tools.py`）、纯离线只读结果读取（支持 `run_dir` 可迁移锚点与默认严格跨批次核验）
-  - `resources/`：版本化内容指纹资产（`skills/universal_v1.md`、`roles/ci_default_v1.json`、`docker/ci_sandbox_v1/Dockerfile`），活跃实验不再硬编码读取 `phase10/`/`phase14/`/`phase17/` 路径
+  - `resources/`：版本化内容指纹资产（`skills/universal_v1.md`、`roles/ci_default_v1.json`、`docker/ci_sandbox_v1/Dockerfile`），活跃实验不再硬编码读取 `docs/archive/phase10/`/`docs/archive/phase14/`/`docs/archive/phase17/` 路径
   - `experiments/` 与统一 CLI（`python -m socialrsi`）：覆盖 `list`、`info`、`preview`、`run`、`summary`、`smoke`、`status`、`usage`、`pause`、`balance`、`task`、`reprice`
 
 ## 续跑与严格预算

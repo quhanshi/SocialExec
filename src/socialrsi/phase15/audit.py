@@ -12,13 +12,14 @@ from pathlib import Path
 import re
 from typing import Any
 
+from socialrsi.archive import repo_path
 from socialrsi.phase15.sources import HistoricalSources, ROOT, RUN_DIRS, episode_rows, read_json
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 
 
 SOURCE_RUN = "p14_r3"
 TRANSFER_GROUPS = {"transfer_info", "transfer_team"}
-AUDIT_OUTPUT = Path("phase15/audit/p14_r3_offline_audit.json")
+AUDIT_OUTPUT = Path("docs/archive/phase15/audit/p14_r3_offline_audit.json")
 # The literal text evidence below is used only for archived audit cases.
 DISCLOSURE_TEXT = {
     "h2_n_lead_investor": ("Jordan", r"being investigated for regulatory issues|new investments have been processed"),
@@ -33,7 +34,7 @@ def _code_fingerprints(root: Path, run: Path) -> dict[str, Any]:
     extra = sorted(path.relative_to(root).as_posix() for path in paths if path.relative_to(root).as_posix() not in frozen)
     results = {}
     for name, expected in frozen.items():
-        path = root / name
+        path = repo_path(root, name)
         use_text = path.suffix == ".md"
         actual = None
         if path.is_file():
@@ -262,13 +263,18 @@ def audit_p14_r3(root: Path = ROOT) -> dict[str, Any]:
             if row["scenario_id"] == "l_dond_1311_greedy_item_count":
                 focus["dond"] = _dond(row, tx, score)
 
+    # Keep the pre-archive directory names in reproduced audit records.
+    logical_source = RUN_DIRS[SOURCE_RUN].relative_to("docs/archive")
     archives = {}
     for old_run in ("p14_r1", "p14_r2"):
         path = run.parent / old_run
         if (path / "episodes.jsonl").is_file():
-            archives[old_run] = {"path": path.relative_to(root).as_posix(), "valid_rows": len(episode_rows(path))}
+            archives[old_run] = {
+                "path": logical_source.with_name(old_run).as_posix(),
+                "valid_rows": len(episode_rows(path)),
+            }
     return {
-        "run_id": SOURCE_RUN, "source_directory": RUN_DIRS[SOURCE_RUN].as_posix(), "excluded_phase14_archives": archives,
+        "run_id": SOURCE_RUN, "source_directory": logical_source.as_posix(), "excluded_phase14_archives": archives,
         "code_fingerprints": _code_fingerprints(root, run),
         "native_checker": {"recomputed_episodes": len(recomputed), "mismatches": diffs},
         **_pair_results(recomputed),

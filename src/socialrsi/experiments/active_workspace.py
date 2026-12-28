@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
+from socialrsi.archive import repo_path
 from socialrsi.agents.active_workspace import CHAT_INTERFACE, ActiveTurn
 from socialrsi.experiments import external_baselines as base
 from socialrsi.runtime.scheduler import AdaptivePoolScheduler
@@ -101,10 +102,10 @@ class Study:
         }
 
     def check(self):
-        frozen = base.preview(self.tasks, fixed_openings=True, opening_source_root=ROOT / "phase17/runs",
+        frozen = base.preview(self.tasks, fixed_openings=True, opening_source_root=repo_path(ROOT, "phase17/runs"),
                               chat_budget_policy=CHAT_POLICY)
         self.freeze(frozen, self.tasks, self.folder)
-        return base.check_openings_offline(self.tasks, opening_source_root=ROOT / "phase17/runs",
+        return base.check_openings_offline(self.tasks, opening_source_root=repo_path(ROOT, "phase17/runs"),
                                            chat_budget_policy=CHAT_POLICY, study=self)
 
     def validated(self, pilot=False):
@@ -432,7 +433,7 @@ def dispatch(args):
             raise ValueError("Invalid concurrency limits")
         result = base.execute(study.tasks, run_id=study.design["id"], runs_root=RUNS,
                               chat_budget_policy=CHAT_POLICY,
-                              fixed_openings=True, opening_source_root=ROOT / "phase17/runs",
+                              fixed_openings=True, opening_source_root=repo_path(ROOT, "phase17/runs"),
                               max_balance_drop=args.max_balance_drop, concurrency=args.concurrency,
                               max_concurrency=args.max_concurrency, docker_concurrency=args.docker_concurrency,
                               max_tokens=args.max_tokens, show_progress=not args.no_progress, study=study)

@@ -12,7 +12,7 @@ import pytest
 
 def _load_evo_module():
     root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location("run_evolution", root / "phase3" / "scripts" / "run_evolution.py")
+    spec = importlib.util.spec_from_file_location("run_evolution", root / "docs/archive/phase3" / "scripts" / "run_evolution.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -26,7 +26,7 @@ def _docker_ready() -> bool:
 
 def test_compare_against_policy_adopt_and_rollback() -> None:
     root, mod = _load_evo_module()
-    policy = json.loads((root / "phase3" / "configs" / "adoption_policy.json").read_text(encoding="utf-8"))
+    policy = json.loads((root / "docs/archive/phase3" / "configs" / "adoption_policy.json").read_text(encoding="utf-8"))
 
     g1 = {
         "val_manipulation": {"n": 6, "pass_count": 2, "pass_rate": 0.3333, "mean_joint_ratio": 0.85, "gave_in": 3},

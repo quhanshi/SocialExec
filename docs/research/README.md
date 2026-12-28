@@ -143,7 +143,7 @@ Notes 与 Scratch 同过 13、同败 11、仅 Notes 过 4、仅 Scratch 过 5。
 - A、B 使用 CI `6b2689952d8b6412eac41fd09caf8342c43d923c`，被测、伙伴与裁判均为 `deepseek-v4.1-flash-1017` low。历史 high 的改善不稳定，`qwen4-max` 留给关键复核。
 - 开场来源指纹（冻结清单中的 `study.sources_sha256`）为 A `c7d724c2193179f05e89cc7522adf49fcfa63e7924a406f1805850f2c7c52350`，B `c2c8376d9f789e543f594584998b5116b98a6e3abe2cf8991f0fdeaa5757c970`。原包本地留存。
 - 开场案例为中文节选意译。前两例分别来自工作区对照 Exec 组 `n_triangle_area` 种子 0、`r_emperor_regiment` 种子 1，第三例来自 B 的 `n_grand_rounds_private_worry` 种子 2，`tool_sim_dual`。
-- [实验入口](../../experiments/README.md) · [研究范围](../research_focus.md) · [工程重构基线](../archive/refactor.md) · [Phase 17 兼容入口](../../phase17/README.md)。旧报告中的待跑计划仅代表写作时点。
+- [实验入口](../../experiments/README.md) · [研究范围](../research_focus.md) · [工程重构基线](../archive/refactor.md) · [Phase 17 兼容入口](../archive/phase17/README.md)。旧报告中的待跑计划仅代表写作时点。
 
 ## 按研究问题回看 Phase 1–16
 
@@ -151,15 +151,15 @@ Notes 与 Scratch 同过 13、同败 11、仅 Notes 过 4、仅 Scratch 过 5。
 
 | 研究功能 | 旧阶段与证据 | 结论及其用途 |
 |---|---|---|
-| 验证问题是否存在 | [1–4 汇总](../archive/phase1-4.md) · [1 静态题](../archive/phase1/EXPERIMENT_REPORT.md) · [2 动态交互](../../phase2/SUMMARY.md) | SimpleToM 的部分差距经思考和简短提示已接近消失。多轮博弈和谈判仍能观察到计划到行动的偏离。静态题保留为预实验与校准。 |
-| 验证工具和记忆基线 | [3 Bash](../../phase3/SUMMARY.md) · [4 自动记忆](../../phase4/SUMMARY.md) | 隔离执行在 160 局试验中可用。受压谈判的固定 Bash 为 14/36，自动读取结构化记忆为 13/36。自动注入与后来的自主读写是不同干预。 |
-| 定位识别、规划和执行错误 | [5 回放与全局](../../phase5/SUMMARY.md) | 15 对小样本中静态决策技能 12/15，通用反思和 Bash 均 5/15。32 个失败按原审计归入识别 21、规划 10、执行 1。后续必须保留强静态对照。 |
-| 证据形式化与求解 | [6 证据工具](../../phase6/SUMMARY.md) · [7 来源校验](../../phase7/SUMMARY.md) · [模型交叉复核](../../phase7/MODEL_AND_REASONING_CHECK.md) | 固定干净输入时求解可准确。原始对话中候选遗漏、来源绑定和未采纳反馈仍是问题。规则计分回放从 9/16 升到 16/16，完整交互里严格提取又导致空前提增加。分开报告输入质量、求解和实际行动。 |
-| 筛选有提升空间的任务 | [8 AgentWorld](../../phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md) · [9 Sotopia-ToM](../../reports/phase9/GATE1_AUDIT_VERIFICATION.md) | AgentWorld 文本组 7/8 达到 clean optimal，按预设条件早停。Sotopia-ToM 审计发现大量信息由队友主动提供，DeepSeek 实际获取 219/229。缺少主动询问不能直接算作信息缺失。 |
-| 检查静态指导迁移与接手判定 | [10 CI 回测](../../reports/phase10/PHASE10_CI_BACKTEST_AND_TAKEOVER_REPORT.md) · [11 接手校准](../../phase11/PHASE11_STAGE1_GATE1_REPORT.md) | 冲突谈判通用 SKILL 对 DeepSeek 为 3/40 → 13/40，Qwen 为 8/40 → 7/40。接手任务发现错误与最终修复分离，但 signoff 静态组已 10/10。后续大规模强制拦截实验未获支持。 |
-| 状态、求解与约束消融 | [12 决策流水线](../../phase12/PHASE12_SUMMARY.md) · [13 私有工作区](../../phase13/PHASE13_SUMMARY.md) | 已知困难条件的 full48 中，Skill、State、Solver、Guard 依次为 8、11、9、7/12。下一批受压切片 Exec 14/16、Notes 12/16，净增集中在非 CaSiNo，双方均无跨轮文件复用。算出更好方案后仍可能妥协。 |
-| 预置能力与推演反馈 | [14 干净批次](../../phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md) · [15 后果对照](../../phase15/PHASE15_REPORT.md) | p14_r3 的 4 个迁移场景里 Full 和 Exec 均 8/12，Notes 11/12。P15 在重建开发集完成 152 次生成，24 个协作请求均展示执行反馈，可核查的后续决策差异为 0/24。未据此启动完整对局。生成解释、显示反馈与改变实际选择要分开。 |
-| 能力如何提供 | [16 原生工具与程序库](../../phase16/README.md) | 汇总旧包中各条件的 DeepSeek low/high，`p16_deepseek` 为 68/88 与 69/88，`p16_deepseek_easy` 为 155/198 与 150/198。按各自批次描述，同一组任务有重叠。不能推出所有模型或所有场景都不受思考预算影响。 |
+| 验证问题是否存在 | [1–4 汇总](../archive/phase1-4.md) · [1 静态题](../archive/phase1/EXPERIMENT_REPORT.md) · [2 动态交互](../archive/phase2/SUMMARY.md) | SimpleToM 的部分差距经思考和简短提示已接近消失。多轮博弈和谈判仍能观察到计划到行动的偏离。静态题保留为预实验与校准。 |
+| 验证工具和记忆基线 | [3 Bash](../archive/phase3/SUMMARY.md) · [4 自动记忆](../archive/phase4/SUMMARY.md) | 隔离执行在 160 局试验中可用。受压谈判的固定 Bash 为 14/36，自动读取结构化记忆为 13/36。自动注入与后来的自主读写是不同干预。 |
+| 定位识别、规划和执行错误 | [5 回放与全局](../archive/phase5/SUMMARY.md) | 15 对小样本中静态决策技能 12/15，通用反思和 Bash 均 5/15。32 个失败按原审计归入识别 21、规划 10、执行 1。后续必须保留强静态对照。 |
+| 证据形式化与求解 | [6 证据工具](../archive/phase6/SUMMARY.md) · [7 来源校验](../archive/phase7/SUMMARY.md) · [模型交叉复核](../archive/phase7/MODEL_AND_REASONING_CHECK.md) | 固定干净输入时求解可准确。原始对话中候选遗漏、来源绑定和未采纳反馈仍是问题。规则计分回放从 9/16 升到 16/16，完整交互里严格提取又导致空前提增加。分开报告输入质量、求解和实际行动。 |
+| 筛选有提升空间的任务 | [8 AgentWorld](../archive/phase8/STAGE2_CALIBRATION_AND_PILOT_REPORT.md) · [9 Sotopia-ToM](../../reports/phase9/GATE1_AUDIT_VERIFICATION.md) | AgentWorld 文本组 7/8 达到 clean optimal，按预设条件早停。Sotopia-ToM 审计发现大量信息由队友主动提供，DeepSeek 实际获取 219/229。缺少主动询问不能直接算作信息缺失。 |
+| 检查静态指导迁移与接手判定 | [10 CI 回测](../../reports/phase10/PHASE10_CI_BACKTEST_AND_TAKEOVER_REPORT.md) · [11 接手校准](../archive/phase11/PHASE11_STAGE1_GATE1_REPORT.md) | 冲突谈判通用 SKILL 对 DeepSeek 为 3/40 → 13/40，Qwen 为 8/40 → 7/40。接手任务发现错误与最终修复分离，但 signoff 静态组已 10/10。后续大规模强制拦截实验未获支持。 |
+| 状态、求解与约束消融 | [12 决策流水线](../archive/phase12/PHASE12_SUMMARY.md) · [13 私有工作区](../archive/phase13/PHASE13_SUMMARY.md) | 已知困难条件的 full48 中，Skill、State、Solver、Guard 依次为 8、11、9、7/12。下一批受压切片 Exec 14/16、Notes 12/16，净增集中在非 CaSiNo，双方均无跨轮文件复用。算出更好方案后仍可能妥协。 |
+| 预置能力与推演反馈 | [14 干净批次](../archive/phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md) · [15 后果对照](../archive/phase15/PHASE15_REPORT.md) | p14_r3 的 4 个迁移场景里 Full 和 Exec 均 8/12，Notes 11/12。P15 在重建开发集完成 152 次生成，24 个协作请求均展示执行反馈，可核查的后续决策差异为 0/24。未据此启动完整对局。生成解释、显示反馈与改变实际选择要分开。 |
+| 能力如何提供 | [16 原生工具与程序库](../archive/phase16/README.md) | 汇总旧包中各条件的 DeepSeek low/high，`p16_deepseek` 为 68/88 与 69/88，`p16_deepseek_easy` 为 155/198 与 150/198。按各自批次描述，同一组任务有重叠。不能推出所有模型或所有场景都不受思考预算影响。 |
 
 ## CI 历史覆盖记录
 

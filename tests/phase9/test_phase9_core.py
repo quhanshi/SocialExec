@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-SCRIPTS_DIR = ROOT_DIR / "phase9" / "scripts"
+SCRIPTS_DIR = ROOT_DIR / "docs/archive/phase9" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 

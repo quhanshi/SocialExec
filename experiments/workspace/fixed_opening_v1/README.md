@@ -4,13 +4,13 @@
 
 ## 运行
 
-在仓库根目录执行。固定 CI 版本和历史开场，新运行使用 Flash 1214。默认从 `phase17/runs` 读取 `p17_next408_v1` 的种子 0 和 `p17_social60_s12_v1` 的种子 1、2。两批需要保留清单、结果和 Base 官方轨迹。若两批放在其他位置，传入 `--source-root` 指定其共同父目录。此批仅含聊天任务，没有 Python 执行权限，无需 Docker。
+在仓库根目录执行。固定 CI 版本和历史开场，新运行使用 Flash 1214。默认从 `docs/archive/phase17/runs` 读取 `p17_next408_v1` 的种子 0 和 `p17_social60_s12_v1` 的种子 1、2。两批需要保留清单、结果和 Base 官方轨迹。若两批放在其他位置，传入 `--source-root` 指定其共同父目录。此批仅含聊天任务，没有 Python 执行权限，无需 Docker。
 
 ```powershell
 uv run --no-sync python -X utf8 -m socialrsi fixed-opening run --max-balance-drop 10
 ```
 
-运行前会自动在独立进程逐条校验开场，共 132 条，校验期间禁止模型请求。默认并发 16，最高 24。余额下降达到 10 个账户单位后停止接纳新请求，并发中的请求和延迟扣款可能使最终降幅更高。中断后以同一命令续跑。完整结果写入 `phase17/runs/opening_a132_v1_1214`，汇总文件为 `fixed_opening_summary.json`。可通过 `--runs-root` 修改输出父目录。
+运行前会自动在独立进程逐条校验开场，共 132 条，校验期间禁止模型请求。默认并发 16，最高 24。余额下降达到 10 个账户单位后停止接纳新请求，并发中的请求和延迟扣款可能使最终降幅更高。中断后以同一命令续跑。完整结果写入 `docs/archive/phase17/runs/opening_a132_v1_1214`，汇总文件为 `fixed_opening_summary.json`。可通过 `--runs-root` 修改输出父目录。
 
 以下命令仅离线读取。历史诊断额外需要 Skill 和 Notes 的官方轨迹。
 

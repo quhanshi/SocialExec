@@ -13,7 +13,7 @@ from socialrsi.phase15.replay_render import visible
 from socialrsi.phase15.replay_runtime import fingerprint, save_json
 from socialrsi.phase15.sources import HistoricalSources, ROOT, SourceMismatch, read_json
 
-AUDIT = Path("phase15/audit/coordination_check")
+AUDIT = Path("docs/archive/phase15/audit/coordination_check")
 ARCHIVED_ID = "coord_failover_s2_r2"
 PUBLIC_TEST_PREFIX = "Confirm that "
 

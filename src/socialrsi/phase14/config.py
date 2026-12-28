@@ -7,9 +7,11 @@ import hashlib
 from pathlib import Path
 from typing import Literal
 
+from socialrsi.archive import repo_path
+
 ROOT_DIR = Path(__file__).resolve().parents[3]
-SKILL_NEGOTIATION_PATH = ROOT_DIR / "phase12" / "SKILL_P12.md"
-SKILL_COLLAB_PATH = ROOT_DIR / "phase10" / "SKILL_UNIVERSAL.md"
+SKILL_NEGOTIATION_PATH = repo_path(ROOT_DIR, "phase12") / "SKILL_P12.md"
+SKILL_COLLAB_PATH = repo_path(ROOT_DIR, "phase10") / "SKILL_UNIVERSAL.md"
 
 Phase14Arm = Literal["B_notes", "D_exec", "E_tools", "F_full"]
 ALL_PHASE14_ARMS: tuple[Phase14Arm, ...] = (
@@ -145,7 +147,7 @@ DEFAULT_REASONING_EFFORT = FROZEN_BUDGET.default_reasoning_effort
 def load_skill_for_family(family: SkillFamily) -> tuple[str, str, str]:
     """Return `(rel_path, text, sha256_hex)` for the verbatim frozen SKILL of the scenario family."""
     p = SKILL_NEGOTIATION_PATH if family == "negotiation" else SKILL_COLLAB_PATH
-    rel = str(p.relative_to(ROOT_DIR)).replace("\\", "/")
+    rel = p.relative_to(ROOT_DIR).as_posix().removeprefix("docs/archive/")
     text = p.read_text(encoding="utf-8").strip()
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return rel, text, sha

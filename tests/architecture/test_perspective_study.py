@@ -197,11 +197,11 @@ def test_opening_extract_supports_leading_public_event_and_excludes_event_target
 
 
 @pytest.mark.skipif(
-    not all((ROOT / "phase17/runs" / r).is_dir() for r in study_b.SOURCES),
+    not all((ROOT / "docs/archive/phase17/runs" / r).is_dir() for r in study_b.SOURCES),
     reason="Local frozen Phase 17 runs not present",
 )
 def test_study_b_build_matches_frozen_60_openings_digest_and_counts() -> None:
-    tasks, study = study_b.build(ROOT, ROOT / "phase17/runs")
+    tasks, study = study_b.build(ROOT, ROOT / "docs/archive/phase17/runs")
     assert len(tasks) == 240
     assert len({t.record_key for t in tasks}) == 240
     assert len({t.scenario for t in tasks}) == 20

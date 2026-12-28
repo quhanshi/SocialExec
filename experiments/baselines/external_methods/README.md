@@ -32,7 +32,7 @@ uv run --no-sync python -X utf8 -m socialrsi baselines check-openings --stage so
 
 ### 2. Small pilot run (3 chat scenarios × 1 seed × 8 arms = 24 episodes)
 
-Run from the repo root in PowerShell. Use the same arguments for preflight and execution. The replay loader needs both original Base batches in `phase17/runs` (`p17_next408_v1` and `p17_social60_s12_v1`), or their parent directory via `--opening-source-root`. The offline check should verify 24 branches from three openings. Check that the Docker smoke result is `pass` before running the paid pilot.
+Run from the repo root in PowerShell. Use the same arguments for preflight and execution. The replay loader needs both original Base batches in `docs/archive/phase17/runs` (`p17_next408_v1` and `p17_social60_s12_v1`), or their parent directory via `--opening-source-root`. The offline check should verify 24 branches from three openings. Check that the Docker smoke result is `pass` before running the paid pilot.
 
 ```powershell
 $pilot = @(

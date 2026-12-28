@@ -5,7 +5,7 @@
 - **Protocol Version**: `ci_dual_workspace_v17`
 - **Status**: `runnable`
 - **Entrypoint**: `python -m socialrsi preview --stage social60 --arms base skill notes exec --seeds 1 2`
-- **Legacy Entrypoint**: `python phase17/scripts/run_phase17.py preview --stage social60 --arms base skill notes exec --seeds 1 2`
+- **Legacy Entrypoint**: `python docs/archive/phase17/scripts/run_phase17.py preview --stage social60 --arms base skill notes exec --seeds 1 2`
 
 ## Summary
 
@@ -17,9 +17,9 @@ Frozen 1,266 valid episode records across 4 batches (228 initiative, 150 whistle
 
 ## Legacy Paths
 
-- `phase17/`
+- `docs/archive/phase17/`
 - `src/socialrsi/phase17/`
-- `phase17/scripts/run_phase17.py`
+- `docs/archive/phase17/scripts/run_phase17.py`
 
 ## Run IDs / Data Locations
 
@@ -35,4 +35,4 @@ Frozen 1,266 valid episode records across 4 batches (228 initiative, 150 whistle
 - [behavior.md](../../../docs/research/behavior.md)
 - [social60.csv](../../../docs/research/social60.csv)
 - [ablations.csv](../../../docs/research/ablations.csv)
-- [Phase 17 run instructions](../../../phase17/README.md)
+- [Phase 17 run instructions](../../../docs/archive/phase17/README.md)

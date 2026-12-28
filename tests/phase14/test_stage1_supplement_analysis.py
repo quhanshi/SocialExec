@@ -3,12 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from phase14.scripts import analyze_stage1_supplement as report
+from docs.archive.phase14.scripts import analyze_stage1_supplement as report
 
 
 @pytest.fixture
 def historical():
-    path = report.ROOT / "phase14" / "runs" / report.HISTORICAL_RUN
+    path = report.ROOT / "docs/archive/phase14" / "runs" / report.HISTORICAL_RUN
     manifest = report._read_json(path / "frozen_manifest.json")
     episodes = report._read_jsonl(path / "episodes.jsonl")
     usage = report._read_jsonl(path / "ci_usage.jsonl")
@@ -17,7 +17,7 @@ def historical():
 
 def test_five_arm_summary_uses_exact_pairs_and_distinguishes_review_paths(monkeypatch, historical):
     manifest, episodes, historical_usage = historical
-    supplement_manifest_path = report.ROOT / "phase14" / "data" / "stage1_text22.json"
+    supplement_manifest_path = report.ROOT / "docs/archive/phase14" / "data" / "stage1_text22.json"
     supplement = report._read_json(supplement_manifest_path)
     historical_index = report._index_episodes(
         episodes, report.HISTORICAL_RUN, manifest,
@@ -38,7 +38,9 @@ def test_five_arm_summary_uses_exact_pairs_and_distinguishes_review_paths(monkey
         new["stage_group"] = "stage1_text22"
         new["checker_sha256"] = checkers[row["condition_id"]]["sha256"]
         new["transcript_path"] = row["transcript_path"].replace("/p14_r3/", f"/{report.SUPPLEMENT_RUN}/")
-        transcript_sources[report.ROOT / new["transcript_path"]] = report.ROOT / row["transcript_path"]
+        transcript_sources[report.repo_path(report.ROOT, new["transcript_path"])] = report.repo_path(
+            report.ROOT, row["transcript_path"]
+        )
         for turn in new["turns_trace"]:
             turn.update(text_review_calls=1, text_review_prompt_tokens=12, text_review_completion_tokens=7,
                         text_review_reasoning_tokens=5)

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from socialrsi.archive import repo_path
 from socialrsi.adapters.benchmarks.ci.gateway import configure_ci_env
 from socialrsi.adapters.benchmarks.ci.loader import ensure_ci_on_path
 from socialrsi.adapters.benchmarks.ci.scoring import classify_ci_outcome, extract_joint_score
@@ -21,7 +22,7 @@ from socialrsi.adapters.models.sanitization import sanitize_ci_response, sanitiz
 from socialrsi.env import ModelCredentials, load_credentials
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
-SKILL_UNIVERSAL_PATH = ROOT_DIR / "phase10" / "SKILL_UNIVERSAL.md"
+SKILL_UNIVERSAL_PATH = repo_path(ROOT_DIR, "phase10") / "SKILL_UNIVERSAL.md"
 
 _ADDENDUM_VAR: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "phase10_evaluated_addendum", default=None
@@ -247,7 +248,7 @@ def run_single_ci_task(
     addendum = skill_text if task.arm == "G0_universal_skill" else None
     ep_out_dir = transcripts_root / task.arm / task.scenario_id
     ep_out_dir.mkdir(parents=True, exist_ok=True)
-    scenario_dir = root_dir / task.scenario_rel_path
+    scenario_dir = repo_path(root_dir, task.scenario_rel_path)
 
     tok_add = _ADDENDUM_VAR.set(addendum)
     tok_py = sb_mod.PYTEST_RUNNER.set(win_pytest_runner)

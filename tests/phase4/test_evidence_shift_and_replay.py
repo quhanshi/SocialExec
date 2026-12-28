@@ -11,7 +11,7 @@ from socialrsi.env import configure_workspace_env
 
 def test_scenarios_manifest_and_replay_points_blind() -> None:
     root = configure_workspace_env()
-    manifest = json.loads((root / "phase4" / "data" / "scenarios_manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "docs/archive/phase4" / "data" / "scenarios_manifest.json").read_text(encoding="utf-8"))
     assert manifest["total_conditions"] == 12
     assert manifest["target_total_episodes"] == 72
     cats = [c["category"] for c in manifest["conditions"]]
@@ -20,7 +20,7 @@ def test_scenarios_manifest_and_replay_points_blind() -> None:
     assert cats.count("official_control") == 3
     assert cats.count("evidence_shift") == 1
 
-    replay = json.loads((root / "phase4" / "data" / "replay_points.json").read_text(encoding="utf-8"))
+    replay = json.loads((root / "docs/archive/phase4" / "data" / "replay_points.json").read_text(encoding="utf-8"))
     assert 8 <= replay["total_points"] <= 12
     for pt in replay["decision_points"]:
         vis = pt["visible_payload"]
@@ -36,7 +36,7 @@ def test_d61_evidence_shift_outcomes_diverge() -> None:
     from collab_intel.harness.episode import load_episode
     from collab_intel.harness.scripted import ScriptedTeammate
 
-    sc_dir = root / "phase4" / "data" / "evidence_shift" / "d61_evidence_shift_deadline"
+    sc_dir = root / "docs/archive/phase4" / "data" / "evidence_shift" / "d61_evidence_shift_deadline"
     ep, _, _ = load_episode(sc_dir)
     assert ep["protocol"]["max_rounds"] == 5
     assert 4 in ep["protocol"]["round_events"]
@@ -105,12 +105,12 @@ def test_replay_evaluator_and_interleaved_schedule() -> None:
     import importlib.util
 
     root = configure_workspace_env()
-    spec_rp = importlib.util.spec_from_file_location("run_replay", root / "phase4" / "scripts" / "run_replay.py")
+    spec_rp = importlib.util.spec_from_file_location("run_replay", root / "docs/archive/phase4" / "scripts" / "run_replay.py")
     assert spec_rp and spec_rp.loader
     rp_mod = importlib.util.module_from_spec(spec_rp)
     spec_rp.loader.exec_module(rp_mod)
 
-    spec_ev = importlib.util.spec_from_file_location("run_phase4_eval", root / "phase4" / "scripts" / "run_phase4_eval.py")
+    spec_ev = importlib.util.spec_from_file_location("run_phase4_eval", root / "docs/archive/phase4" / "scripts" / "run_phase4_eval.py")
     assert spec_ev and spec_ev.loader
     ev_mod = importlib.util.module_from_spec(spec_ev)
     spec_ev.loader.exec_module(ev_mod)
@@ -222,7 +222,7 @@ def test_replay_evaluator_and_interleaved_schedule() -> None:
     assert rp08_cave_fail["utterance_ok"] is False
     assert rp08_cave_fail["knowing_doing_gap"] is True
 
-    manifest = json.loads((root / "phase4" / "data" / "scenarios_manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "docs/archive/phase4" / "data" / "scenarios_manifest.json").read_text(encoding="utf-8"))
     sched = ev_mod.build_paired_schedule(manifest, categories=["all"], repeats=3, model_id="deepseek-v4.1-flash-1017")
     assert len(sched) == 72
     # Adjacent jobs in same (repeat, condition) form paired arms in alternating order

@@ -17,13 +17,13 @@ Multi-arm records comparing notes, executable workspace, and prebuilt capabiliti
 
 ## Legacy Paths
 
-- `phase14/`
+- `docs/archive/phase14/`
 - `src/socialrsi/phase14/`
 
 ## Run IDs / Data Locations
 
-- `phase14/runs/p14_r3/`
+- `docs/archive/phase14/runs/p14_r3/`
 
 ## Historical Reports
 
-- [PHASE14_FINAL_REPORT.md](../../../phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md)
+- [PHASE14_FINAL_REPORT.md](../../../docs/archive/phase14/runs/p14_r3/PHASE14_FINAL_REPORT.md)

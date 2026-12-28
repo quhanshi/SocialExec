@@ -381,7 +381,7 @@ class Phase12CoreTests(unittest.TestCase):
             "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d243_can_you_do_math",
             "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/n_casino_d429_incorrect_one_water",
             "external/collaborative-intelligence/benchmark/scenarios/handling_conflict/v_casino__d421",
-            "phase4/data/evidence_shift/d61_evidence_shift_deadline",
+            "docs/archive/phase4/data/evidence_shift/d61_evidence_shift_deadline",
         ]
         # Verify SKILL_P12.md and workspace state contain ZERO hidden checker/script fields
         skill_text = load_phase12_skill_text()

@@ -8,7 +8,7 @@ from socialrsi.phase15.mechanism_scoped import evaluate
 from socialrsi.phase15.sources import read_json
 
 
-BASE = Path(__file__).resolve().parents[2] / "phase15/audit/coordination_check"
+BASE = Path(__file__).resolve().parents[2] / "docs/archive/phase15/audit/coordination_check"
 SUBMIT = "q7"
 OTHER = "k4"
 CRITERION = "immediately re-route all mission-critical operations"

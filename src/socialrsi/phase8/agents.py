@@ -11,12 +11,13 @@ from typing import Any, Callable
 
 import requests
 
+from socialrsi.archive import repo_path
 from socialrsi.env import ModelCredentials
 from socialrsi.phase8.aw_solver import solve_crafting_state
 from socialrsi.phase8.scenarios import MotherTemplate, ScenarioSpec
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
-SHARED_SKILL_PATH = ROOT_DIR / "phase8" / "SKILL.md"
+SHARED_SKILL_PATH = repo_path(ROOT_DIR, "phase8") / "SKILL.md"
 
 GAME_ACTION_NAMES = ("craft_item", "chat", "sleep", "complete")
 

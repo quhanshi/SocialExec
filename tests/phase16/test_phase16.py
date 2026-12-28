@@ -204,7 +204,7 @@ def test_allowlisted_archive_runs_in_isolated_python(tmp_path):
 def test_cli_preview_historical_blocks_and_multiple_efforts(tmp_path):
     tasks = plan(stage="smoke16", models=("deepseek-v4.1-flash-1017", "qwen4-max"), efforts=("low", "high"))
     assert len(tasks) == len({x.record_key for x in tasks}) == 64
-    out = subprocess.run([sys.executable, str(ROOT / "phase16/scripts/run_phase16.py"),
+    out = subprocess.run([sys.executable, str(ROOT / "docs/archive/phase16/scripts/run_phase16.py"),
                           "preview", "--stage", "smoke16"], cwd=tmp_path, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout)["episodes"] == 16

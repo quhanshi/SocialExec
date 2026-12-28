@@ -12,7 +12,7 @@ from socialrsi.phase15.sources import ROOT, read_json
 
 @pytest.fixture
 def archived():
-    audit = ROOT / "phase15/audit/coordination_check"
+    audit = ROOT / "docs/archive/phase15/audit/coordination_check"
     unit = read_json(audit / "live_v1/units/coord_failover_s2_r2.json")
     prefix = next(row for row in read_json(audit / "prefixes.json")["snapshots"]
                   if row["snapshot_id"] == unit["snapshot_id"])

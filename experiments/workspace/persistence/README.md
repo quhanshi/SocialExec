@@ -17,13 +17,13 @@ Tests turn-local vs. episode-persistent private files and Docker Python executio
 
 ## Legacy Paths
 
-- `phase13/`
+- `docs/archive/phase13/`
 - `src/socialrsi/phase13/`
 
 ## Run IDs / Data Locations
 
-- `phase13/runs/`
+- `docs/archive/phase13/runs/`
 
 ## Historical Reports
 
-- [PHASE13_SUMMARY.md](../../../phase13/PHASE13_SUMMARY.md)
+- [PHASE13_SUMMARY.md](../../../docs/archive/phase13/PHASE13_SUMMARY.md)

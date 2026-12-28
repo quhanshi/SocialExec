@@ -17,13 +17,13 @@ Failure classification (recognition, planning, execution), decision-point replay
 
 ## Legacy Paths
 
-- `phase5/`
+- `docs/archive/phase5/`
 - `src/socialrsi/phase5/`
 
 ## Run IDs / Data Locations
 
-- `phase5/results/`
+- `docs/archive/phase5/results/`
 
 ## Historical Reports
 
-- [SUMMARY.md](../../../phase5/SUMMARY.md)
+- [SUMMARY.md](../../../docs/archive/phase5/SUMMARY.md)

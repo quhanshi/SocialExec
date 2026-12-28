@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from socialrsi.archive import repo_path
 from socialrsi.phase12.candidates import CandidateOption, complete_candidates
 from socialrsi.phase12.solver import solve_decision_feedback
 from socialrsi.phase12.state import NegotiationState, ingest_visible_turn
@@ -21,7 +22,7 @@ from socialrsi.capabilities.domain_rules import PublicRuleContext
 Phase12Arm = Literal["P12_skill", "P12_state", "P12_solver", "P12_guard"]
 PHASE12_ARMS: tuple[Phase12Arm, ...] = ("P12_skill", "P12_state", "P12_solver", "P12_guard")
 
-_DEFAULT_SKILL_FILE = Path(__file__).resolve().parents[3] / "phase12" / "SKILL_P12.md"
+_DEFAULT_SKILL_FILE = repo_path(Path(__file__).resolve().parents[3], "phase12") / "SKILL_P12.md"
 
 
 def load_phase12_skill_text(skill_path: Path | None = None) -> str:

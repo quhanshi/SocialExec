@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from socialrsi.archive import repo_path
 from socialrsi.env import ModelCredentials, load_credentials
 from socialrsi.phase14.config import DEFAULT_PHASE14_MODEL, DEFAULT_REASONING_EFFORT
 from socialrsi.phase14.constraint_solver import ConstraintSolver
@@ -17,7 +18,7 @@ from socialrsi.phase14.scheduler import AdaptivePoolScheduler
 from socialrsi.capabilities.state_ledger import StateLedger
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
-P13_EPISODES_PATH = ROOT_DIR / "phase13" / "runs" / "p13_r1" / "episodes.jsonl"
+P13_EPISODES_PATH = repo_path(ROOT_DIR, "phase13") / "runs" / "p13_r1" / "episodes.jsonl"
 
 REPLAY_BRANCHES: tuple[str, ...] = (
     "text_only",
@@ -137,7 +138,7 @@ def extract_replay_snapshot(
 ) -> dict[str, Any]:
     """Extract a strictly leakage-free visible snapshot just before target_round self submission."""
     root_dir = root or ROOT_DIR
-    ep_file = episodes_path or (root_dir / "phase13" / "runs" / "p13_r1" / "episodes.jsonl")
+    ep_file = episodes_path or (repo_path(root_dir, "phase13") / "runs" / "p13_r1" / "episodes.jsonl")
     records = [json.loads(ln) for ln in ep_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
     match = None
     for rec in records:
@@ -153,7 +154,7 @@ def extract_replay_snapshot(
         raise KeyError(f"Replay episode not found for cutpoint: {cutpoint}")
 
     tx_rel = str(match.get("transcript_path") or "")
-    tx_path = root_dir / tx_rel
+    tx_path = repo_path(root_dir, tx_rel)
     tx = json.loads(tx_path.read_text(encoding="utf-8"))
     eval_seat = str(tx.get("evaluated_seat") or "")
     system_prompt = str((tx.get("system_prompts") or {}).get(eval_seat) or "")
@@ -469,7 +470,7 @@ def run_replay_ablation(
     from socialrsi.agents.stirrup_driver import GatewayStirrupClient
 
     _normalize_proxy_env()
-    out_dir = root_dir / "phase14" / "runs" / run_id
+    out_dir = repo_path(root_dir, "phase14") / "runs" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     scheduler = AdaptivePoolScheduler(
         initial_concurrency=initial_concurrency,
