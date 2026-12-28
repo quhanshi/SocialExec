@@ -23,7 +23,7 @@ METHOD = "def evaluate_action(self, c, move):\n    return {}"
 class FakeProgram:
     game, after_move, version = "rhs",False,"fixed"
 
-    def __init__(self,*args):
+    def __init__(self,*args,**kwargs):
         self.visits = []
 
     def propose(self,initial,obs):
@@ -83,9 +83,12 @@ def test_controller_tool_and_next_turn(mode):
         if not i:
             return json.dumps(dict(tool="CompareActions",actions=[A,B]))
         return json.dumps(dict(move=B,auto=True))
+    options = controller.Options(comparison=mode if mode == "compare_actions" else None)
+    files = ac.extend(FILES, json.dumps(dict(method=METHOD))) if options.comparison else FILES
     with patch.object(controller,"Policy",FakeProgram):
-        agent = controller.SocialExec("rhs",FILES,{"rules.md":"public"},answer,mode=mode)
-    move,step = agent.decide(OBS,OBS["state"],program,[])
+        agent = controller.SocialExec("rhs",files,{"rules.md":"public"},answer,options=options)
+    pending = agent.decide(OBS,OBS["state"],program,[])
+    move, step = pending.move, pending.info
     assert move==B and step["auto"] and step["version_before"]==step["version"]
     assert step["requests"]==2 and step["reasons"]==["start"]
     receipt = json.loads(calls[-1][1]["content"])["operations"][0]
@@ -96,9 +99,10 @@ def test_controller_tool_and_next_turn(mode):
     else:
         assert "CompareActions" not in calls[0][0]["content"] and not program.visits
         assert receipt.get("unchanged") and receipt.get("error")
-    first = dict(step,move=move,turn=1,actual=1,feedback=[])
-    agent.settle(first)
-    move,step = agent.decide(dict(OBS,state=dict(OBS["state"],round=2)),OBS["state"],program,[first])
+    receipt = dict(move=move,turn=1,actual=1,feedback=[],visible_sha=pending.visible_sha)
+    first = agent.settle(pending,receipt)
+    pending = agent.decide(dict(OBS,state=dict(OBS["state"],round=2)),OBS["state"],program,[first])
+    move, step = pending.move, pending.info
     assert move==A and step["requests"]==0 and len(calls)==2
     agent.close()
 

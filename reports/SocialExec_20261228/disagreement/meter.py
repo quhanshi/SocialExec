@@ -27,10 +27,6 @@ class Followup(runner.StudyMeter):
         return acct
 
 
-def client(live):
-    return runner.client(live,Followup)
-
-
 if __name__=="__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("task",choices=("settle","close","recover"))

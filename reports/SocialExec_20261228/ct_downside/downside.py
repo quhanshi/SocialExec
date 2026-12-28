@@ -1,4 +1,4 @@
-"""Optional comparison for a declared failure scenario. No environment access."""
+"""Archived failure-scenario diagnostic. It has no action authority."""
 from math import isfinite, isclose
 
 

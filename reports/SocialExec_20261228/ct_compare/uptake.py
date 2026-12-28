@@ -36,10 +36,12 @@ def play(key,case,packet,files,ask):
     with native.opening(case) as (env,state):
         obs = native.prompt.observation(env,state,case["evaluated_seat"],1)
     require(sha(dump(obs))==old("program",key)["turns"][0]["visible_sha"],"observation drift")
-    agent = controller.SocialExec("ct",files,author.docs("ct"),call,mode="compare_actions")
+    agent = controller.SocialExec("ct", files, author.docs("ct"), call,
+                                  options=controller.Options(comparison="compare_actions"))
     try:
-        with Policy("ct",files) as policy:
-            move,info = agent.decide(obs,obs["state"],policy,[])
+        with Policy("ct", files, harness=agent.harness) as policy:
+            pending = agent.decide(obs, obs["state"], policy, [])
+            move, info = pending.move, pending.info
     finally:
         agent.close()
     require(info["reasons"]==["start"],"extra trigger")

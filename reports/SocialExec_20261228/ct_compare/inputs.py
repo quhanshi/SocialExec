@@ -3,7 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from socialrsi.experiments.socialexec_main import batch, budget, native
 from socialrsi.experiments.socialexec_main.policy import Policy
-from socialrsi.experiments.socialexec_main.revision import Workspace
+from socialrsi.experiments.socialexec_main.runtime.versions import Workspace
 from .study import BASE, ROOT, require, load, save, dump, sha
 
 
@@ -70,7 +70,7 @@ def prepare(entry,policy,files):
             actions = [a["move"]]
             if b["move"]!=a["move"]:
                 actions.append(b["move"])
-            ws = Workspace("ct",files,{})
+            ws = Workspace("ct", files, {}, comparison="compare_actions")
             try:
                 evidence = ws.tool(dict(tool="CompareActions",actions=actions),policy,view,obs,[])
             finally:

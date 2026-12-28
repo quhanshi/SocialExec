@@ -1,7 +1,7 @@
 """Freeze pre-decision evidence in an isolated guest. No outcomes are used here."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from socialrsi.experiments.socialexec_main import downside
+from . import downside
 from ..ct_expected_value import study as prior
 from ..ct_expected_value.study import Policy, ac, native, load, save, require, sha, dump
 

@@ -4,8 +4,7 @@ from copy import deepcopy
 from statistics import fmean
 
 from socialrsi.workspace.policy_file import PolicyFile, FileError
-from .policy import Policy, PolicyFailure
-from .native import dump
+from ..policy import Policy, PolicyFailure
 
 
 def paired(rows):
@@ -18,12 +17,13 @@ def paired(rows):
 
 
 class Workspace:
-    def __init__(self, game, files, docs, *, after_move=True, comparison="compare_actions"):
+    def __init__(self, game, files, docs, *, after_move=True, comparison=None, harness=None):
         self.game = game
+        self.harness = harness
         self.after_move = after_move
         self.comparison = comparison
-        self.docs = docs
-        self.files = files
+        self.docs = dict(docs)
+        self.files = dict(files)
         self.file = PolicyFile(files["rules.py"], limit=24000)
         self.modified = self.other = self.preview = self.pending = None
         self.shadow = False
@@ -63,17 +63,20 @@ class Workspace:
         if not self.tracking_preview:
             self.discard_preview()
 
+    def _policy(self, files):
+        return Policy(self.game, files, harness=self.harness, after_move=self.after_move)
+
     def _test(self, file, initial, obs):
         files = {**self.files, "rules.py": file.source}
-        with Policy(self.game, files, after_move=self.after_move) as other:
+        with self._policy(files) as other:
             other.selftest()
             for past in self.observations[-3:]:
                 other.propose(initial, past)
             proposal = other.propose(initial, obs)
-            if self.comparison in ("branches","expected_value"):
-                from .action_comparison import compare
+            if self.comparison:
+                from ..action_comparison import compare
                 compare(other, initial, obs, [proposal["move"]], mode=self.comparison)
-        return Policy(self.game, files, after_move=self.after_move), proposal
+        return self._policy(files), proposal
 
     def _compare(self, initial, current, other, turns, limit):
         if type(limit) is not int or not 1 <= limit <= 50:
@@ -95,6 +98,8 @@ class Workspace:
     def tool(self, cmd, base, initial, obs, turns):
         op = cmd.get("tool")
         name = cmd.get("file", "rules.py")
+        if op != "Read" and name != "rules.py":
+            raise FileError("Only rules.py is editable.")
         if op == "Read":
             if name == "rules.py":
                 result = self.file.apply(cmd)
@@ -106,7 +111,9 @@ class Workspace:
                 raise FileError("Read a smaller range of lines.")
             return result
         if op == "CompareActions":
-            from .action_comparison import compare
+            if not self.comparison:
+                raise FileError("Action comparison is not enabled in this mode.")
+            from ..action_comparison import compare
             return compare(self.active(base),initial,obs,cmd.get("actions"),mode=self.comparison,
                            scenarios=cmd.get("scenarios"))
         if op == "Compare":
@@ -115,8 +122,7 @@ class Workspace:
                 raise FileError("No second version. Preview an Edit before Compare.")
             # Replay must not mutate either of the live versions.
             with ExitStack() as stack:
-                left, right = [stack.enter_context(Policy(self.game, {**self.files, "rules.py": text},
-                                     after_move=self.after_move)) for text in (self.file.source, source)]
+                left, right = [stack.enter_context(self._policy({**self.files, "rules.py": text})) for text in (self.file.source, source)]
                 return dict(tool=op, **self._compare(initial,left,right,turns,cmd.get("limit",12)))
         if op == "Install":
             if self.preview is None:
@@ -132,8 +138,6 @@ class Workspace:
             return dict(tool=op, version=self.file.version, changed=True)
         if op not in ("Edit","Write","Revert","Run"):
             raise FileError("Unknown tool.")
-        if name != "rules.py":
-            raise FileError("Only rules.py is editable.")
         file = deepcopy(self.file)
         if op == "Run":
             result = file.apply(cmd, run=lambda _: None)

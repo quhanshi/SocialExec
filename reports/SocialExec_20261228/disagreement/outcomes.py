@@ -10,8 +10,9 @@ import json
 from socialrsi.experiments.socialexec_main import batch, episode, native
 from socialrsi.experiments.socialexec_study.statistics import clustered
 from ..shadow import inputs, runner
+from ..shadow.inputs import candidate, cases, dump, load, require, sha
 from ..shadow.suffix import Continue
-from .experiment import ROOT, HERE, observed, panel, candidate, cases, load, dump, require, sha
+from .experiment import HERE, ROOT, observed, panel
 
 
 def write(name,rows):

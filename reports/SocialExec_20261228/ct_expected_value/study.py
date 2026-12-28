@@ -8,7 +8,7 @@ import json
 
 from socialrsi.experiments.socialexec_main import action_comparison as ac, author, native, budget
 from socialrsi.experiments.socialexec_main.policy import Policy
-from socialrsi.experiments.socialexec_main.revision import Workspace
+from socialrsi.experiments.socialexec_main.runtime.versions import Workspace
 from socialrsi.experiments.socialexec_loop import ledger, gateway
 from ..ct_compare import study as previous, reconcile, decide
 from ..ct_compare.inputs import cohort, old

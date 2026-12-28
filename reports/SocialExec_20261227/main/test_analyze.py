@@ -52,11 +52,17 @@ class PairedTest(TestCase):
         self.assertFalse(next(model_intervals([a,dict(b,no=18)]))["model_matches"])
 
     def test_service_repeat_changes_receipt_name_only(self):
+        from types import SimpleNamespace
         from socialrsi.experiments.socialexec_main import batch
         row = batch.conditions()["C015"]
         def compare_agent(row, files, agent, **kw):
+            session = SimpleNamespace(turn=1, limit=1, attempts=[], kind="decision", render=lambda: [])
+            def accept(reply):
+                session.result = reply
+                return True
+            session.accept = accept
             try:
-                return agent.mode, agent.rule, agent.ask(1,0,[])
+                return agent.options, agent.rule, agent.harness.invoke(session)
             finally:
                 agent.close()
         with patch.object(batch,"run",side_effect=compare_agent):

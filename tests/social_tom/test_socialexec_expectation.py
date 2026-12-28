@@ -146,9 +146,10 @@ def test_docker_initial_stage_and_live_receipt(game):
             receipt=json.loads(msg[1]["content"])["operations"][0]
             assert receipt.pop("valuation")["values"][0]["expected"]==3.5 and receipt==evidence
             return json.dumps(dict(move="run",auto=True))
-        agent=controller.SocialExec(game,files,author.docs(game),ask,mode="expected_value")
+        agent=controller.SocialExec(game,files,author.docs(game),ask,options=controller.Options(comparison="expected_value"))
         try:
-            move,info=agent.decide(obs,view,policy,[])
+            pending=agent.decide(obs,view,policy,[])
+            move,info=pending.move,pending.info
             assert move==before["move"] and info["auto"] and info["requests"]==2
             assert info["version"]==info["version_before"] and info["program_p"]==before["p"]
             assert policy.propose(view,obs)==before

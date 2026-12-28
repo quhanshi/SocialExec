@@ -5,16 +5,17 @@ scoring checks outside the message builder. No strategy code is executed here.
 """
 import json
 from collections import Counter
-from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 from socialrsi.experiments.socialexec_main import action_comparison, author, controller, native
 from socialrsi.experiments.socialexec_main.native import dump, require, sha
 from ..ct_compare.decide import messages
-from .loop import Control, Decision, decide
 
 
+# Commit debd350. Ordered by primary packet filename, then full / compare_actions.
+# Each entry covers both prompt/answer hashes and the tool receipt hash.
+SCRIPTED_ATTEMPTS = "a69cf4fa9e62efa4512f6192bd9c5de1e05f9b64e54311520c20df2119c36d1e"
 ROOT = Path("runs/socialexec_ct_compare_20261228")
 
 
@@ -58,32 +59,6 @@ def check_packet(packet, version):
     return rebuilt["actions"]
 
 
-def workspace_opening(agent, program, obs):
-    """Exercise the new loop while retaining only the existing decision codec."""
-    view = obs["state"]
-    agent.turn, agent.turns, agent.attempts = 1, [], []
-    agent.plans = controller.Plans(partial(native.update_references, "ct", view["seat"]))
-    pending, due = agent.plans.check(1, view)
-
-    class Policy:
-        def current(self):
-            return agent.proposal(program, view, obs)
-
-        def check(self, move):
-            return None  # same controlled absence of a conflict as on the original path
-
-        def forecast(self, move):
-            return program.forecast(view, obs, move)
-
-    def invoke(spec):
-        require(isinstance(spec, Decision), "unexpected review")
-        data = agent.observations(obs, [], list(spec.reasons), pending)
-        _, _, obj, _ = agent.consult(program, view, obs, spec.proposal, data)
-        return obj
-
-    return decide(Control(), 1, due, Policy(), invoke)
-
-
 def check_optional_tool(packet, files, version):
     """Script two replies on the selected openings, never infer voluntary use."""
     data, evidence = packet["data"], packet["evidence"]
@@ -91,7 +66,8 @@ def check_optional_tool(packet, files, version):
     program = RecordedEvaluation(version, packet)
     moves = [row["move"] for row in evidence["actions"]]
     # Reuse the real dispatcher and messages, substitute all guest effects.
-    for mode in ("full", "compare_actions"):
+    attempts = []
+    for comparison in (None, "compare_actions"):
         def answer(turn, index, msg):
             payload = json.loads(msg[1]["content"])
             require(turn == 1 and "draft" not in payload and "comparison" not in payload,
@@ -99,11 +75,11 @@ def check_optional_tool(packet, files, version):
             if index == 0:
                 require(not payload["operations"] and payload["program"] == dict(data["program"], status="ready"),
                         "wrong starting conditions")
-                require(("CompareActions" in msg[0]["content"]) == (mode == "compare_actions"),
+                require(("CompareActions" in msg[0]["content"]) == (comparison is not None),
                         "tool description and permissions disagree")
                 return dump(dict(tool="CompareActions", actions=moves))
             require(index == 1, "unexpected additional request")
-            if mode == "compare_actions":
+            if comparison is not None:
                 require(payload["operations"] == [evidence], "unexpected tool receipt")
             else:
                 receipt, = payload["operations"]
@@ -112,23 +88,18 @@ def check_optional_tool(packet, files, version):
 
         with patch.object(controller, "Policy") as guard:
             guard.return_value.check.return_value = None
-            a = controller.SocialExec("ct", files, author.docs("ct"), answer, mode=mode)
+            options = controller.Options(comparison=comparison)
+            a = controller.SocialExec("ct", files, author.docs("ct"), answer, options=options)
             try:
-                move, info = a.decide(obs, obs["state"], program, [])
+                pending = a.decide(obs, obs["state"], program, [])
+                move, info = pending.move, pending.info
                 require(move == moves[1] and info["reasons"] == ["start"] and info["auto"]
                         and info["requests"] == 2 and info["version"] == info["version_before"]
                         and info["program_p"] == evidence["actions"][1]["forecast"], "choice drift")
+                attempts.append(info["attempts"])
             finally:
                 a.close()
-            b = controller.SocialExec("ct", files, author.docs("ct"), answer, mode=mode)
-            try:
-                result = workspace_opening(b, program, obs)
-                require(b.attempts == info["attempts"] and list(result.reasons) == info["reasons"]
-                        and result.move == move and result.control.auto == info["auto"]
-                        and result.program == info["program"] and result.program_p == info["program_p"],
-                        "workspace session or control flow drift")
-            finally:
-                b.close()
+    return attempts
 
 
 def main():
@@ -138,13 +109,14 @@ def main():
     require(files["tests.py"] == old["tests.py"] and files["rules.py"].startswith(old["rules.py"])
             and sha(dump(files)) == checks["version"], "unexpected evaluator revision")
     version = sha(files["rules.py"])[:16]
+    scripted = []
     for tag, expected in (("primary", (67, 80)), ("scope", (16, 32))):
         counts = Counter()
         for path in sorted((ROOT / "packets" / tag).glob("*.json")):
             packet = json.loads(path.read_bytes())
             rows = check_packet(packet, version)
             if tag == "primary" and len(rows) == 2:
-                check_optional_tool(packet, files, version)
+                scripted.extend(check_optional_tool(packet, files, version))
                 counts["scripted_tool_pairs"] += 1
             counts["packets"] += 1
             counts["distinct_pairs"] += len(rows) == 2
@@ -156,6 +128,7 @@ def main():
         require((counts["packets"], counts["actions"]) == expected, "missing packets")
         if tag == "primary":
             require(counts["scripted_tool_pairs"] == 13, "changed historical disagreement set")
+            require(sha(dump(scripted)) == SCRIPTED_ATTEMPTS, "scripted message or tool receipt drift")
         print(tag, dump(counts))
 
 

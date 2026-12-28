@@ -128,7 +128,7 @@
 
 ## 3　独立检查候选价值
 
-复用同一批 47 份旧候选。[原生成指令](../../SocialExec_20261227/main/revision_probe.py)要求模型小幅修改预测逻辑，保留行动策略、自测和冲突检查。预测也参与原程序的出手计算，因而仍有机会改变动作。这里的结果只适用于这类候选。
+复用同一批 47 份旧候选。[原生成指令](https://github.com/quhanshi/SocialExec/blob/debd350f02e803e8bde9a06d96a8c3b134582bf0/reports/SocialExec_20261227/main/revision_probe.py)要求模型小幅修改预测逻辑，保留行动策略、自测和冲突检查。预测也参与原程序的出手计算，因而仍有机会改变动作。这里的结果只适用于这类候选。
 
 原历史中每一步都只输入该步之前的可见信息。排除写出候选的当轮，先比较随后 8 条新反馈上的预测误差，再检查该优势能否延续到其余真实反馈。这个分组只用于分析，模型没有收到依据该分组切换程序的指令。
 
@@ -157,9 +157,6 @@
 ```powershell
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.fixed verify --arm shadow
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.fixed verify --arm contrast --limit 8
-.venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.handoff verify --arm both
-.venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.handoff verify --arm prompted
-.venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.handoff verify --arm extended
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.inputs score
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.suffix
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.suffix --reviews
@@ -169,6 +166,6 @@
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.shadow.score
 ```
 
-[固定历史入口](fixed.py)负责复制公共前史与分支隔离，[交还入口](handoff.py)恢复原生环境与当时的工作区。[版本管理](../../../src/socialrsi/experiments/socialexec_main/revision.py)保存待观察候选，在得到明确安装指令后按当前状态重新验证。[交还控制](../../../src/socialrsi/experiments/socialexec_main/controller.py)支持显式选择 `shadow` 模式，原 `full` 模式维持既有行为。
+[固定历史入口](fixed.py)负责复制公共前史与分支隔离。针对本实验临时注入复查和切换模式的[历史入口](https://github.com/quhanshi/SocialExec/blob/debd350f02e803e8bde9a06d96a8c3b134582bf0/reports/SocialExec_20261228/shadow/handoff.py)保存在提交 `debd350`。[版本管理](../../../src/socialrsi/experiments/socialexec_main/runtime/versions.py)保存待观察候选，在得到明确安装指令后按当前状态重新验证。[交还控制](../../../src/socialrsi/experiments/socialexec_main/runtime/loop.py)支持显式选择 `--shadow`，原 `full` 模式维持既有行为。
 
 三组原生交还共 141 条分支和 39 条追加分支均已用回执逐手复演。32 段完整判断和 8 段拆分对照的输入输出均可复现。主方法、分析脚本及旁路测试共 61 项通过。

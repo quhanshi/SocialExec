@@ -1,16 +1,19 @@
 """Paired campaign scheduler. Reads conditions, never baseline scores, during play."""
+import ast
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
+from functools import partial
 import json
 import time
 
 from socialrsi.workspace.policy_file import decode
-from socialrsi.experiments.socialexec_loop import gateway, ledger
+from socialrsi.experiments.socialexec_loop import ledger
 from .author import docs, messages
 from .budget import ROOT, requests
 from .episode import run
-from .native import OUT, FILES, DOCS, read, dump, save, pair, require, plan, decision, sha
+from .native import OUT, DOCS, read, dump, save, pair, require, plan, decision, sha
 from .free import free_requests
+from .options import Options
 
 
 def conditions():
@@ -27,6 +30,51 @@ def selected(game):
     require(sha(dump(data)) == choice["hashes"][choice["winner"]] and read(folder, DOCS) == docs(game),
             "initial workspace changed")
     return data
+
+
+def _extension(game, folder):
+    """Only append evaluation methods. Keep the original policy, tests and public documents."""
+    from .guest_runtime import Program
+    from .policy import validate
+    base, files = selected(game), read(folder)
+    require(files["tests.py"] == base["tests.py"] and files["rules.py"].startswith(base["rules.py"]),
+            "Comparison workspace must extend the selected rules.py and preserve tests.py.")
+    validate(files)
+    # A matching text prefix alone could still append statements inside the last method.
+    existing = ast.parse(base["rules.py"]).body[0].body
+    body = ast.parse(files["rules.py"]).body[0].body
+    require([ast.dump(f) for f in body[:len(existing)]] == [ast.dump(f) for f in existing],
+            "Comparison extension changed a frozen function.")
+    additions = body[len(existing):]
+    require(all(isinstance(f, ast.FunctionDef) and f.name not in ("review", "propose")
+                and not hasattr(Program, f.name) for f in additions),
+            "Only evaluation functions may be appended to the frozen rules.")
+    return files
+
+
+def _variant(arm, cases, options=None, workspace=None):
+    """Bind output, progress and request IDs to the same permission set and sources."""
+    if arm in ("text", "program", "recheck"):
+        require(options is None and workspace is None, "This arm has a fixed protocol.")
+        return arm, Options() if arm == "recheck" else None, None
+    require(arm in ("full", "scope"), "Unknown SocialExec arm.")
+    options = options or Options(scope=arm == "scope")
+    require(options.scope == (arm == "scope"), "Scope flag and arm disagree.")
+    games = {row["benchmark"] for row in cases.values()}
+    files = None
+    signature = {}
+    if workspace is not None:
+        require(options.comparison and len(games) == 1, "Use --workspace with --comparison and one task.")
+        files = _extension(next(iter(games)), workspace)
+        signature["workspace"] = files
+    if options.comparison:
+        for game in games:
+            options.validate_methods((files or selected(game))["rules.py"])
+    if options.read_runtime:
+        from .runtime import runtime_sources
+        signature["runtime"] = runtime_sources()
+    suffix = "-" + sha(dump(signature))[:16] if signature else ""
+    return options.label + suffix, options, files
 
 
 def subset(key):
@@ -73,7 +121,7 @@ class Text:
             try:
                 obj = decode(raw)
                 if attempt == 4:
-                    from .controller import recover_envelope
+                    from .runtime.sessions import recover_envelope
                     nested = recover_envelope(obj, self.game, obs["state"])
                     if nested is not obj:
                         return nested["move"], dict(basis=str(nested.get("basis", ""))[:240],
@@ -86,24 +134,31 @@ class Text:
         raise ValueError("no valid text move")
 
 
-def episode(arm, key, row, ask, *, progress=None):
+def episode(arm, key, row, ask, *, progress=None, options=None, workspace=None):
+    variant = _variant(arm, {key: row}, options, workspace)
+    return _play(*variant, key, row, ask, progress=progress)
+
+
+def _play(arm, options, files, key, row, ask, *, progress=None):
     g = row["benchmark"]
     def call(turn, i, msg):
         require(0 <= i < 5, "turn request limit")
         return ask(f"{arm}/{key}/r{i}", turn, msg)
     if arm == "text":
         return run(row, agent=Text(g, call), progress=progress)
-    files = selected(g)
+    if files is None:
+        files = selected(g)
     agent = None
     if arm != "program":
         from .controller import SocialExec
-        agent = SocialExec(g, files, docs(g), call, mode="full" if arm=="recheck" else arm)
+        agent = SocialExec(g, files, docs(g), call, options=options)
     return run(row, files, agent, progress=progress)
 
 
-def schedule(arm, cases, route, workers, *, verify=False):
-    plan.check_images()
+def schedule(arm, cases, route, workers, *, verify=False, options=None, workspace=None):
     require(cases and 1 <= workers <= 16, "empty batch or invalid workers")
+    arm, options, files = _variant(arm, cases, options, workspace)
+    play = partial(_play, arm, options, files)
     dest = ROOT/"episodes"/arm
     online = arm != "program" and not verify
     require(not online or route in {"galaxy","second","pair","sybil"}, "select route")
@@ -111,9 +166,10 @@ def schedule(arm, cases, route, workers, *, verify=False):
         require((arm=="scope" and set(cases)<=set(choose("extra","paid"))) or
                 (arm=="recheck" and all(r["benchmark"]=="ct" for r in cases.values())),
                 "follow-up only covers scope and CT")
-    if online and arm in ("text","full","intent","scope"):
+    if online and arm != "recheck":
         require(all(free_case(k) == (route == "sybil") for k in cases),
                 "Use --shard free for Sybil and --shard paid for the metered routes.")
+    plan.check_images()
     if online:
         cm = free_requests() if route == "sybil" else requests(route)
     elif verify and arm != "program":
@@ -143,10 +199,10 @@ def schedule(arm, cases, route, workers, *, verify=False):
                 saved = json.loads(target.read_bytes())
                 from .free import offline
                 response = offline if saved["route"] == "sybil" else ask
-                result = episode(arm, key, row, response)
+                result = play(key, row, response)
                 require(dump(result) == dump(saved["record"]), "replay differs " + key)
             else:
-                result = episode(arm, key, row, ask, progress=progress)
+                result = play(key, row, ask, progress=progress)
                 save(target, dict(route=route, record=result))
                 store(arm+"/"+key, arm+"/"+row["benchmark"], dict(pair=result["pair"],
                       score=result["score"], digest=sha(dump(result))))

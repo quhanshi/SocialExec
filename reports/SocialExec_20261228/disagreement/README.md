@@ -31,7 +31,7 @@
 
 [研究提纲](../../../docs/SocialExec_研究提纲.md)第 5 章将当下动作、程序版本和后续授权分开，第 6 章要求从相同状态评价改选的后果。本次只测试一次交还，使用已参与开发的记录，未重新抽取留出集。
 
-[原候选生成任务](../../SocialExec_20261227/main/revision_probe.py)要求模型小幅修改预测逻辑，保留既有行动策略、自测和冲突检查。由于预测参与动作计算，两版仍可能提出不同动作。此处的结论限于这批候选，不能推及独立生成、采用不同策略的程序。
+[原候选生成任务](https://github.com/quhanshi/SocialExec/blob/debd350f02e803e8bde9a06d96a8c3b134582bf0/reports/SocialExec_20261227/main/revision_probe.py)要求模型小幅修改预测逻辑，保留既有行动策略、自测和冲突检查。由于预测参与动作计算，两版仍可能提出不同动作。此处的结论限于这批候选，不能推及独立生成、采用不同策略的程序。
 
 [上轮旁路实验](../shadow/README.md)中，有 42 条分支由模型自行选择保留一个已经备好的候选。重新执行全部 428 个观察点，原有 117 次交还均无动作分歧，311 次自动执行中有 8 次分歧。新开关能找到全部 8 次，其他时点的判断保持原样。这个比例只适用于原轨迹。改变动作后，后续何时触发也可能变化。
 
@@ -62,9 +62,6 @@
 完整回执及原生分支保存在本机 `runs/socialexec_disagreement_20261228`。以下命令依赖本机历史文件，按仓库根目录执行。模型写的程序只在隔离的 Docker 工作区运行，以下步骤均不请求远端模型。
 
 ```powershell
-.venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.experiment audit
-.venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.experiment verify
-.venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.experiment verify --plain-review
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.outcomes verify
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.resample --draws 128
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.resample --draws 512 --changes-only
@@ -72,4 +69,4 @@
 .venv/Scripts/python.exe -m reports.SocialExec_20261228.disagreement.sensitivity --draws 128 --extra 384 --install
 ```
 
-[实验入口](experiment.py)匹配原始历史。[终局评分](outcomes.py)复核动作与请求。[重抽脚本](resample.py)和[评测进程](fork_worker.py)只在独立评分过程中保存和恢复 tomsup 1.4.1 的对手状态。[汇总脚本](sensitivity.py)核验每条记录的配对种子、动作、反馈和终局加总。主方法、计费和配对分析共 69 项测试通过。
+[条件配对](experiment.py)匹配原始历史。固定时点注入复查的[旧实验脚本](https://github.com/quhanshi/SocialExec/blob/debd350f02e803e8bde9a06d96a8c3b134582bf0/reports/SocialExec_20261228/disagreement/experiment.py)保存在提交 `debd350`。[终局评分](outcomes.py)复核动作与请求。[重抽脚本](resample.py)和[评测进程](fork_worker.py)只在独立评分过程中保存和恢复 tomsup 1.4.1 的对手状态。[汇总脚本](sensitivity.py)核验每条记录的配对种子、动作、反馈和终局加总。主方法、计费和配对分析共 69 项测试通过。

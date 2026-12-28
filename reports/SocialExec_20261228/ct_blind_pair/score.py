@@ -5,7 +5,7 @@ from csv import DictWriter
 from math import isclose
 from statistics import fmean
 
-from socialrsi.experiments.socialexec_main import downside
+from ..ct_downside import downside
 from socialrsi.experiments.socialexec_study.statistics import clustered
 from ..ct_downside import score as old
 from .pairs import HERE, NAMES, ORDERS, SOURCES, dump, frozen, load, native, read, require

@@ -123,7 +123,7 @@ def initial(item, ask):
 
 
 def author(route, workers):
-    with requests(route) as (ask, store, meter), ThreadPoolExecutor(workers) as pool:
+    with requests(route) as (ask, store, _), ThreadPoolExecutor(workers) as pool:
         jobs = {pool.submit(initial, (g, k), ask): g+"/"+k for k in LABELS for g in TASKS}
         for j in as_completed(jobs):
             j.result()

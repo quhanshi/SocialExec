@@ -1,56 +1,65 @@
-# 工作区决策循环的离线核对
+# SocialExec 工作区运行时验收
 
-[设计稿](../../../docs/SocialExec_工作区运行时设计.md)提出把授权、交还与复核移入工作区。[loop.py](loop.py) 是这部分的可执行示例，只依赖 Python 标准库。它接收一手的策略接口和一个 `invoke` 函数。模型判断和提交前复核分别用 `Decision` 和 `Review` 表示，示例只实现即时二元反馈。没有改动正式运行入口。
+[运行时设计](../../../docs/SocialExec_工作区运行时设计.md) · [生产入口](../../../src/socialrsi/experiments/socialexec_main/controller.py) · [整局环境驱动](../../../src/socialrsi/experiments/socialexec_main/episode.py)
 
-## 原有整局记录
+## 核对结果
 
-[verify.py](verify.py) 读取 `runs/socialexec_main_20261227` 的 `full` 记录、只读请求数据库和本地响应缓存。它按时间顺序重算交还、动作来源、授权、计数与计划状态，逐项核对草稿、最终动作、预测和提交反馈。原控制器只提供会话与输入构造等既有实现，交还判断与计数独立执行。消息或回答的摘要不符、回执缺失或未用完都会使检查失败。
+重构前的参照版本为 `debd350`。以下离线核对均通过。真实模型测试另见[重构后的 14 局小测](SMOKE.md)和[新增 116 局的扩大配对实验](expanded/README.md)。
 
-| 核对项 | 本机结果 |
-|---|---:|
-| 整局数 / 本方行动数 | 208 / 6,100 |
-| 全程无模型请求的行动 | 3,645 |
-| 常规决策会话 / 其中由授权状态交还 | 2,455 / 604 |
-| 提交前复核 / 其中改变草稿 | 38 / 36 |
-| 计划信号 / 读文件操作 | 15 / 32 |
-| 核对过的请求消息 / 全部请求 | 2,600 / 2,600 |
+| 核对方式 | 覆盖 | 结果 |
+|---|---|---|
+| 重新运行原生环境、真实隔离程序和冲突检查，只复用历史模型回答 | 默认组 208 局，另在小测的 6 个条件上复查接管范围提示组 | 完整记录逐局一致 |
+| 固定程序输出和模型回答，单独核对新循环 | 6,100 次本席行动、2,600 条消息和回复 | 3,645 手无需请求，604 次自动交还，38 次冲突复核中 36 次改选，与旧记录一致 |
+| 检查可选动作比较的提示、权限及回执 | 同一批 13 处分歧，分别使用两种配置 | 26 次脚本指定的会话摘要一致 |
+| 用 Docker 重新计算[条件期望诊断](../ct_expected_value/probe.py)，执行原生续局 | 主样本 67 条，补充样本 16 条，合计 29 条有两项候选 | 83 行与[原表](../ct_expected_value/native_probe.csv)一致。两组样本有重叠 |
+| 启用 Docker 的相关测试 | 宿主、工作区、并发选项、计费与报告脚本 | 清理前后均为 239 项通过 |
 
-一次会话可能包含读文件或格式修复。一手也可以同时有决策和复核。604 次交还排除了首次和本来就由模型负责的机会，计划信号可与其他原因重合。
+另外把范围扩到 `tests/social_tom`。Windows 受限环境首次运行 1,104 项，其中 1,043 项通过、57 项按条件跳过、4 项失败。给旧工作区用例提供本机 Docker 后该项通过。另三项需要 Linux 的执行后端选择逻辑，放到无网络、只读的 Linux 容器后全部通过。保留原有平台检查和断言。两个测试集合有重叠，不能把通过数相加。
 
-默认命令核对全部回答及其中 2,537 份请求的消息。另有 6 局花火的免费线路缓存只保存请求摘要，缺少原始观察。加 `--restore-hanabi` 后，利用本机已有的 `socialexec-hle:54e7959` 隔离镜像按历史动作还原观察，核对观察摘要、反馈和终局分数，补齐余下 63 份消息。没有重新采样模型。
+## 如何复核
 
-**证据范围。** 检查给定历史策略建议、冻结检查结果、改选后的程序预测、既有回合记录和回答时的控制行为。原轨迹未改动策略，使用的操作只有 `Read`。这里没有重新生成策略、验证新版本对未走分支的选择，或估计开放运行时源码的收益。
-
-## 最新 CT 动作比较
-
-[check_comparison.py](check_comparison.py) 读取 `runs/socialexec_ct_compare_20261228` 下的工作区、固定输入包和 `checks.json`。它从已保存的评价与预测重组比较证据，核对已存原生增益校验记录。对三个固定草稿条件，检查 `ordinary → hint` 只改比较提示，`hint → computed` 只增加比较证据。追加评价函数之前的策略源码与原自测保持不变。
-
-| 输入集 | 决策点 | 原建议与草稿不同 | 去重后动作数 |
-|---|---:|---:|---:|
-| 主样本 `primary` | 67 | 13 | 80 |
-| 已筛选补充样本 `scope` | 16 | 16 | 32 |
-
-补充样本和主样本有重叠。主样本的 13 个分歧点还分别经过原控制器与示例循环，两个实现复用同一决策会话协议。首份输入没有旧草稿和比较结果，脚本请求比较后，`full` 返回拒绝，`compare_actions` 只返回所请求的证据。逐份核对请求、回复、工具回执摘要和最终选择、预测、后续授权。检查中固定无冲突，使用已存计算结果，未运行新的候选评价或读取在线试验的回答。**主动调用由脚本指定，不能据此估计模型采用率或收益。**
-
-## 复现
-
-在仓库根目录运行。前两项回放和 CT 核对依赖本机已有的 `runs/` 数据。独立的 [test_loop.py](test_loop.py) 无需历史记录，覆盖同动作不同授权、原因合并、修订后刷新、复核改选、失准中断与失败。
+从仓库根目录运行。核对整局需要本机的 `runs/socialexec_main_20261227` 原始记录、只读请求数据库、响应缓存以及原生环境。CT 动作比较另需 `runs/socialexec_ct_compare_20261228` 中已保存的工作区和输入包。所有命令都使用已有回答，不读取模型密钥，也不会补发请求。
 
 ```powershell
+# 真实执行冻结策略与冲突检查，只复用模型回答。需要本机 Docker。
+.venv/Scripts/python.exe -B -X utf8 -m socialrsi socialexec-main verify --arm full --group all --workers 3
+.venv/Scripts/python.exe -B -X utf8 -m socialrsi socialexec-main verify --arm scope --cases C025 C026 F003 F004 R003 R004 --workers 3
+
+# 不启动 Docker。原生重放 CT 和 RHS，花火只检查回答摘要。
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261228.workspace_runtime.verify
+
+# 包含上述 CT 和 RHS，再用本机 socialexec-hle:54e7959 隔离镜像重放全部花火。
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261228.workspace_runtime.verify --restore-hanabi
+
+# 独立核对 CT 动作比较、权限与脚本指定的工具调用。
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261228.workspace_runtime.check_comparison
-.venv/Scripts/python.exe -B -X utf8 -m pytest -q -p no:cacheprovider reports/SocialExec_20261228/workspace_runtime/test_loop.py reports/SocialExec_20261228/ct_compare/test_compare.py tests/social_tom/test_socialexec_main.py
 ```
 
-最后一条命令在本机通过 72 项测试，含原控制器的隔离执行、修订、旁路、延迟反馈和动作比较。原控制器的测试覆盖现有实现，示例未实现这些功能的完整迁移。所有命令均无付费请求。
+相关测试使用本机已有的隔离镜像。下面的环境开关仅用于当前 PowerShell 会话。
 
-核对依据为 2026 年 12 月 28 日工作树。为方便辨别并行修订，记录关键文件的 SHA-256 前 12 位。
+```powershell
+$env:LOOP_DOCKER_TESTS = "1"
+.venv/Scripts/python.exe -B -X utf8 -m pytest -q -p no:cacheprovider tests/social_tom/test_socialexec_main.py tests/social_tom/test_socialexec_expectation.py tests/social_tom/test_socialexec_options.py tests/test_runtime_harness.py tests/test_policy_file.py reports/SocialExec_20261228 reports/SocialExec_20261227/main/test_analyze.py
+```
 
-| 文件 | 摘要 |
-|---|---|
-| [controller.py](../../../src/socialrsi/experiments/socialexec_main/controller.py) | `27603e7c83f4` |
-| [revision.py](../../../src/socialrsi/experiments/socialexec_main/revision.py) | `101cdf522df4` |
-| [action_comparison.py](../../../src/socialrsi/experiments/socialexec_main/action_comparison.py) | `4fc0d89fda21` |
-| [decide.py](../ct_compare/decide.py) | `0826d0d4b6be` |
-| [uptake.py](../ct_compare/uptake.py) | `5c2789e95b23` |
+## 整局等价性
+
+[verify.py](verify.py) 以重构前提交 `debd350` 对应的 `full` 记录为参照。下表列出原记录规模，便于检查覆盖率。
+
+| 复核范围 | 整局 | 本席行动 | 需比对的请求消息 |
+|---|---:|---:|---:|
+| CT 与 RHS | 136 | 3,503 | 1,606 |
+| 花火 | 72 | 2,597 | 994 |
+| 三项合计 | 208 | 6,100 | 2,600 |
+
+环境从原开局重新运行。每次本席行动都经过生产版 `decide`，环境提交它返回的动作，再由 `settle` 处理实际反馈。验证器只替换两种外部计算，分别是初始程序和冻结检查的已存输出，以及当时模型的原始回复。它不会把历史最终动作强塞给环境，也不会把保存的上一步记录注入后续历史。
+
+每次请求先核对顺序、消息和回复摘要，免费线路按当时保存的请求体摘要核对。每手结算后逐字段核对记录，包括观察摘要、交还原因、授权与计数、动作来源、预测、计划、工具回执和反馈。最后核对整局记录、终局原因与得分。记录有差异、回执缺失或未用完都会导致核对失败。无 Docker 时，花火仅核对已存回答摘要，单列在 `answer_only`，不计入重放场次。
+
+**验证边界**　这批整局记录中有 32 次 `Read`，没有修改程序。第一项核对重新执行了真实策略，第二项专门隔离控制流程。候选安装、延迟反馈和异常恢复另有构造测试。重放无法衡量新机制的得分收益。
+
+## CT 动作比较
+
+[check_comparison.py](check_comparison.py) 从保存的评价和预测还原动作比较结果，并核对当时的原生得分增益记录。主样本有 67 个可出手条件，补充样本有 16 个，两个样本有重叠。固定草稿条件下，`ordinary → hint` 只改变提示，`hint → computed` 只增加计算结果。
+
+在主样本的 13 处分歧上，脚本指定同一项比较请求，分别经过默认配置和启用 `compare_actions` 的配置。默认配置应拒绝该操作，启用后只返回所请求的证据。合计 26 次会话的消息、回复和工具回执摘要应与 `debd350` 一致。该检查不能估计模型自发调用工具的频率或收益。

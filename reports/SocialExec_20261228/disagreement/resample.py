@@ -9,8 +9,9 @@ from socialrsi.adapters.benchmarks.rhs import tomsup_bridge
 from socialrsi.experiments.socialexec_main import batch,episode,native
 from socialrsi.experiments.socialexec_main.policy import Policy
 from ..shadow import runner
+from ..shadow.inputs import candidate, cases, dump, load, require, sha
 from ..shadow.suffix import Continue
-from .experiment import ROOT, panel, cases, load, dump, require, sha, candidate
+from .experiment import ROOT, panel
 
 CHUNK = 16
 

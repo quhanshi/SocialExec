@@ -12,7 +12,8 @@ import json
 
 from socialrsi.experiments.hanabi_gap import design, hle, protocol, scoring
 from socialrsi.experiments.socialexec_skill.commitment import rescue, study
-from socialrsi.experiments.socialexec_main import batch, budget, controller, native, plans
+from socialrsi.experiments.socialexec_main import batch, budget, controller, native
+from socialrsi.experiments.socialexec_main.runtime import plans
 from socialrsi.experiments.socialexec_main.policy import Policy
 from socialrsi.experiments.socialexec_main.author import docs
 from socialrsi.workspace.hanabi_faces import compact_hint
@@ -100,7 +101,8 @@ def choose(packet, mode, call):
     d = docs("hanabi")
     d["rules.md"] += "\nThis exercise uses the following public convention and objective. "+CONVENTION+" "+TERMS
     files = batch.selected("hanabi")
-    agent = controller.SocialExec("hanabi", files, d, call, mode="full")
+    agent = controller.SocialExec("hanabi", files, d, call)
+    agent.turn = len(packet["turns"])
     agent.auto, agent.note = packet["authorized"] and mode!="ordinary", packet["note"]
     if mode!="ordinary":
         agent.plans = Schedule(partial(native.update_references,"hanabi","P1"))
@@ -109,8 +111,9 @@ def choose(packet, mode, call):
         agent.rule += REASSESS
     agent.ws.observations = list(packet["earlier"])
     try:
-        with Policy("hanabi", files) as policy:
-            move, info = agent.decide(packet["obs"],packet["earlier"][0]["state"],policy,packet["turns"])
+        with Policy("hanabi", files, agent.harness) as policy:
+            pending = agent.decide(packet["obs"], packet["earlier"][0]["state"], policy, packet["turns"])
+        move, info = pending.move, pending.info
         require(move in packet["obs"]["state"]["legal_moves"] and
                 ("plan" in info["reasons"])==interrupt, "action or scheduler mismatch")
         return dict(move=move, authorized=packet["authorized"], reasons=info["reasons"],
@@ -127,7 +130,7 @@ def play(data, route, workers, *, offline=False, smoke=False, contrast=False):
     if smoke:
         first = next(k for k,pair in data.items() if pair[0]["packet"]["authorized"])
         jobs = [j for j in jobs if j[0]==first]
-    with budget.requests(None if offline or smoke else route) as (ask, store, meter):
+    with budget.requests(None if offline or smoke else route) as (ask, store, _):
         def task(job):
             key,i,mode = job
             row = data[key][i]

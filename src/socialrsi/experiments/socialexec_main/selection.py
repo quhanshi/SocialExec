@@ -6,7 +6,7 @@ from statistics import mean
 from .author import policy_api, REPAIR, LABELS, docs, messages, program
 from .budget import ROOT, INPUT_BYTES, requests
 from .episode import run
-from .native import AFTER_MOVE, TASKS, FILES, OUT, dump, sha, read, require, save, opening, prompt, games, screen
+from .native import AFTER_MOVE, TASKS, OUT, dump, sha, read, require, save, opening, prompt, games, screen
 from .policy import Policy, PolicyFailure, validate
 
 

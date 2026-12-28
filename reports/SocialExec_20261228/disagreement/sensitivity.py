@@ -6,7 +6,8 @@ from statistics import fmean,stdev
 
 from socialrsi.experiments.socialexec_study.statistics import clustered
 from socialrsi.experiments.socialexec_main import native
-from .experiment import HERE, ROOT, cases, panel, load, require
+from ..shadow.inputs import cases, load, require
+from .experiment import HERE, ROOT, panel
 from .resample import CHUNK, seed_for, inputs
 from .outcomes import write
 

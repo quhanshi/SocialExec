@@ -4,8 +4,8 @@ import json
 from contextlib import nullcontext
 
 from socialrsi.experiments.socialexec_main import author, batch, native
-from socialrsi.experiments.socialexec_main.controller import CAUSE
-from socialrsi.experiments.socialexec_main.revision import paired
+from socialrsi.experiments.socialexec_main.runtime.sessions import CAUSE
+from socialrsi.experiments.socialexec_main.runtime.versions import paired
 from socialrsi.experiments.socialexec_study import rhs
 from socialrsi.workspace.policy_file import decode
 from reports.SocialExec_20261227.main import judgment, fresh

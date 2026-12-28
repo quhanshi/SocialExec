@@ -2,6 +2,8 @@
 
 这批开发实验使用 [主方法](../../../src/socialrsi/experiments/socialexec_main/) 的统一入口。先从仓库根目录运行。初始工作区位于 [frozen](frozen/)，配置、逐请求回执和原始对局保存在本机的 `runs/socialexec_main_20261227`。报告不导出密钥、模型推理过程和私人文件操作的原文。
 
+本报告保留原实验名称。当前整局入口保留 `full`、`scope`、`program`、`text`。早期的 `main`、强制计划登记 `intent` 和注入额外复查提示的诊断代码见重构前提交 `debd350`。当前选项与权限见[运行时设计](../../../docs/SocialExec_工作区运行时设计.md)。
+
 ## 方法和条件
 
 | 名称 | 选择动作的方式 | 用途 |
@@ -68,7 +70,7 @@
 ```powershell
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.commitment verify
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.commitment verify --contrast
-.venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.revision_probe verify
+.venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.revision_probe score
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.guard_fork verify
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.judgment verify
 .venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.check_timing --screen
@@ -76,7 +78,7 @@
 
 第二条在 24 个已授权起点上核对普通接管和重新判断目标的补充对照。同一起点的两条路径一起计分，按牌堆重采样。`commitment_effects.csv` 的 `gains` 和 `losses` 是指标由 0 变 1 和由 1 变 0 的起点数。误用旧目标这一项越低越好。
 
-第三条复原 49 次预测失准交还。逐个恢复当时的可见历史、笔记、授权、预测误差和计划，核对原始请求后再向模型呈现源码。旧版和修订版都在本机隔离运行，核验各自在原动作下的预测。`revision.csv` 区分预览与实际启用。未启用的预览仅供诊断。历史与后续的分界是此次复查，复查当轮两边均不计。没有产生可用新版本的时点不计算新旧差异。
+第三条读取 49 次预测失准交还时保存的修订判断，重新写出得分和统计表，不再重建当时额外注入的复查会话。`revision.csv` 区分预览与实际启用。未启用的预览仅供诊断。历史与后续的分界是此次复查，复查当轮两边均不计。没有产生可用新版本的时点不计算新旧差异。
 
 第四条在首次提交前冲突的同一份草稿上，核对保留和取消复核的两条续局。原始开局、公开观察、先前动作、本手草稿与授权都要一致。从首次复核起，两组分别请求模型。最终比较见 `guard_effects.csv`。与 `guards.csv` 中固定后续程序、逐手改变草稿的局部诊断分开使用。
 
@@ -84,7 +86,7 @@
 
 最后一条核对同步任务全部初筛候选的动作、反馈和收益。本轮候选生成与初筛时仍传入候选动作，修订后保留原始文件。今后从头生成、修复和初筛时，接口说明与运行环境都按事件时序决定是否提供候选。已有候选不会被重写。
 
-可选复查产生的采纳次数很少。另在原 49 个时点调用 `revision_probe verify --preview` 核对明确请求候选时的表现。模型继续决定是否采纳。对应的 `preview.csv` 使用和 `revision.csv` 相同的列。某项修改仅在历史上表现更好时，不能据此断言有用。
+可选复查产生的采纳次数很少。使用 `revision_probe score --preview` 可重新汇总这 49 个时点明确请求候选的旧记录。原实验由模型决定是否采纳。对应的 `preview.csv` 使用和 `revision.csv` 相同的列。某项修改仅在历史上表现更好时，不能据此断言有用。
 
 局前改写的独立核对命令为 `.venv/Scripts/python.exe -B -X utf8 -m reports.SocialExec_20261227.main.pregame verify`。程序只从每个任务的 12 局筛选反馈中选取一局本席有行动机会的低分记录，把首、中、末三处本方可见信息交给模型。每份修改都从原始入选文件开始，自测和冲突检查保持冻结。只有筛选得分提高的任务才进行额外整局比较。
 
@@ -113,5 +115,5 @@ RHS 切换时先暂停 Sybil，等已发请求落盘。每个询问点先查原�
 - 当事件与本方决策同时发生，预测函数收到此前的可见历史，当前候选参数为空。若事件属于行动后的回应，预测以最终选定的行动为条件。程序和模型各自的预测单列。
 - 计划触发、到期、取消和人工指定复查时点都可以引发复查。已经选择手动控制的轮次不计自动交还。动作一致、模型声明完成和后续可见结果分开保存。没有可核验条件时，目标结果保留未知。
 - 试改、回放与实际运行使用隔离环境。历史比较只看相同已揭晓事件。动作不同的时点无法从单条历史恢复另一动作的收益。新旧版本的预测优劣不会自动改变执行版本。
-- 当前三个原生任务按下一次本方决策前的反馈核对二元事件。其他接入方可向控制器传入 [ForecastEvent](../../../src/socialrsi/experiments/socialexec_main/feedback.py)，给出公开事件、以本方行动间隔计的观察上限、是否依赖本手行动和核验函数。函数只能收到已确认的本手动作和其后各批公开反馈的副本。返回 0 或 1 表示结果已知，`None` 表示继续等，`NOT_APPLICABLE` 表示不符合条件。程序的预测目标也要与此事件一致。
+- 当前三个原生任务按下一次本方决策前的反馈核对二元事件。其他接入方可向控制器传入 [ForecastEvent](../../../src/socialrsi/experiments/socialexec_main/runtime/feedback.py)，给出公开事件、以本方行动间隔计的观察上限、是否依赖本手行动和核验函数。函数只能收到已确认的本手动作和其后各批公开反馈的副本。返回 0 或 1 表示结果已知，`None` 表示继续等，`NOT_APPLICABLE` 表示不符合条件。程序的预测目标也要与此事件一致。
 - 后到的结果只在揭晓后进入核对。连续错误按原行动顺序计算，等待较早的未决预测。较早授权期的晚到反馈仍可查阅，但不会打断新的授权。超期、终局未揭晓和条件不适用分别留痕。延迟接口只做离线验证，未改变三项原生任务的预测事件。

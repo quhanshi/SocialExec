@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import pytest
 
-from socialrsi.experiments.socialexec_main.downside import compare
+from reports.SocialExec_20261228.ct_downside.downside import compare
 from reports.SocialExec_20261228.ct_downside import study,inputs
 from reports.SocialExec_20261228.ct_downside.score import realized
 

@@ -3,8 +3,10 @@ import json
 from unittest.mock import patch
 
 import pytest
-from socialrsi.experiments.socialexec_main import batch, budget, controller, feedback, native, plans, revision
-from socialrsi.experiments.socialexec_main.policy import validate
+from socialrsi.experiments.socialexec_main import batch, budget, controller, native
+from socialrsi.experiments.socialexec_main.options import Options
+from socialrsi.experiments.socialexec_main.runtime import feedback, plans, sessions, versions
+from socialrsi.experiments.socialexec_main.policy import PolicyFailure, validate
 from socialrsi.experiments.socialexec_loop import gateway
 
 A, B = {"action": 0}, {"action": 1}
@@ -13,7 +15,10 @@ PLAN = dict(goal="g", basis="e", target="object", trigger={"field":"clock","equa
 
 
 class Program:
-    def __init__(self, *args):
+    game = "rhs"
+    after_move = False
+
+    def __init__(self, *args, **kwargs):
         self.prob = .8
         self.review = False
         self.warning = None
@@ -26,6 +31,9 @@ class Program:
     def forecast(self, initial, obs, move):
         return .25 if move == B else self.prob
 
+    def evaluate_action(self, initial, obs, move):
+        return dict(facts={}, outcomes=[dict(condition="unknown", gain=None, cost=None)], assumptions=[])
+
     def check(self, view, move):
         return self.warning
 
@@ -34,7 +42,7 @@ class Program:
 
 
 class Seat:
-    def __init__(self, mode="full", *, event=None, review_disagreement=False):
+    def __init__(self, *, event=None, **features):
         self.program = Program()
         self.messages = []
         self.script = []
@@ -43,16 +51,18 @@ class Seat:
         def answer(t, i, msg):
             self.messages.append((t,i,json.loads(msg[1]["content"])))
             return json.dumps(self.script.pop(0) if self.script else {"move":"run","auto":True})
+        source = "class Rules(Program):\n    def evaluate_action(self, c, move): pass"
         with patch.object(controller, "Policy", Program):
-            self.agent = controller.SocialExec("rhs", {"rules.py":"class A: pass"}, {"rules.md":"public"},
-                                               answer, mode, event=event, review_disagreement=review_disagreement)
+            self.agent = controller.SocialExec("rhs", {"rules.py":source}, {"rules.md":"public"},
+                                               answer, event=event, options=Options(**features))
 
     def step(self, actual=1, clock=1, *, events=None, terminal=False):
         t = len(self.log)+1
         obs = dict(state=dict(self.initial, round=t, clock=clock), history=[])
-        move, info = self.agent.decide(obs, self.initial, self.program, self.log)
-        item = dict(info, turn=t, move=move, feedback=events or [], actual=actual)
-        self.agent.settle(item,terminal=terminal)
+        pending = self.agent.decide(obs, self.initial, self.program, self.log)
+        receipt = dict(turn=t, visible_sha=native.sha(native.dump(obs)), move=pending.move,
+                       feedback=events or [], actual=actual)
+        item = self.agent.settle(pending, receipt, terminal=terminal)
         self.log.append(item)
         return item
 
@@ -67,6 +77,85 @@ def test_persistent_consent_and_periodic_review():
     assert s.log[-1]["count"] == 1
 
 
+def test_only_a_matching_receipt_commits_the_sealed_decision_once():
+    s = Seat()
+    obs = dict(state=dict(s.initial), history=[])
+    s.script = [dict(move="run", auto=True, plan=PLAN, note="pending")]
+    pending = s.agent.decide(obs, s.initial, s.program, s.log)
+    receipt = dict(turn=1, move=A, visible_sha=native.sha(native.dump(obs)), actual=0, feedback=[])
+    pending.move["action"] = 1
+    pending.info["plan"].clear()
+    obs["state"]["clock"] = 9
+    with pytest.raises(RuntimeError, match="receipt"):
+        s.agent.decide(obs, s.initial, s.program, [])
+    for change in (dict(turn=True), dict(turn=2), dict(visible_sha="other"),
+                   dict(move=B), dict(move={"action": False}), dict(auto=False)):
+        with pytest.raises(ValueError, match="Receipt"):
+            s.agent.settle(pending, dict(receipt, **change))
+    assert not s.agent.auto and not s.agent.plans.active and not s.agent.ws.observations
+    assert s.agent.note == "" and s.agent.count == 0
+    step = s.agent.settle(pending, receipt)
+    assert step["count"] == step["consecutive"] == 1 and step["move"] == A
+    assert s.agent.auto and s.agent.plans.active[1] == PLAN and s.agent.note == "pending"
+    assert s.agent.ws.observations[0]["state"]["clock"] == 1
+    with pytest.raises(RuntimeError, match="already settled"):
+        s.agent.settle(pending, receipt)
+
+
+def test_plan_is_closed_by_settlement_even_without_a_delayed_event():
+    s = Seat()
+    s.script = [dict(move=A, auto=True, plan=PLAN)]
+    last = s.step(terminal=True)
+    assert last["unresolved_plans"] == [1] and last["pending_outcomes"] == []
+    with pytest.raises(RuntimeError, match="closed"):
+        s.step()
+
+
+def test_review_cannot_grant_control_or_change_a_plan_or_use_tools():
+    s = Seat()
+    s.agent.guard.warning = "check"
+    s.script = [dict(move=A, auto=False, note="original", plan=PLAN),
+                dict(tool="Read", file="rules.py"), dict(move=B, auto=True, cancel_plans=[1], note="new")]
+    step = s.step()
+    assert [a["kind"] for a in step["attempts"]] == ["decision", "guard", "guard"]
+    assert "operations" not in s.messages[-1][2]
+    assert not step["auto"] and step["move"] == B and step["note"] == "original"
+    assert s.agent.plans.active == {1: PLAN}
+
+
+def test_runtime_reads_require_explicit_permission_and_cannot_edit_or_escape():
+    from socialrsi.experiments.socialexec_main.runtime import runtime_sources
+    name = "runtime/loop.py"
+    read = dict(tool="Read", file=name, start_line=1, end_line=2)
+    hidden = Seat()
+    hidden.script = [read, dict(move=A, auto=False)]
+    assert hidden.step()["attempts"][0]["failed"]
+    assert name not in hidden.agent.rule
+    s = Seat(read_runtime=True)
+    assert name in s.agent.rule
+    s.script = [read, dict(read, file="runtime/../controller.py"), dict(tool="Write", file=name, content="x"),
+                dict(move=A, auto=True)]
+    row = s.step()
+    first, escape, write = s.messages[-1][2]["operations"]
+    assert first["content"] == "".join(runtime_sources()[name].splitlines(keepends=True)[:2])
+    assert escape["unchanged"] and write["unchanged"] and row["version"] == row["version_before"]
+    assert row["requests"] == 4
+
+
+def test_transport_and_sandbox_failures_stop_without_an_automatic_move():
+    s = Seat()
+    s.script = [dict(tool="Run")]
+    with patch.object(s.agent.ws, "_test", side_effect=RuntimeError("guest unavailable")):
+        with pytest.raises(RuntimeError, match="guest unavailable"):
+            s.step()
+    assert len(s.messages) == 1 and not s.agent.auto and not s.agent.count
+    other = Seat()
+    with patch.object(other.agent.harness, "invoke", side_effect=RuntimeError("budget exhausted")):
+        with pytest.raises(RuntimeError, match="budget exhausted"):
+            other.step()
+    assert not other.agent.auto and not other.agent.count and not other.log
+
+
 def _stage_shadow(seat, p=.2):
     def checked(file, initial, obs):
         other = Program()
@@ -78,16 +167,32 @@ def _stage_shadow(seat, p=.2):
 
 
 def _observing(*,enabled=True):
-    s = Seat("shadow",review_disagreement=enabled)
+    s = Seat(shadow=True,review_disagreement=enabled)
     _stage_shadow(s)
     s.script.append(dict(move="run",auto=True,shadow=True))
     s.step()
     return s
 
 
+def test_disagreement_and_action_comparison_combine_without_granting_preview_control():
+    s = Seat(scope=True, shadow=True, review_disagreement=True, comparison="compare_actions")
+    assert sessions.SCOPE in s.agent.rule and "CompareActions" in s.agent.rule
+    _stage_shadow(s)
+    s.script.append(dict(move="run", auto=True, shadow=True))
+    s.step()
+    s.script += [dict(tool="CompareActions", actions=[A, B]), dict(move=B, auto=False)]
+    with patch.object(s.agent.ws.preview, "propose", return_value=dict(move=B, p=.3, review=False, fallback=False)):
+        row = s.step()
+    assert row["reasons"] == ["disagreement"] and row["requests"] == 2
+    receipt, = s.messages[-1][2]["operations"]
+    assert [a["move"] for a in receipt["actions"]] == [A, B]
+    assert row["version"] == row["version_before"] and row["observing_preview"]
+    assert row["move"] == B and not row["program"] and not row["auto"]
+
+
 def test_disagreement_is_opt_in_and_requires_two_runnable_moves():
     with pytest.raises(ValueError,match="shadow"):
-        Seat("full",review_disagreement=True)
+        Seat(review_disagreement=True)
     alternative = dict(move=B,p=.7,review=False,fallback=False)
     s = _observing(enabled=False)
     with patch.object(s.agent.ws.preview,"propose",return_value=alternative) as call:
@@ -97,7 +202,7 @@ def test_disagreement_is_opt_in_and_requires_two_runnable_moves():
     assert not s.step()["requests"]  # The forecasts differ, both choose A.
     with patch.object(s.agent.ws.preview,"propose",return_value=dict(alternative,review=True)):
         assert not s.step()["requests"]
-    with patch.object(s.agent.ws.preview,"propose",side_effect=controller.PolicyFailure("bad candidate")):
+    with patch.object(s.agent.ws.preview,"propose",side_effect=PolicyFailure("bad candidate")):
         assert not s.step()["requests"]
     s.program.review = True
     s.script.append(dict(move=A,auto=True))
@@ -134,7 +239,7 @@ def test_disagreement_coalesces_reviews_and_install_clears_stale_comparison():
 
 
 def test_shadow_never_acts_or_grants_itself_control():
-    s = Seat("shadow")
+    s = Seat(shadow=True)
     _stage_shadow(s)
     s.script.append(dict(move="run",auto=True,shadow=True))
     first = s.step(0)
@@ -155,10 +260,10 @@ def test_shadow_never_acts_or_grants_itself_control():
 
 
 def test_shadow_needs_a_candidate_and_leaves_default_prompt_unchanged():
-    s = Seat("shadow")
-    assert controller.CAUSE in s.agent.rule and "only as a forecaster" in s.agent.rule
+    s = Seat(shadow=True)
+    assert sessions.CAUSE in s.agent.rule and "only as a forecaster" in s.agent.rule
     assert "on the same turn." not in s.agent.rule
-    assert controller.CAUSE not in Seat("full").agent.rule
+    assert sessions.CAUSE not in Seat().agent.rule
     s.script.extend([dict(move="run",auto=True,shadow=True),dict(move="run",auto=True,shadow=False)])
     row = s.step()
     assert row["requests"]==2 and not row["shadow"] and row["observed_version"] is None
@@ -167,7 +272,7 @@ def test_shadow_needs_a_candidate_and_leaves_default_prompt_unchanged():
 
 
 def test_shadow_install_still_allows_comparison_to_prior_program():
-    s = Seat("shadow")
+    s = Seat(shadow=True)
     _stage_shadow(s)
     s.script.extend([dict(tool="Install"),dict(move="run",auto=False,shadow=True)])
     row = s.step(0)
@@ -179,7 +284,7 @@ def test_shadow_install_still_allows_comparison_to_prior_program():
 
 
 def test_pending_candidate_rechecked_at_install_and_failure_preserves_original():
-    s = Seat("shadow")
+    s = Seat(shadow=True)
     _stage_shadow(s)
     s.script.append(dict(move="run",auto=False,shadow=True))
     f = s.step()
@@ -196,7 +301,7 @@ def test_pending_candidate_rechecked_at_install_and_failure_preserves_original()
 
 
 def test_new_candidate_resets_paired_feedback_and_inactive_preview_expires():
-    s = Seat("shadow")
+    s = Seat(shadow=True)
     _stage_shadow(s)
     s.script.append(dict(move="run",auto=False,shadow=True))
     s.step()
@@ -216,7 +321,7 @@ def test_new_candidate_resets_paired_feedback_and_inactive_preview_expires():
 def test_shadow_preview_prevents_delayed_feedback_leaking_into_a_new_pair():
     def resolve(move, batches):
         return 1 if len(batches)==2 else None
-    s = Seat("shadow",event=feedback.ForecastEvent("public outcome",2,True,resolve))
+    s = Seat(shadow=True,event=feedback.ForecastEvent("public outcome",2,True,resolve))
     _stage_shadow(s)
     s.script.append(dict(move=B,auto=False,shadow=True))
     f = s.step()
@@ -306,10 +411,9 @@ def test_future_permission_can_differ_from_current_execution():
     assert s.step()["requests"] == 0
 
 
-def test_scope_hint_does_not_force_authorization_or_change_intent():
-    s = Seat("scope")
-    assert s.agent.rule.replace(controller.SCOPE, "") == Seat().agent.rule
-    assert Seat("intent").agent.rule.replace(controller.INTENT, "") == Seat().agent.rule
+def test_scope_hint_does_not_force_authorization():
+    s = Seat(scope=True)
+    assert s.agent.rule.replace(sessions.SCOPE, "") == Seat().agent.rule
     s.script = [dict(move=B, auto=False), dict(move=B, auto=True)]
     assert not s.step()["auto"]
     assert s.step()["reasons"] == ["manual"]
@@ -323,35 +427,17 @@ def test_only_recover_exact_legal_top_level_action_on_last_attempt():
     assert step["requests"] == 4 and step["move"] == B and not step["auto"]
     assert [i.get("recovered_envelope",False) for i in step["attempts"]] == [False]*3+[True]
     for invalid in (dict(action=2), dict(action=1,move=0),dict(action=1,extra=True),dict(action=1,tool="Read")):
-        assert controller.recover_envelope(invalid,"rhs",{}) is invalid
+        assert sessions.recover_envelope(invalid,"rhs",{}) is invalid
     for c in (False,True):
-        result = controller.recover_envelope(dict(action="accept",auto=True),"ct",dict(can_accept=c))
+        result = sessions.recover_envelope(dict(action="accept",auto=True),"ct",dict(can_accept=c))
         assert ("move" in result) == c
-    result = controller.recover_envelope(dict(action_type="PLAY",card_index=1,auto=True),"hanabi",
+    result = sessions.recover_envelope(dict(action_type="PLAY",card_index=1,auto=True),"hanabi",
                    dict(legal_moves=[dict(action_type="PLAY",card_index=1)]))
     assert result == dict(move=dict(action_type="PLAY",card_index=1), auto=True)
     s = Seat()
     s.script = [dict(action=1)] * 4
     with pytest.raises(ValueError, match="boolean auto"):
         s.step()
-
-
-def test_retry_only_before_docker_launch():
-    from socialrsi.experiments.socialexec_main import policy
-    from unittest.mock import Mock
-    p = object.__new__(policy.Policy)
-    p.started = False
-    p.guest = Mock()
-    delay = policy.DockerSandboxUnavailableError("Docker sandbox is not ready: docker info timed out")
-    p.guest.run_code.side_effect = [delay, dict(ok=True, stdout="true")]
-    with patch.object(policy.time, "sleep") as sleep:
-        assert p._run("True")
-        sleep.assert_called_once_with(2)
-    p.started = False
-    p.guest.run_code.side_effect = policy.DockerSandboxUnavailableError("missing image")
-    with pytest.raises(policy.DockerSandboxUnavailableError, match="missing image"):
-        p._run("True")
-    assert p.guest.run_code.call_count == 3
 
 
 def test_disabled_advice_does_not_disable_frozen_check():
@@ -459,14 +545,6 @@ def test_unobserved_candidate_is_hidden_for_simultaneous_forecasts():
     assert evaluate(Toy, {}, args, observed_move=B,after_move=True) == .73
 
 
-def test_optional_plan_control_requires_explicit_empty():
-    s = Seat()
-    s.agent.mode = "intent"
-    s.script = [dict(move=A,auto=False), dict(move=A,auto=True,plan=None)]
-    assert s.step()["requests"] == 2
-    assert not s.agent.plans.active
-
-
 def test_object_mapping_is_public_only_and_never_mutates_original():
     p = dict(PLAN, target={"seat":"P1","card_index":3},
              acceptable=[{"action_type":"PLAY","card_index":2}])
@@ -490,7 +568,7 @@ def test_no_score_or_hidden_state_is_exposed_to_either_decider():
 
 
 def test_forecast_comparison_only_scores_mutually_observed_pairs():
-    stats = revision.paired([(.8,.2,1),(.1,None,0),(.5,.2,None)])
+    stats = versions.paired([(.8,.2,1),(.1,None,0),(.5,.2,None)])
     assert stats == dict(eligible=1,total=3,current_brier=.04,other_brier=.64)
 
 

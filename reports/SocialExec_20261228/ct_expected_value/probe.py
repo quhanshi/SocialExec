@@ -6,9 +6,9 @@ does not simulate a new model's decision and never writes to the old workspaces.
 from concurrent.futures import ThreadPoolExecutor
 import json
 
-from socialrsi.experiments.socialexec_main import batch, episode, native
+from socialrsi.experiments.socialexec_main import batch, episode
 from socialrsi.experiments.socialexec_main.policy import Policy
-from socialrsi.experiments.socialexec_main.revision import Workspace
+from socialrsi.experiments.socialexec_main.runtime.versions import Workspace
 from reports.SocialExec_20261227.main.branches import Prefix
 from ..ct_compare.inputs import panel, old, cohort
 from ..ct_compare.playout import route

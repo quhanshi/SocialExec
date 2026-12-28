@@ -2,13 +2,13 @@
 from copy import deepcopy
 import operator
 
-from .native import dump
+from ..native import dump
 from socialrsi.workspace.policy_file import FileError
 
 OPS = {"equals": operator.eq, "at_least": operator.ge, "at_most": operator.le, "not_equals": operator.ne}
 
 
-def condition(spec, view, *, legacy=False):
+def condition(spec, view):
     if not isinstance(spec, dict) or not isinstance(spec.get("field"), str):
         return None
     matches = [key for key in OPS if key in spec]
@@ -16,7 +16,7 @@ def condition(spec, view, *, legacy=False):
         return None
     value = view
     path = spec["field"].split(".")
-    if not legacy and path[0] not in view:
+    if path[0] not in view:
         if path[:2] == ["c", "view"]:
             path = path[2:]
         elif path[0] in ("visible", "view", "state"):
@@ -25,7 +25,7 @@ def condition(spec, view, *, legacy=False):
         return None
     try:
         for part in path:
-            if not legacy and isinstance(value, list) and not part.isdecimal():
+            if isinstance(value, list) and not part.isdecimal():
                 return None
             value = value[int(part)] if isinstance(value, list) else value[part]
         return OPS[matches[0]](value, spec[matches[0]])
@@ -49,9 +49,8 @@ def validate(plan):
 
 
 class Plans:
-    def __init__(self, project, *, legacy=False):
+    def __init__(self, project):
         self.project = project
-        self.legacy = legacy
         self.active = {}
         self.signals = {}
         self.archive = []
@@ -71,8 +70,8 @@ class Plans:
         self.outcomes = waiting
         for origin, plan in self.active.items():
             age = turn - origin
-            trigger = condition(plan["trigger"], view, legacy=self.legacy)
-            cancel = condition(plan["cancel"], view, legacy=self.legacy)
+            trigger = condition(plan["trigger"], view)
+            cancel = condition(plan["cancel"], view)
             self.signals[origin] = dict(trigger=trigger, cancel=cancel, lost=bool(plan.get("lost")))
             reasons = []
             if trigger is True:
@@ -82,7 +81,7 @@ class Plans:
             if age >= plan["deadline"]:
                 reasons.append("last_chance")
             unknown = trigger is None or bool(plan["cancel"]) and cancel is None or plan.get("lost")
-            if not self.legacy and plan.get("lost"):
+            if plan.get("lost"):
                 reasons.append("target_unavailable")
             if (age == plan.get("review_in") or unknown and age >= plan.get("review_in", 1)):
                 reasons.append("review")
@@ -105,15 +104,14 @@ class Plans:
             signal = self.signals.get(origin, {})
             applicable = (signal.get("trigger") is True and
                           (not plan.get("cancel") or signal.get("cancel") is False) and not signal.get("lost"))
-            fulfilled = matched and (self.legacy or applicable)
+            fulfilled = matched and applicable
             status = ("cancelled" if origin in cancelled else "declared" if origin in completed else
                       "matched" if fulfilled else "expired" if turn-origin >= plan["deadline"] else None)
-            if not self.legacy:
-                step.setdefault("plan_checks", []).append(dict(id=origin, **signal, matched=matched, status=status))
+            step.setdefault("plan_checks", []).append(dict(id=origin, **signal, matched=matched, status=status))
             if status:
                 record = dict(id=origin, turn=turn, status=status, matched=matched,
                               move=step["move"], goal_reached=None)
-                if not self.legacy and status in ("matched", "declared") and plan.get("goal_test"):
+                if status in ("matched", "declared") and plan.get("goal_test"):
                     self.outcomes.append((origin, plan["goal_test"], origin + plan["deadline"] + 1))
                 self.archive.append(record)
                 records.append(record)
@@ -126,6 +124,5 @@ class Plans:
         step["plan_results"] = records
 
     def terminal(self, step):
-        if not self.legacy:
-            step["unresolved_plans"] = sorted(self.active)
-            step["pending_outcomes"] = [origin for origin, _, _ in self.outcomes]
+        step["unresolved_plans"] = sorted(self.active)
+        step["pending_outcomes"] = [origin for origin, _, _ in self.outcomes]

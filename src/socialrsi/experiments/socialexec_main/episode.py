@@ -1,7 +1,8 @@
 """Run or replay one native episode. Only the adapter sees the underlying state."""
 from contextlib import ExitStack
 from .native import AFTER_MOVE, check_submission, games, opening, decision, dump, prompt, require, sha
-from .policy import Policy, PolicyFailure
+from .policy import Policy
+from .runtime.loop import Pending
 
 
 def run(row, files=None, agent=None, *, trace=None, audit=False, progress=None, timing=True):
@@ -13,7 +14,7 @@ def run(row, files=None, agent=None, *, trace=None, audit=False, progress=None, 
         env, state = stack.enter_context(opening(row))
         policy = None
         if files is not None and trace is None:
-            policy = stack.enter_context(Policy(name, files,
+            policy = stack.enter_context(Policy(name, files, harness=getattr(agent, "harness", None),
                 after_move=getattr(agent, "after_move", AFTER_MOVE[name] if timing else True)))
         while not env.is_terminal(state):
             t = len(turns)+1
@@ -21,6 +22,7 @@ def run(row, files=None, agent=None, *, trace=None, audit=False, progress=None, 
             obs = prompt.observation(env, state, seat, t)
             if t == 1:
                 initial = obs["state"]
+            pending = None
             if trace is not None:
                 saved = trace["turns"][t-1]
                 move, info = saved["move"], {}
@@ -32,7 +34,12 @@ def run(row, files=None, agent=None, *, trace=None, audit=False, progress=None, 
                     # Observation only. The frozen-program control always plays its own choice.
                     info["conflict"] = policy.check(obs["state"], move)
             else:
-                move, info = agent.decide(obs, initial, policy, turns)
+                choice = agent.decide(obs, initial, policy, turns)
+                if isinstance(choice, Pending):
+                    pending = choice
+                    move, info = pending.move, {}
+                else:
+                    move, info = choice
             require(decision.legal(name, obs["state"], move), "illegal committed action")
             games.advance(env, state, seat, move)
             after = env.workspace_moves(state, seat)
@@ -46,13 +53,10 @@ def run(row, files=None, agent=None, *, trace=None, audit=False, progress=None, 
                         actual=None if event else decision.new_feedback(name, feedback), **info)
             if trace is not None:
                 require(step["actual"] == saved["actual"] and feedback == saved["feedback"], "replay feedback")
-            if agent:
-                if event:
-                    agent.settle(step,terminal=env.is_terminal(state))
-                else:
-                    agent.settle(step)
-                if env.is_terminal(state) and getattr(agent, "plans", None) is not None:
-                    agent.plans.terminal(step)
+            if pending is not None:
+                step = agent.settle(pending, step, terminal=env.is_terminal(state))
+            elif agent:
+                agent.settle(step)
             turns.append(step)
             if progress:
                 progress(step)
