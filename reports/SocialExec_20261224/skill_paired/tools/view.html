@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通用 Skill 对整局决策的影响 | SocialExec</title>
+<style>
+:root{--ink:#163344;--muted:#516574;--teal:#006f61;--deep:#06473e;--line:#d6e2df;--cream:#f3f6f3;--a:#536980;--b:#007b69;--red:#aa482e}
+*{box-sizing:border-box}body{margin:0;background:var(--cream);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}main{max-width:1170px;margin:auto;padding:36px 28px 52px}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.03em;line-height:1.3;margin:10px 0 12px}h2{font-size:21px;line-height:1.4;margin-bottom:10px}h3{font-size:17px}a{color:var(--teal)}.small,small,footer{font-size:13px;line-height:1.65;color:var(--muted)}.kicker{font-size:13px;letter-spacing:.1em;color:var(--teal);font-weight:700}header{margin-bottom:25px}.split{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:23px}button{cursor:pointer;color:inherit;background:white;font:inherit;border:1px solid var(--line);border-radius:7px;padding:6px 13px;min-height:40px}button:hover{border-color:var(--b)}button:focus-visible,a:focus-visible{outline:3px solid #de9c34;outline-offset:3px}button[aria-pressed=true]{background:var(--deep);color:white;border-color:var(--deep)}button.card{padding:17px 19px;text-align:left;min-width:0;border:2px solid var(--line);border-radius:12px}button.card[aria-pressed=true]{background:white;border-color:var(--b);color:var(--ink);box-shadow:0 3px 0 #b9ddd5}button.card:hover{border-color:var(--b)}.card strong{font-size:clamp(22px,2.5vw,31px);line-height:1.6;letter-spacing:-.03em}.arr{font-size:18px;color:#80938c}.delta{font-size:16px;font-weight:700}.up{color:var(--teal)}.down{color:var(--red)}.muted{color:var(--muted)}.line{padding:8px 0;background:transparent}.wrap{overflow-x:auto}.panel{background:white;padding:23px 24px;border:1px solid var(--line);border-radius:12px;margin-bottom:16px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin:14px 0}.metric{margin-top:10px}.metric div{display:flex;align-items:center;gap:8px;font-size:14px}.rail{flex:1;height:8px;border-radius:2px;background:#edf1f1;overflow:hidden}.bar{height:100%;background:var(--a);display:block}.b .bar{background:var(--b)}.metric b{min-width:48px;text-align:right}.metric h4{margin:0 0 2px;font-size:14px;font-weight:600}.choice{display:flex;flex-wrap:wrap;gap:6px}.choice button{font-size:13px}.tag{font-size:12px;font-weight:600;color:var(--a);background:#eef2f5;padding:2px 6px;border-radius:4px}.tag.green{color:var(--b);background:#e2f3ee}.info{background:#eef6f2;border-radius:7px;padding:12px 16px;font-size:14px;line-height:1.8;margin-top:13px}.key{color:var(--muted);font-weight:500}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:14px}th{background:#f3f6f5;font-weight:600;color:var(--muted)}td,th{padding:9px 10px;border-bottom:1px solid #e5ece9}td:first-child,th:first-child{text-align:left}td button{padding:1px 8px;border:0;color:var(--teal);text-decoration:underline;min-height:28px;font-weight:600}#cases tr:hover,#cases tr.focus{background:#f0f8f5}#cases tr.focus button{background:#d8efe8}#table{margin:14px 0 10px}.micro{max-height:430px;overflow:auto;margin-top:12px}.micro th{position:sticky;top:0;z-index:1}.micro td{text-align:left;vertical-align:top;min-width:120px;font-size:13px}.micro td:first-child{min-width:30px}.micro .picked{background:#fff4d9}.micro small{display:block;line-height:1.55;font-size:12px}.micro b{font-weight:550}.micro .cell{white-space:normal;min-width:165px}#drill{scroll-margin-top:10px}.legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:5px}.foot{margin-top:10px}summary{cursor:pointer;font-weight:600}.right{color:var(--teal)}footer{padding:2px 2px 10px}footer a{margin-right:14px}#fin{margin-top:9px}#miss:empty{display:none}
+@media(max-width:800px){main{padding:24px 14px}.grid,.cols{grid-template-columns:1fr;gap:10px}.panel{padding:17px 14px}button.card{padding:12px 14px}.card strong{font-size:24px}.split{gap:6px}.cols{margin:9px 0}.choice button{min-height:35px;padding:3px 9px}h2{font-size:19px}td,th{padding:8px}.micro td{padding:7px}.kicker{font-size:12px}}
+</style></head>
+<body><main>
+<header>
+<div class="split"><div class="kicker">SOCIALEXEC　/　工作区研究</div><span class="small" id="top"></span></div>
+<h1>加一份通用 Skill，模型能打得更好吗？</h1>
+<p>同一模型、同一开局、同一初始程序。两组都可以自行行动、授权自动执行、改写或回滚程序。</p>
+<div class="legend"><span class="tag">A · 原版说明</span><span class="tag green">B · 原版说明 + 通用 Skill</span><span class="small">三项任务使用同一份指导，未启用花火专用拦截。</span></div>
+</header>
+<h2>整局平均分 <span class="small">选择任务查看详情，分数按各游戏原生规则计算</span></h2>
+<div class="grid" id="cards"></div>
+<div id="miss" class="small"></div>
+<section class="panel" aria-live="polite">
+<div class="split"><h2 id="name"></h2><span id="size" class="small"></span></div>
+<div id="sens" class="small"></div>
+<div id="metrics" class="cols"></div>
+<div class="info" id="concrete"></div>
+<div id="example" class="small foot"></div>
+<p class="small foot">用局数统计程序使用情况，避免把长局当作更多独立样本。改变动作均以同一局面初始程序给出的动作作参照。仅预测发生变化也可能改变交还时机。</p>
+</section>
+<section class="panel">
+<div class="split"><h2>逐局对照</h2><div class="choice" id="filters"></div></div>
+<p class="small">点击编号查看两条实际轨迹。差值为 B 减 A。安装、改动和调用按 A / B 排列，改动只计模型编写的程序实际改变动作的手数。</p>
+<div class="wrap" id="table"><table><thead><tr><th>开局</th><th>底局 · 席位</th><th>互动对象</th><th>A 得分</th><th>B 得分</th><th>差值</th><th>首次不同</th><th>安装次数</th><th>改动手数</th><th>模型回执</th></tr></thead><tbody id="cases"></tbody></table></div>
+<p class="small" id="sample"></p><p id="mechanism" class="small"></p>
+</section>
+<section class="panel" id="drill">
+<div class="split"><h2 id="turnTitle">逐手核对</h2><div class="choice" id="view"></div></div>
+<p id="when" class="small"></p>
+<div class="wrap micro"><table><thead><tr><th>手</th><th style="text-align:left">A · 原版说明</th><th style="text-align:left">B · 增加 Skill</th></tr></thead><tbody id="details"></tbody></table></div>
+<p class="small foot">版本 0 是初始程序。显示“复核”表示本手请求过模型。“执行程序”包括模型在当手选择执行的情况。历史在首次分歧后可能不同，各自轨迹仅按本席手数排齐。</p>
+</section>
+<section class="panel">
+<h2>成本与解释边界</h2>
+<div id="money"></div>
+<div id="fin" class="small"></div>
+<p class="small foot">这里检验的是模型自由决定是否使用所给方法时的实际表现。没有额外要求模型编程，也没有询问它是否已经形成了正确判断。开发开局每组只跑一次，无法将结果解读为模型编程能力、识别对手转向或知行脱节的独立测量。</p>
+</section>
+<footer><a href="README.md">实验解读</a><a href="SKILL.md">Skill 全文</a><a href="data/games.csv">逐局记录</a><a href="data/actions.csv">逐手记录</a><a href="data/billing.csv">脱敏计费表</a><a href="data/failures.csv">格式错误</a><a href="data/play_overrides.csv">花火改出牌</a><a href="REPRODUCE.md">复算方法</a></footer>
+</main>
+<script type="application/json" id="data">PAYLOAD_HERE</script>
+<script>
+const D=JSON.parse(document.querySelector('#data').textContent),$=s=>document.getElementById(s);
+const names={hanabi:'花火',rhs:'重复捉迷藏',ct:'彩色路径谈判'},unit={hanabi:'团队得分',rhs:'50 轮净分',ct:'本席净收益'};
+let game='hanabi',filter=0,current=null,only=false;
+const num=x=>x===null?'—':Number(x).toFixed(2),sg=(x,d=2)=>x===null?'—':(x>0?'+':'')+Number(x).toFixed(d);
+const sign=x=>x>0?'up':x<0?'down':'muted';
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const text=(id,s)=>$(id).textContent=s;
+const write=(id,s)=>$(id).innerHTML=s;
+const button=(label,active,fn,cls='')=>{let b=document.createElement('button');b.setAttribute('aria-pressed',String(active));b.type='button';b.className=cls;b.innerHTML=label;b.onclick=fn;return b};
+const marks=(id,labels,k,fn)=>$(id).replaceChildren(...labels.map((s,i)=>button(s,k===i,()=>fn(i))));
+function cards(){
+ $('cards').replaceChildren(...Object.keys(names).map(g=>{
+ const x=D.overview[g],c='<div class="split"><h3>'+names[g]+'</h3><span class="delta '+sign(x.delta)+'">'+sg(x.delta)+'</span></div><strong>'+num(x.a)+' <span class="arr">→</span> '+num(x.b)+'</strong><div class="small">'+x.n+' 对 · 提高 '+x.win+'　持平 '+x.tie+'　降低 '+x.loss+'</div>';
+ return button(c,g===game,()=>{game=g;filter=0;current=null;draw()},'card');
+ }));
+}
+function draw(){
+ cards();const e=D.overview[game],a=e.A.sums,b=e.B.sums;
+ text('name',names[game]+' · 从写代码到实际行动');
+ text('size',unit[game]+'　/　'+Object.keys(e.units).length+' 个底局　/　'+e.n+' 对');
+ const ranges=Object.values(e.leave_out);
+ text('sens','配对差值中位数 '+sg(e.median)+'。'+(ranges.length?'每次去掉一个底局后，平均分差为 '+sg(Math.min(...ranges))+' 至 '+sg(Math.max(...ranges))+'。':'')+'两组整局动作完全相同的有 '+e.same+' 对。');
+ const labels={submitted:'提交过可识别的代码或安装请求',install:'成功安装了新版本',effect:'执行新规则时改变了动作或预测',reuse_move:'后续无需再问模型就改变了动作'};
+ const line=(arm,key)=>{let n=e[arm].games[key]||0;return '<div class="'+arm.toLowerCase()+'">'+arm+' <span class="rail"><span class="bar" style="width:'+(100*n/Math.max(e.n,1))+'%"></span></span><b>'+n+'/'+e.n+'</b></div>'};
+ write('metrics',Object.entries(labels).map(([k,v])=>'<div class="metric"><h4>'+v+'</h4>'+line('A',k)+line('B',k)+'</div>').join(''));
+ let content='暂无完整配对。';
+ if(e.n){
+ if(game==='hanabi')content='模型把程序建议的弃牌或提示改为出牌时，A 组误出 '+a.convert_miss+'/'+a.convert+' 次，B 组 '+b.convert_miss+'/'+b.convert+' 次。全队耗尽生命的局数为 '+a.life_loss+' → '+b.life_loss+'。这些决定发生在各自路径上。';
+ if(game==='ct')content='成交局数 '+a.deal+' → '+b.deal+'。模型手动改变当前建议 '+a.manual_change+' → '+b.manual_change+' 手。';
+ if(game==='rhs')content=Object.entries(e.partners).map(([k,x])=>k+' 对手共 '+x.n+' 对，平均净分 '+num(x.a)+' → '+num(x.b)).join('。')+'。';
+ content+=' 运行新版本后，实际改变初始动作的手数为 '+a.change_move+' → '+b.change_move+'，回滚次数为 '+a.swap+' → '+b.swap+'。';
+ content+=' 完整配对的请求数 '+a.requests+' → '+b.requests+'，分摊费用 $'+a.usd.toFixed(4)+' → $'+b.usd.toFixed(4)+'。';
+ }
+ text('concrete',content);
+ const why={hanabi:'新函数在 3 手把初始建议改为出牌。D37 首手成功。D33 第 11 手、D38 第 17 手都误把当前进度加一当作可出点数，出手失败。',rhs:'D09 提高 18 分，D48 降低 12 分。三种底局分别等权计算时，平均变化为 −0.22。',ct:'两组都没有安装新函数。D30 的首手手动报价不同，这一对贡献了 49 分的差额。'};
+ text('example',why[game]);showRows();
+}
+function showRows(){
+ marks('filters',['全部','提高','持平','降低'],filter,i=>{filter=i;current=null;showRows()});
+ const list=D.pairs.filter(z=>z.game===game&&[true,z.delta>0,z.delta===0,z.delta<0][filter]);
+ if(!list.some(x=>x.scenario===current))current=list[0]?.scenario;
+ text('sample','显示 '+list.length+' 对。开局编号只用于本地复核。');
+ const divergent=list.filter(z=>z.first),ruleDiff=divergent.filter(z=>z.source.includes('program'));
+ text('mechanism',divergent.length?'其中 '+divergent.length+' 对的实际动作出现分歧，首次分歧时有 '+ruleDiff.length+' 对至少一组由新规则改变了初始动作。':'');
+ $('cases').replaceChildren(...list.map(z=>{
+ const tr=document.createElement('tr');tr.className=z.scenario===current?'focus':'';
+ tr.innerHTML='<td></td><td>'+esc(z.unit)+' · '+esc(z.seat)+'</td><td>'+esc(z.partner)+'</td><td>'+z.a+'</td><td>'+z.b+'</td><td class="'+sign(z.delta)+'"><b>'+sg(z.delta,0)+'</b></td><td>'+(z.first||'全局相同')+'</td><td>'+z.install_a+' / '+z.install_b+'</td><td>'+z.moves_a+' / '+z.moves_b+'</td><td>'+z.calls_a+' / '+z.calls_b+'</td>';
+ tr.firstChild.append(button(esc(z.scenario),false,()=>{current=z.scenario;only=false;showRows();$('drill').scrollIntoView()}));return tr;
+ }));
+ $('drill').hidden=!current;
+ if(current)turns();
+}
+function action(v){
+ if(!v)return '';
+ if(game==='rhs')return '选择 '+esc(v);
+ if(game==='ct')return esc(v.replace('withdraw','退出').replace('accept','接受').replace('propose:','报价 '));
+ return esc(v.replace('REVEAL_COLOR:','提示颜色 ').replace('REVEAL_RANK:','提示点数 ').replace('DISCARD:','弃牌位 ').replace('PLAY:','出牌位 '));
+}
+function cell(r){
+ if(!r)return '<td>—</td>';
+ const [i,m,base,act,prog,review,ver,install,back,reset,dp,bad,why,st]=r;
+ const tags=[prog?'执行程序':'模型手动','版本 '+ver];
+ if(install)tags.push('安装');if(back)tags.push('回滚');if(reset)tags.push('恢复初始');if(dp)tags.push('预测改变');
+ if(st==='delegate')tags.push('沿用初始建议');
+ const causes={start:'首次',manual:'手动继续',two_misses:'连错两次',eight_auto:'自动满八手',review:'规则请求',invalid:'规则报错'};
+ if(review)tags.push('复核 · '+why.split('+').map(c=>esc(causes[c]||c)).join('、'));
+ return '<td class="cell"><b>'+action(m)+'</b>'+(bad?' <strong class="down">误出</strong>':'')+(m!==base?'<small>同局面初始建议　'+action(base)+'</small>':'')+(act!==m&&act!==base?'<small>当前建议　'+action(act)+'</small>':'')+'<small>'+tags.join(' · ')+'</small></td>';
+}
+function turns(){
+ marks('view',['全部手数','仅复核和改变动作的手数'],+only,i=>{only=Boolean(i);turns()});
+ const a=D.trace['A'+current],b=D.trace['B'+current],z=D.pairs.find(r=>r.scenario===current);
+ text('turnTitle',current+' · 逐手核对');
+ text('when',(z.first?'第 '+z.first+' 手首次行动不同，已标黄。':'两条路径的实际动作完全相同。')+(game==='hanabi'?'牌位和点数沿用环境的 0 起始编号。':''));
+ let h='';
+ for(let j=0;j<Math.max(a.length,b.length);j++){
+  if(only&&j+1!==z.first&&![a[j],b[j]].some(r=>r&&(r[5]||r[1]!==r[2]||r[11])))continue;
+  h+='<tr class="'+(j+1===z.first?'picked':'')+'"><td>'+(j+1)+'</td>'+cell(a[j])+cell(b[j])+'</tr>';
+ }
+ write('details',h);document.querySelector('.micro').scrollTop=0;
+}
+const R=D.receipt;
+const pairTurns=Object.values(D.overview).reduce((n,v)=>n+v.A.sums.turns+v.B.sums.turns,0);
+text('top',D.pairs.length+' 个完整配对　·　'+pairTurns+' 手　·　全批 $'+Number(R.drop).toFixed(4));
+text('miss',D.incomplete.length?'三次回复均未通过校验，未纳入配对均分　'+D.incomplete.map(x=>x.slice(1,4)+'（'+x[0]+' 组）').join('，')+'。费用已计入。':'');
+text('money','A 组 '+D.arms.A.calls+' 次计费回执，B 组 '+D.arms.B.calls+' 次。核对余额后实际扣款 $'+Number(R.drop).toFixed(8)+' / $3.00。');
+text('fin','GalaxyWaveAI · deepseek-v4.1-flash-1214　｜　并发峰值 '+R.peak+'　｜　含在途预留的保护金额峰值 $'+R.peak_guard.toFixed(4));
+draw();
+</script></body></html>

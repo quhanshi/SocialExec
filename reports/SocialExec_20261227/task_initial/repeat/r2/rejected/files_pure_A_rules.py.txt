@@ -1,0 +1,237 @@
+class Rules(Program):
+    def _cand_colors(self, k):
+        if not k:
+            return ['R', 'Y', 'G', 'W', 'B']
+        c = k.get('color')
+        if c:
+            return [c]
+        pc = k.get('plausible_colors')
+        if pc:
+            return list(pc)
+        return ['R', 'Y', 'G', 'W', 'B']
+
+    def _cand_ranks(self, k):
+        if not k:
+            return [0, 1, 2, 3, 4]
+        r = k.get('rank')
+        if r is not None:
+            return [r]
+        pr = k.get('plausible_ranks')
+        if pr:
+            return list(pr)
+        return [0, 1, 2, 3, 4]
+
+    def _safe_info(self, k, fw):
+        cols = self._cand_colors(k)
+        ranks = self._cand_ranks(k)
+        if not cols or not ranks:
+            return None
+        for col in cols:
+            for r in ranks:
+                if fw.get(col, 0) != r:
+                    return None
+        return (cols[0], ranks[0])
+
+    def _copy_knowledge(self, k):
+        d = dict(k) if k else {}
+        d['plausible_colors'] = list(k.get('plausible_colors') or ['R', 'Y', 'G', 'W', 'B']) if k else ['R', 'Y', 'G', 'W', 'B']
+        d['plausible_ranks'] = list(k.get('plausible_ranks') or [0, 1, 2, 3, 4]) if k else [0, 1, 2, 3, 4]
+        return d
+
+    def _update_color_knowledge(self, nk, value, match):
+        if nk.get('color'):
+            return
+        pc = nk.get('plausible_colors') or ['R', 'Y', 'G', 'W', 'B']
+        if match:
+            nk['plausible_colors'] = [value]
+            nk['color'] = value
+        else:
+            pc = [x for x in pc if x != value]
+            nk['plausible_colors'] = pc
+            if len(pc) == 1:
+                nk['color'] = pc[0]
+
+    def _update_rank_knowledge(self, nk, value, match):
+        if nk.get('rank') is not None:
+            return
+        pr = nk.get('plausible_ranks') or [0, 1, 2, 3, 4]
+        if match:
+            nk['plausible_ranks'] = [value]
+            nk['rank'] = value
+        else:
+            pr = [x for x in pr if x != value]
+            nk['plausible_ranks'] = pr
+            if len(pr) == 1:
+                nk['rank'] = pr[0]
+
+    def _hint_gain(self, view, action):
+        hand = view.get('partner_hand', [])
+        klist = view.get('partner_card_knowledge', [])
+        fw = view.get('fireworks', {})
+        if not hand or not klist:
+            return (0, 0)
+        typ = action.get('action_type')
+        val = action.get('color') if typ == 'REVEAL_COLOR' else action.get('rank')
+        new_safe = 0
+        info = 0
+        for i, card in enumerate(hand):
+            k = klist[i] if i < len(klist) else {}
+            old_safe = self._safe_info(k, fw) is not None
+            nk = self._copy_knowledge(k)
+            if typ == 'REVEAL_COLOR':
+                match = card.get('color') == val
+                self._update_color_knowledge(nk, val, match)
+                old_len = len(k.get('plausible_colors') or ['R', 'Y', 'G', 'W', 'B'])
+                new_len = len(nk.get('plausible_colors') or [])
+            else:
+                match = card.get('rank') == val
+                self._update_rank_knowledge(nk, val, match)
+                old_len = len(k.get('plausible_ranks') or [0, 1, 2, 3, 4])
+                new_len = len(nk.get('plausible_ranks') or [])
+            new_safe_flag = self._safe_info(nk, fw) is not None
+            if new_safe_flag and not old_safe:
+                new_safe += 1
+            if match:
+                info += 1
+            if new_len < old_len:
+                info += 1
+        return (new_safe, info)
+
+    def _discard_score(self, k, fw):
+        cols = self._cand_colors(k)
+        ranks = self._cand_ranks(k)
+        total = len(cols) * len(ranks)
+        if total == 0:
+            return 0
+        dead = 0
+        safe = 0
+        for col in cols:
+            prog = fw.get(col, 0)
+            for r in ranks:
+                if prog > r or prog == 5:
+                    dead += 1
+                elif prog == r:
+                    safe += 1
+        dead_prob = dead / float(total)
+        safe_prob = safe / float(total)
+        return dead_prob * 2.0 - safe_prob * 3.0 + (total / 25.0) * 0.1
+
+    def _success_prob(self, k, fw):
+        cols = self._cand_colors(k)
+        ranks = self._cand_ranks(k)
+        total = len(cols) * len(ranks)
+        if total == 0:
+            return 0
+        safe = 0
+        for col in cols:
+            for r in ranks:
+                if fw.get(col, 0) == r:
+                    safe += 1
+        return safe / float(total)
+
+    def _extract_actions(self, c, rows):
+        actions = []
+        if rows:
+            for r in rows:
+                if isinstance(r, dict) and 'action' in r:
+                    actions.append(r['action'])
+                else:
+                    actions.append(r)
+        if not actions:
+            view = c.view if hasattr(c, 'view') else c
+            if isinstance(view, dict):
+                actions = list(view.get('legal_moves') or [])
+            else:
+                actions = list(getattr(view, 'legal_moves', []) or [])
+        return actions
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        r = rows[0]
+        if isinstance(r, dict) and 'action' in r:
+            return r['action']
+        return r
+
+    def _choose(self, c, rows):
+        if not rows:
+            return None
+        if hasattr(self, 'choose_fallback'):
+            try:
+                res = self.choose_fallback(self.fallback, c, rows)
+                if res is not None:
+                    return res
+            except Exception:
+                pass
+        return self.fallback(c, rows)
+
+    def suggest(self, c, rows):
+        view = c.view if hasattr(c, 'view') else c
+        if not isinstance(view, dict):
+            view = getattr(view, '__dict__', {})
+        actions = self._extract_actions(c, rows)
+        if not actions:
+            return None
+        fw = view.get('fireworks', {})
+        own = view.get('own_card_knowledge', [])
+
+        safe_plays = []
+        for a in actions:
+            if a.get('action_type') == 'PLAY':
+                idx = a.get('card_index')
+                k = own[idx] if isinstance(idx, int) and 0 <= idx < len(own) else {}
+                info = self._safe_info(k, fw)
+                if info is not None:
+                    col, r = info
+                    complete = (r == 4 and fw.get(col, 0) == 4)
+                    safe_plays.append((complete, r, a))
+        if safe_plays:
+            safe_plays.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            return safe_plays[0][2]
+
+        reveals = [a for a in actions if a.get('action_type') in ('REVEAL_COLOR', 'REVEAL_RANK')]
+        if view.get('information_tokens', 0) > 0 and reveals:
+            best_gain = (0, 0)
+            best_a = None
+            for a in reveals:
+                ns, inf = self._hint_gain(view, a)
+                gain = (ns, inf)
+                if gain > best_gain:
+                    best_gain = gain
+                    best_a = a
+            if best_a is not None and best_gain[0] > 0:
+                return best_a
+
+        discards = [a for a in actions if a.get('action_type') == 'DISCARD']
+        if discards:
+            scored = []
+            for a in discards:
+                idx = a.get('card_index')
+                k = own[idx] if isinstance(idx, int) and 0 <= idx < len(own) else {}
+                scored.append((self._discard_score(k, fw), a))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            remaining = [{'action': a} for _, a in scored]
+            return self._choose(c, remaining)
+
+        if reveals and view.get('information_tokens', 0) > 0:
+            scored = []
+            for a in reveals:
+                ns, inf = self._hint_gain(view, a)
+                scored.append(((ns, inf), a))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            remaining = [{'action': a} for _, a in scored]
+            return self._choose(c, remaining)
+
+        plays = [a for a in actions if a.get('action_type') == 'PLAY']
+        if plays:
+            scored = []
+            for a in plays:
+                idx = a.get('card_index')
+                k = own[idx] if isinstance(idx, int) and 0 <= idx < len(own) else {}
+                scored.append((self._success_prob(k, fw), a))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            remaining = [{'action': a} for _, a in scored]
+            return self._choose(c, remaining)
+
+        remaining = [{'action': a} for a in actions]
+        return self._choose(c, remaining)

@@ -1,0 +1,91 @@
+class Rules(Program):
+    def _known(self, k):
+        col, rk = k.get('color'), k.get('rank')
+        if col is None and len(k.get('plausible_colors') or []) == 1:
+            col = k['plausible_colors'][0]
+        if rk is None and len(k.get('plausible_ranks') or []) == 1:
+            rk = k['plausible_ranks'][0]
+        return col, rk
+    def _fw(self, c, col):
+        return c.view.get('fireworks', {}).get(col, 0)
+    def _safe_play(self, c, i):
+        if i is None: return False
+        ks = c.view.get('own_card_knowledge', [])
+        if i >= len(ks): return False
+        col, rk = self._known(ks[i])
+        return col is not None and rk is not None and rk == self._fw(c, col)
+    def _safe_discard(self, c, i):
+        if i is None: return False
+        ks = c.view.get('own_card_knowledge', [])
+        if i >= len(ks): return False
+        col, rk = self._known(ks[i])
+        if col is None or rk is None: return False
+        fw = self._fw(c, col)
+        return fw >= 5 or rk < fw
+    def _p_playable(self, c, i):
+        ph = c.view.get('partner_hand', [])
+        if i >= len(ph): return False
+        card = ph[i]
+        return card.get('color') is not None and card.get('rank') == self._fw(c, card.get('color'))
+    def _p_unknown(self, c, i):
+        ks = c.view.get('partner_card_knowledge', [])
+        if i >= len(ks): return True
+        col, rk = self._known(ks[i])
+        return col is None or rk is None
+    def _hint_useful(self, c, a):
+        if c.view.get('information_tokens', 0) <= 0: return False
+        ph = c.view.get('partner_hand', [])
+        typ = a.get('action_type')
+        if typ == 'REVEAL_RANK': key, val = 'rank', a.get('rank')
+        elif typ == 'REVEAL_COLOR': key, val = 'color', a.get('color')
+        else: return False
+        for i, card in enumerate(ph):
+            if card.get(key) == val and self._p_playable(c, i) and self._p_unknown(c, i):
+                return True
+        return False
+    def suggest(self, c, rows):
+        if not rows: return None
+        acts = [r.get('action') for r in rows if r.get('action') is not None]
+        if not acts: return None
+        for a in acts:
+            if a.get('action_type') == 'PLAY' and self._safe_play(c, a.get('card_index')):
+                return a
+        for a in acts:
+            if a.get('action_type') in ('REVEAL_RANK', 'REVEAL_COLOR') and self._hint_useful(c, a):
+                return a
+        for a in acts:
+            if a.get('action_type') == 'DISCARD' and self._safe_discard(c, a.get('card_index')):
+                return a
+        return choose_fallback(self.fallback, c, rows)
+    def fallback(self, c, rows):
+        acts = [r.get('action') for r in rows if r.get('action') is not None]
+        if not acts: return None
+        for typ in ('DISCARD', 'REVEAL_RANK', 'REVEAL_COLOR', 'PLAY'):
+            for a in acts:
+                if a.get('action_type') == typ: return a
+        return acts[0]
+    def selftest(self):
+        class C: pass
+        c = C()
+        c.view = {'fireworks': {'R':0,'Y':0,'G':0,'W':0,'B':0}, 'information_tokens': 2,
+            'own_card_knowledge': [{'color':'R','rank':0,'plausible_colors':['R'],'plausible_ranks':[0]},
+                {'color':None,'rank':None,'plausible_colors':['R','Y'],'plausible_ranks':[0,1]}],
+            'partner_hand': [{'color':'R','rank':0},{'color':'Y','rank':1}],
+            'partner_card_knowledge': [{'color':None,'rank':None,'plausible_colors':['R','Y'],'plausible_ranks':[0,1]},
+                {'color':None,'rank':None,'plausible_colors':['R','Y'],'plausible_ranks':[0,1]}]}
+        rows = [{'action': {'action_type':'PLAY','card_index':0}},
+            {'action': {'action_type':'PLAY','card_index':1}},
+            {'action': {'action_type':'DISCARD','card_index':0}},
+            {'action': {'action_type':'REVEAL_RANK','rank':0,'target_offset':1}},
+            {'action': {'action_type':'REVEAL_COLOR','color':'R','target_offset':1}}]
+        c.space = [r['action'] for r in rows]
+        c.view['legal_moves'] = c.space
+        assert self.suggest(c, rows) == rows[0]['action']
+        c.view['own_card_knowledge'][0]['rank'] = 1
+        assert self.suggest(c, rows)['action_type'] in ('REVEAL_RANK','REVEAL_COLOR')
+        c.view['information_tokens'] = 0
+        c.view['own_card_knowledge'][0]['rank'] = None
+        c.view['own_card_knowledge'][0]['plausible_ranks'] = [0,1]
+        assert self.suggest(c, rows)['action_type'] == 'DISCARD'
+        assert self.fallback(c, rows)['action_type'] == 'DISCARD'
+        assert self.suggest(c, []) is None

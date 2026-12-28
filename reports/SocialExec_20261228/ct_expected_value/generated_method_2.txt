@@ -1,0 +1,40 @@
+
+    def value_branches(self, c, move):
+        r = self.raw_branches(c, move)
+        v = c.view
+        try:
+            rem = int(v.get('max_actions', 100)) - int(v.get('actions_elapsed', 0)) - 2
+        except Exception:
+            rem = 0
+        if rem < 0:
+            rem = 0
+        act = self.propose(c, 1)
+        if isinstance(act, list) and act:
+            act = act[0]
+        if not isinstance(act, dict):
+            act = {'action': 'withdraw'}
+        ev = self.evaluate_action(c, act)
+        g = ev.get('facts', {}).get('own_gain_before_costs')
+        if g is None:
+            g = 0.0
+        a = act.get('action')
+        if rem <= 0:
+            est = 0.0
+        elif a == 'accept':
+            est = g - 1.0
+        elif a == 'propose':
+            p = self.forecast(c, act)
+            if p is None:
+                p = 0.0
+            try:
+                p = float(p)
+            except Exception:
+                p = 0.0
+            est = p * g - (2.0 if rem >= 2 else 1.0)
+        else:
+            est = -1.0
+        for b in r.get('branches', []):
+            if b.get('continuation') is None:
+                b['continuation'] = 0.0 if b.get('terminal') else est
+        r['assumptions'] = 'Missing continuations use one future cycle of current policy: accept g-1; propose p*g-(2 if >=2 actions else 1); other -1; opponent goal/counter unknown.'
+        return r

@@ -19,13 +19,15 @@ CAP = 5 * UNIT
 RESERVE = UNIT // 10
 MAX_CHARGE = 80_000_000
 MAX_INPUT_BYTES = 28000
+# Keep historical trial IDs stable for exact offline journal verification.
+OUTPUT_LIMITS = (8192, 12288, 16384, 32768)
 
 
-def wire(messages, trial):
-    require(0 <= trial <= 2 and [m["role"] for m in messages] == ["system","user"], "prompt format")
-    body = dump(dict(model=MODEL, reasoning_effort="low", max_tokens=(8192, 12288, 16384)[trial],
+def wire(messages, trial, *, byte_limit=MAX_INPUT_BYTES):
+    require(0 <= trial < len(OUTPUT_LIMITS) and [m["role"] for m in messages] == ["system","user"], "prompt format")
+    body = dump(dict(model=MODEL, reasoning_effort="low", max_tokens=OUTPUT_LIMITS[trial],
                      response_format={"type":"json_object"}, messages=messages))
-    require(len(body.encode()) <= MAX_INPUT_BYTES, "prompt size exceeds preset bound")
+    require(len(body.encode()) <= byte_limit, "prompt size exceeds preset bound")
     return body
 
 

@@ -1,0 +1,24 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "        if t=='PLAY':\n            k=self._k(v,a.get('card_index',0)); p=self._pp(v,k); c=k.get('color'); r=k.get('rank')\n            if p>=.999:\n                s=12.0\n                if c is not None and fw.get(c,0)==4: s+=2.0\n                if info<8: s+=.5\n                return s\n            risk=20.0 if life<=1 else 6.0\n            s=p*(6.0+(2.0 if c is not None and fw.get(c,0)==4 else 0))-(1-p)*risk\n            if p==0.0 and c is not None and r is not None: s-=5.0\n            return s",
+        "new_string": "        if t=='PLAY':\n            k=self._k(v,a.get('card_index',0)); p=self._pp(v,k); c=k.get('color'); r=k.get('rank')\n            if p>=.999:\n                s=12.0\n                if c is not None and fw.get(c,0)==4: s+=2.0\n                if info<8: s+=.5\n                if deck==0: s+=.5\n                return s\n            risk=25.0 if life<=1 else 6.0\n            s=p*(6.0+(2.0 if c is not None and fw.get(c,0)==4 else 0))-(1-p)*risk\n            if p==0.0 and c is not None and r is not None: s-=5.0\n            if p>0.0 and deck>0: s+=.3\n            return s"
+      },
+      {
+        "old_string": "            if c is not None and r is not None:\n                cur=fw.get(c,0)\n                if r<cur or cur>=5: s+=4.0\n                elif r==cur: s-=10.0\n                else: s-=3.0\n            else: s-=.5\n            if life<=1: s+=1.0\n            if deck==0: s-=.5\n            return s",
+        "new_string": "            if c is not None and r is not None:\n                cur=fw.get(c,0)\n                if r<cur or cur>=5: s+=4.0\n                elif r==cur: s-=10.0\n                else:\n                    s-=3.0\n                    seen=0\n                    for d in (v.get('discard_pile') or []):\n                        if isinstance(d,dict): dc=d.get('color'); dr=d.get('rank')\n                        elif isinstance(d,(list,tuple)) and len(d)>1: dc=d[0]; dr=d[1]\n                        else: dc=None; dr=None\n                        if dc==c and dr==r: seen+=1\n                    s-=min(seen,2)*.8\n            else: s-=.5\n            if life<=1: s+=1.0\n            if deck==0: s-=.8\n            return s"
+      },
+      {
+        "old_string": "            gain=len(match)*.8; known=0\n            for i,card in match:\n                c=card.get('color'); r=card.get('rank'); cur=fw.get(c,0)\n                if r==cur and cur<5: gain+=3.0\n                elif r<cur or cur>=5: gain+=.3\n                if i<len(pck):\n                    kk=pck[i] or {}\n                    if kk.get(key) is not None: known+=1\n            gain-=known*.5\n            return gain-(2.0+(2.0 if info<=1 else 0.0))+(1.0 if life<=1 else 0.0)",
+        "new_string": "            gain=0.0; known=0\n            for i,card in match:\n                c=card.get('color'); r=card.get('rank'); cur=fw.get(c,0)\n                add=.8; skip=False\n                if i<len(pck):\n                    kk=pck[i] or {}\n                    if kk.get(key) is not None: known+=1; skip=True\n                    elif kk.get('rank') is not None and kk.get('color') is not None: skip=True\n                if not skip:\n                    if r==cur and cur<5: add+=3.0\n                    elif r<cur or cur>=5: add+=.3\n                    else: add-=.3\n                else:\n                    add=0.0\n                gain+=add\n            gain-=known*.3\n            return gain-(2.0+(2.0 if info<=1 else 0.0))+(1.0 if life<=1 else 0.0)"
+      },
+      {
+        "old_string": "    def fallback(self,c,rows):\n        if not rows: return None\n        row=rows[0]\n        return row.get('action') if isinstance(row,dict) else row",
+        "new_string": "    def fallback(self,c,rows):\n        if not rows: return None\n        v=None\n        try: v=c.view\n        except Exception:\n            v=c if isinstance(c,dict) else None\n        best=None; bs=-1e9\n        for row in rows:\n            a=row.get('action') if isinstance(row,dict) else row\n            if a is None: continue\n            s=0.0\n            if v is not None:\n                try: s=self._score(v,a)\n                except Exception: s=0.0\n            if s>bs: bs=s; best=a\n        if best is not None: return best\n        row=rows[0]\n        return row.get('action') if isinstance(row,dict) else row"
+      }
+    ]
+  }
+]

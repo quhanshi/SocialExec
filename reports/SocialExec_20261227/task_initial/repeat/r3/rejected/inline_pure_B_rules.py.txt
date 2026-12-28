@@ -1,0 +1,329 @@
+class Rules(Program):
+    @staticmethod
+    def _field(obj, key, default=None):
+        if obj is None:
+            return default
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    def _view(self, c):
+        return self._field(c, 'view', {})
+
+    def _candidates(self, c, rows):
+        src = rows
+        if src is None:
+            src = self._field(c, 'space', None)
+            if isinstance(src, dict):
+                src = src.get('legal_moves')
+            if not src:
+                view = self._view(c)
+                src = self._field(view, 'legal_moves', [])
+        out = []
+        for i, item in enumerate(src or []):
+            row = None
+            act = None
+            if isinstance(item, dict):
+                if 'action' in item:
+                    row = item
+                    act = item.get('action')
+                elif 'action_type' in item:
+                    act = item
+                    row = {'action': act}
+            else:
+                act = item
+                row = {'action': act}
+            if isinstance(act, dict) and act.get('action_type'):
+                out.append((i, row, act))
+        return out
+
+    def _remaining(self, view):
+        rc = self._field(view, 'rank_copies', [3, 2, 2, 2, 1])
+        fw = self._field(view, 'fireworks', {}) or {}
+        colors = ['R', 'Y', 'G', 'W', 'B']
+        for col in fw.keys():
+            if col not in colors:
+                colors.append(col)
+        counts = {}
+        for col in colors:
+            for r in range(5):
+                val = rc[r] if r < len(rc) else (1 if r == 4 else 2)
+                counts[(col, r)] = val
+        for col, prog in fw.items():
+            try:
+                prog = int(prog)
+            except Exception:
+                prog = 0
+            for r in range(min(max(prog, 0), 5)):
+                key = (col, r)
+                if key in counts:
+                    counts[key] -= 1
+        for pile_key in ('discard_pile', 'partner_hand'):
+            pile = self._field(view, pile_key, []) or []
+            for card in pile:
+                col = self._field(card, 'color', None)
+                rank = self._field(card, 'rank', None)
+                key = (col, rank)
+                if key in counts:
+                    counts[key] -= 1
+        for k in list(counts.keys()):
+            if counts[k] < 0:
+                counts[k] = 0
+        return counts
+
+    def _combos(self, know, counts):
+        colors = self._field(know, 'plausible_colors', None)
+        ranks = self._field(know, 'plausible_ranks', None)
+        col_fixed = self._field(know, 'color', None)
+        rank_fixed = self._field(know, 'rank', None)
+        if col_fixed is not None:
+            colors = [col_fixed]
+        elif not colors:
+            colors = ['R', 'Y', 'G', 'W', 'B']
+        if rank_fixed is not None:
+            ranks = [rank_fixed]
+        elif not ranks:
+            ranks = [0, 1, 2, 3, 4]
+        combos = []
+        for col in colors:
+            for r in ranks:
+                w = counts.get((col, r), 0)
+                if w > 0:
+                    combos.append((col, r, w))
+        if not combos:
+            for col in colors:
+                for r in ranks:
+                    combos.append((col, r, 1))
+        return combos
+
+    def _play_stats(self, know, fw, counts):
+        combos = self._combos(know, counts)
+        total = 0
+        safe_w = 0
+        dead_w = 0
+        future_w = 0
+        for col, r, w in combos:
+            total += w
+            try:
+                prog = int(fw.get(col, 0) or 0)
+            except Exception:
+                prog = 0
+            if prog >= 5 or r < prog:
+                dead_w += w
+            elif r == prog:
+                safe_w += w
+            else:
+                future_w += w
+        if total <= 0:
+            total = 1
+        return safe_w, dead_w, future_w, total
+
+    def _score_hint(self, c, act, fw, tokens):
+        view = self._view(c)
+        ph = self._field(view, 'partner_hand', []) or []
+        pk = self._field(view, 'partner_card_knowledge', []) or []
+        if not ph:
+            return 20.0
+        at = act.get('action_type')
+        matched = []
+        for i, card in enumerate(ph):
+            col = self._field(card, 'color', None)
+            r = self._field(card, 'rank', None)
+            if at == 'REVEAL_COLOR':
+                if col == act.get('color'):
+                    matched.append((i, card, col, r))
+            elif at == 'REVEAL_RANK':
+                if r == act.get('rank'):
+                    matched.append((i, card, col, r))
+        if not matched:
+            return -100.0
+        val = 0.0
+        new_count = 0
+        playable_new = 0
+        for i, card, col, r in matched:
+            try:
+                prog = int(fw.get(col, 0) or 0)
+            except Exception:
+                prog = 0
+            is_play = (prog < 5 and r == prog)
+            is_dead = (prog >= 5 or r < prog)
+            known = False
+            if i < len(pk):
+                k = pk[i]
+                if at == 'REVEAL_COLOR':
+                    ck = self._field(k, 'color', None)
+                    pc = self._field(k, 'plausible_colors', None)
+                    if ck == col or (pc is not None and len(pc) == 1 and pc[0] == col):
+                        known = True
+                else:
+                    rk = self._field(k, 'rank', None)
+                    pr = self._field(k, 'plausible_ranks', None)
+                    if rk == r or (pr is not None and len(pr) == 1 and pr[0] == r):
+                        known = True
+            if not known:
+                new_count += 1
+            if is_play:
+                if not known:
+                    playable_new += 1
+                    val += 520.0
+                else:
+                    val += 80.0
+            elif is_dead:
+                val += -45.0 if not known else -10.0
+            else:
+                val += 55.0 if not known else 10.0
+        if new_count == 0:
+            val -= 150.0
+        if playable_new == 0 and tokens <= 1:
+            val -= 160.0
+        val -= 15.0
+        return max(-900.0, min(900.0, val))
+
+    def _score_action(self, c, act):
+        view = self._view(c)
+        fw = self._field(view, 'fireworks', {}) or {}
+        counts = self._remaining(view)
+        life = self._field(view, 'life_tokens', 3)
+        tokens = self._field(view, 'information_tokens', 8)
+        own = self._field(view, 'own_card_knowledge', []) or []
+        at = act.get('action_type')
+        if at == 'PLAY':
+            idx = act.get('card_index')
+            if not isinstance(idx, int) or idx < 0 or idx >= len(own):
+                return -2000.0
+            safe, dead, future, total = self._play_stats(own[idx], fw, counts)
+            p = safe / float(total)
+            if safe == total:
+                return 1200.0 + p * 10.0
+            if safe == 0:
+                return -800.0
+            risk_penalty = 350.0 if life <= 1 else 180.0
+            return 200.0 * p - risk_penalty * (1.0 - p) + (30.0 if life > 1 else 0.0)
+        if at == 'DISCARD':
+            idx = act.get('card_index')
+            if not isinstance(idx, int) or idx < 0 or idx >= len(own):
+                return -2000.0
+            safe, dead, future, total = self._play_stats(own[idx], fw, counts)
+            p_safe = safe / float(total)
+            p_future = future / float(total)
+            if safe == 0 and future == 0:
+                base = 420.0
+            else:
+                base = 120.0 - 260.0 * p_safe - 80.0 * p_future
+            if tokens <= 1:
+                base += 80.0
+            elif tokens <= 3:
+                base += 30.0
+            return base
+        if at == 'REVEAL_COLOR' or at == 'REVEAL_RANK':
+            return self._score_hint(c, act, fw, tokens)
+        return -1000.0
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        first = rows[0]
+        if isinstance(first, dict) and 'action' in first:
+            return first.get('action')
+        return first
+
+    def choose_fallback(self, fallback, c, remaining):
+        if not remaining:
+            return None
+        return fallback(c, remaining)
+
+    def suggest(self, c, rows):
+        cands = self._candidates(c, rows)
+        if not cands:
+            return None
+        scored = []
+        for order, row, act in cands:
+            sc = self._score_action(c, act)
+            at = act.get('action_type')
+            type_prio = 0 if at == 'PLAY' else (1 if at == 'DISCARD' else 2)
+            key_val = act.get('card_index')
+            if key_val is None:
+                key_val = act.get('color', act.get('rank', ''))
+            tie = (type_prio, str(key_val), order)
+            scored.append((sc, tie, order, row, act))
+        scored.sort(key=lambda x: (-x[0], x[1], x[2]))
+        best = scored[0][0]
+        second = scored[1][0] if len(scored) > 1 else best - 999.0
+        if len(scored) == 1 or best - second >= 40.0:
+            row = scored[0][3]
+            return row.get('action', scored[0][4])
+        threshold = best - 25.0
+        remaining = []
+        for item in scored:
+            if item[0] >= threshold:
+                remaining.append(item[3])
+            else:
+                break
+        if not remaining:
+            remaining = [scored[0][3]]
+        return self.choose_fallback(self.fallback, c, remaining)
+
+    def selftest(self):
+        def mk_view(**kw):
+            base = {
+                'deck_size': 40,
+                'discard_pile': [],
+                'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+                'information_tokens': 5,
+                'legal_moves': [],
+                'life_tokens': 3,
+                'own_card_knowledge': [],
+                'partner_card_knowledge': [],
+                'partner_hand': [],
+                'people': ['P0', 'P1'],
+                'rank_copies': [3, 2, 2, 2, 1],
+                'round': 1,
+                'seat': 'P0'
+            }
+            base.update(kw)
+            return type('DummyC', (), {'view': base, 'space': [], 'history': []})()
+
+        def know(color=None, rank=None, pc=None, pr=None):
+            return {
+                'color': color,
+                'rank': rank,
+                'plausible_colors': pc if pc is not None else ['R', 'Y', 'G', 'W', 'B'],
+                'plausible_ranks': pr if pr is not None else [0, 1, 2, 3, 4]
+            }
+
+        own1 = [know('R', 0, ['R'], [0]), know(None, None)]
+        c1 = mk_view(own_card_knowledge=own1)
+        rows1 = [{'action': {'action_type': 'PLAY', 'card_index': 0}},
+                 {'action': {'action_type': 'DISCARD', 'card_index': 1}}]
+        res1 = self.suggest(c1, rows1)
+        assert res1 == {'action_type': 'PLAY', 'card_index': 0}
+
+        c2 = mk_view(fireworks={'R': 1, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+                     own_card_knowledge=own1)
+        rows2 = [{'action': {'action_type': 'DISCARD', 'card_index': 0}},
+                 {'action': {'action_type': 'PLAY', 'card_index': 1}}]
+        res2 = self.suggest(c2, rows2)
+        assert res2 == {'action_type': 'DISCARD', 'card_index': 0}
+
+        ph = [{'color': 'R', 'rank': 0}]
+        own3 = [know(None, None), know(None, None)]
+        pk = [know(), know()]
+        c3 = mk_view(partner_hand=ph, partner_card_knowledge=pk,
+                     own_card_knowledge=own3)
+        rows3 = [{'action': {'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1}},
+                 {'action': {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}},
+                 {'action': {'action_type': 'PLAY', 'card_index': 0}},
+                 {'action': {'action_type': 'DISCARD', 'card_index': 1}}]
+        res3 = self.suggest(c3, rows3)
+        assert res3['action_type'] in ('REVEAL_COLOR', 'REVEAL_RANK')
+
+        c4 = mk_view()
+        assert self.suggest(c4, []) is None
+
+        c5 = mk_view(information_tokens=8, own_card_knowledge=own3,
+                     partner_hand=ph, partner_card_knowledge=pk)
+        rows5 = [{'action': {'action_type': 'PLAY', 'card_index': 0}},
+                 {'action': {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}}]
+        res5 = self.suggest(c5, rows5)
+        assert res5['action_type'] in ('PLAY', 'REVEAL_RANK')
+        return True

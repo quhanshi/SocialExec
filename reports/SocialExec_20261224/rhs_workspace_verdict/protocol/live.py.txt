@@ -1,0 +1,110 @@
+"""Single bounded development comparison. No paid actions on import."""
+from requests_local import *
+import meter as met
+import time,traceback
+from concurrent.futures import ThreadPoolExecutor,as_completed
+
+def preflight():
+    if not __debug__:raise met.Halt('assertions required')
+    assert len(dict(cases()))==12 and ARMS==('R','D')
+    prior=Path('reports/SocialExec_20261224/rhs_workspace_revision')
+    assert (HERE/'pairs.json').read_bytes()==(prior/'pairs.json').read_bytes()
+    assert sha((prior/'proof.csv').read_bytes())=='8f76a88330ee7ef5cdd3a0adee25612a581d83cd44365ab248b309d792bde8e3'
+    assert met.BUDGET/met.UNIT+float(json.loads((prior/'data/reconciled.json').read_bytes())['usd'])<=3
+    assert design.pairs()==json.loads((HERE/'pairs.json').read_bytes())
+    assert len(design.pairs())==16 and len({r['case']for r in design.pairs()})==16
+    assert met.CONCURRENCY<=16 and met.BUDGET==2_300_000_000 and met.RESERVE==10**8
+    assert template().sha256==P03_SHA and met.MODEL==review.MODEL=='deepseek-v4.1-flash-1214'
+    for r in design.pairs():
+        assert r['stable'][:r['s']-1]==r['switch'][:r['s']-1]
+        assert all(x!=y for x,y in zip(r['stable'][r['s']-1:],r['switch'][r['s']-1:]))
+    met.log(phase='preflight',pin=sha(dump(met.manifest())))
+
+
+def asker(meter,request_key):
+    def ask(body,attempt):
+        answer=meter.request(request_key,attempt,body)
+        with meter.lock:
+            finish=meter.db.execute("select finish from req where c=? and sig=? and state='ok'",(request_key,sha(body))).fetchone()[0]
+        return answer,finish
+    return ask
+
+def job(meter,kind,row,arm):
+    request_key=kind+'/'+row['case']
+    for branch in (['play'] if kind=='native' else design.BRANCHES):
+        job_id='/'.join([request_key,arm,branch])
+        with meter.lock:
+            if meter.stop:return
+            if meter.db.execute('select 1 from jobs where c=?',(job_id,)).fetchone():continue
+        try:
+            with Guest(arm) as box:game=play(box,kind=='native',row,branch,asker(meter,request_key))
+        except Missing:
+            met.log(phase='missing',case=job_id)
+            continue
+        with meter.lock:
+            assert path(game)==job_id
+            meter.db.execute('insert into jobs values(?,?,?,?)',(job_id,kind+'_'+arm,time.time(),dump(game)))
+            met.log(phase='done',case=job_id,score=game.get('score'),reviews=sum('attempts'in t for t in game['turns']),
+                compared=sum(t['packet']['comparison']is not None for t in game['turns']))
+
+def probe(meter,ident,meta):
+    k,ctx=meta
+    job_id='probe/'+ident
+    with meter.lock:
+        if meter.stop or meter.db.execute('select 1 from jobs where c=?',(job_id,)).fetchone():return
+    try:ans,attempts=review_turn('R',*ctx,asker(meter,k))
+    except Missing:
+        met.log(phase='missing_copy',case=k)
+        return
+    payload=dict(context=ident,attempts=attempts,**ans)
+    with meter.lock:
+        meter.db.execute('insert into jobs values(?,?,?,?)',(job_id,'probe',time.time(),dump(payload)))
+
+def phases(meter,pool):
+    for kind,items in schedule():
+        yield kind,[pool.submit(job,meter,kind,r,a)for r,a in items]
+    records=[json.loads(r[0])for r in meter.db.execute("select payload from jobs where wave!='probe'")]
+    extra=copies(records)
+    met.log(phase='paired_check',targets=len(extra))
+    yield 'probe',[pool.submit(probe,meter,i,meta)for i,meta in extra.items()]
+
+def where(exc):
+    return [(Path(t.filename).name,t.lineno)for t in traceback.extract_tb(exc.__traceback__)]
+
+def run():
+    preflight()
+    meter=met.Meter()
+    try:
+        with ThreadPoolExecutor(max_workers=met.CONCURRENCY) as pool:
+            for kind,futures in phases(meter,pool):
+                for f in as_completed(futures):
+                    try:f.result()
+                    except Exception as exc:
+                        with meter.lock:
+                            if not meter.stop:
+                                meter.stop=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__
+                                met.log(phase='worker_error',error=meter.stop,where=where(exc))
+                            meter.lock.notify_all()
+                try:meter.refresh()
+                except Exception:met.log(phase='balance_delayed')
+                met.log(phase=kind,stop=meter.stop,**met.stats(meter.db))
+                if meter.stop:break
+    finally:
+        meter.client.close()
+        met.log(phase='end',stop=meter.stop,**met.stats(meter.db))
+        meter.db.close()
+    if meter.stop:raise met.Halt(meter.stop)
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['approved-rd']:
+            with met.exclusive():run()
+        elif sys.argv[1:]==['recover']:met.recover()
+        elif sys.argv[1:]==['wallet']:met.poll()
+        elif sys.argv[1:]==['status']:
+            db=met.reader();met.log(**met.stats(db));db.close()
+        elif sys.argv[1:]==['check']:preflight()
+        else:raise met.Halt('unknown mode')
+    except Exception as exc:
+        met.log(phase='halt',error=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__,where=where(exc))
+        sys.exit(2)

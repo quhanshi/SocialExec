@@ -1,0 +1,48 @@
+"""Derive a new release from one immutable paid ledger with sanitized proof records."""
+from pilot_audit import *
+import paid_meter as met
+import sys
+from contextlib import closing
+
+def snapshot(seal=False):
+    with closing(met.reader())as db:
+        db.execute('begin')
+        pinned=json.loads(db.execute('select v from config where k=?',('design',)).fetchone()[0])
+        assert pinned==json.loads(dump(met.manifest()))
+        jobs={r[0]:json.loads(r[1])for r in db.execute('select c,payload from jobs order by c')}
+        receipts=[dict(r)for r in db.execute('select * from req order by id')]
+        summary=check_pilot(jobs,receipts,True)
+        max_n,cost=db.execute('select max(n_active),max(held) from usage_log').fetchone()
+        state=met.stats(db)
+        print(dump({**summary,'missing':len(summary['missing']),'estimate':state['estimated'],'peak':max_n,'protected':cost/met.UNIT}))
+        if not seal:return
+        assert max_n<=12 and cost<=met.BUDGET
+        assert all(r['state']in ('ok','limit','denied','unknown') for r in receipts)
+        previous=Decimal(load(OLD/'data/wallet.json')['two_batches_usd'])
+        actual=Decimal(state['drop'])
+        assert 0<=actual<=Decimal('1.75') and actual+previous<=3
+        assert abs(actual-Decimal(state['estimated']))<=Decimal('.00001')+state['states'].get('unknown',0)*Decimal('.10')
+        billing=dict(active=max_n,protected=cost/met.UNIT,cap=1.75,previous=str(previous),drop=str(actual),
+                     combined=str(previous+actual),quoted=state['usd'],estimate=state['estimated'],states=state['states'],
+                     duration=round(max(t['ended']for t in receipts)-min(t['started']for t in receipts),1))
+        public=[]
+        for v in receipts:
+            assert sha(v['body'])==v['sig']
+            out={k:v[k]for k in ('id','c','stage','sig','started','ended','state','http','model','finish','ni','no','hit','reason','usd')}
+            if v['state']=='ok':
+                try:out['result_sha']=sha(dump(parse(v['answer'])))
+                except (TypeError,ValueError,RecursionError):out['result_sha']=None
+                out['empty']=v['answer']==''
+                out['expected']=str(met.estimated_drop(v['usd'],v['model']))
+            public.append(out)
+        assert check_pilot(jobs,public)==summary
+        for name,v in [('jobs',jobs),('receipts',public),('check',summary),('billing',billing),('lock',pinned)]:
+            save(DATA/('pilot_'+name+'.json'),v)
+        save(HERE/'CLOSED',dict(pilot=sha(dump(pinned)),offline=sha(dump(load(DATA/'lock.json'))),sealed=True))
+        print(dump(billing))
+
+if __name__=='__main__':
+    if sys.argv[1:]==['freeze']:
+        with met.exclusive():snapshot(True)
+    elif sys.argv[1:]==['status']:snapshot()
+    else:raise SystemExit('status or freeze only')

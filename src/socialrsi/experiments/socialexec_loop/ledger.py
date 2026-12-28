@@ -131,12 +131,22 @@ def offline(db):
 
 
 class Meter:
+    # The historical protocol remains pinned to its original account and ceiling.
+    # Other campaigns can supply a separately pinned endpoint and spending limit.
+    ceiling = CAP
+    endpoint = URL
+    # Campaigns may declare a tighter, separately pinned upper bound for small requests.
+    request_hold = RESERVE
+
+    def get_account(self):
+        return safe_account()
+
     def __init__(self, root, db, manifest, *, cap=None):
         self.root, self.db = root, db
         self.cap = CAP if cap is None else cap
-        require(type(self.cap) is int and RESERVE <= self.cap <= CAP, "invalid meter budget")
+        require(type(self.cap) is int and RESERVE <= self.cap <= self.ceiling, "invalid meter budget")
         self.lock = threading.Condition(threading.RLock())
-        self.account = safe_account()
+        self.account = self.get_account()
         pin(db, "design", manifest)
         pin(db, "account", binding(self.account))
         pin(db, "limits", [self.cap,RESERVE,"1.25"])
@@ -152,7 +162,7 @@ class Meter:
         self.max_active = WORKERS
         self.delay = .15
         self.refresh()
-        self.client = httpx.Client(base_url=URL+"/v1/", headers={"Authorization":"Bearer "+self.account.api_key},
+        self.client = httpx.Client(base_url=self.endpoint+"/v1/", headers={"Authorization":"Bearer "+self.account.api_key},
             timeout=httpx.Timeout(420, connect=20), follow_redirects=False,
             limits=httpx.Limits(max_connections=WORKERS, max_keepalive_connections=WORKERS))
         log(phase="ready", **status(db))
@@ -161,7 +171,7 @@ class Meter:
         w = balance(self.account)
         self.db.execute("INSERT INTO wallet VALUES(?,?)", (time.time(), str(w)))
         first = Decimal(self.db.execute("SELECT val FROM wallet ORDER BY rowid LIMIT 1").fetchone()[0])
-        self.drop = max(nano(first - w),0)
+        self.drop = nano(max(first - w, 0))
         self.capacity = min(self.cap, nano(min(first,w)) + self.drop, nano(first))
         self.last_wallet = time.monotonic()
         self.since = self.db.execute("SELECT coalesce(max(id),0) FROM req WHERE state='ok'").fetchone()[0]
@@ -173,6 +183,8 @@ class Meter:
             cached = lookup(self.db, key, payload)
             if cached is not None:
                 return None,cached
+            amount = self.request_hold
+            require(type(amount) is int and 0 < amount <= RESERVE, "invalid per-request hold")
             while True:
                 if (self.root/"PAUSE").exists():
                     self.stop = "operator pause"
@@ -189,11 +201,11 @@ class Meter:
                     "SELECT coalesce(sum(reserved),0) FROM req WHERE id>? OR state='held'", (self.since,)
                 ).fetchone()[0]
                 protected = max(self.held, self.drop + newer)
-                if protected + RESERVE > self.capacity:
+                if protected + amount > self.capacity:
                     if not self.active:
-                        if self.held + RESERVE <= self.capacity:
+                        if self.held + amount <= self.capacity:
                             self.refresh()
-                            if max(self.held,self.drop) + RESERVE <= self.capacity:
+                            if max(self.held,self.drop) + amount <= self.capacity:
                                 continue
                         self.stop = "budget_guard"
                         raise Halt(self.stop)
@@ -201,17 +213,20 @@ class Meter:
                       and now >= self.cooldown and now - self.last >= self.delay):
                     r = self.db.execute("""INSERT INTO req(scenario,turn,trial,sig,body,started,state,reserved)
                                       VALUES(?,?,?,?,?,?,'held',?)""",
-                                      (*key,sha(payload),payload,time.time(),RESERVE))
-                    self.held += RESERVE
+                                      (*key,sha(payload),payload,time.time(),amount))
+                    self.held += amount
                     self.active += 1
                     self.last = now
                     self.db.execute("INSERT INTO usage_log VALUES(?,?,?)",
-                                    (time.time(),protected+RESERVE,self.active))
+                                    (time.time(),protected+amount,self.active))
                     return r.lastrowid,None
                 self.lock.wait(.18)
 
+    def encode(self, messages, trial):
+        return wire(messages, trial)
+
     def ask(self, scenario, turn, trial, messages):
-        payload = wire(messages,trial)
+        payload = self.encode(messages, trial)
         # The runner gives each scenario to exactly one worker under the process-wide file lock.
         key = scenario,turn,trial
         for retry in range(5):
@@ -234,7 +249,7 @@ class Meter:
                     (time.time(),r["state"],cost,*(r[k] for k in (
                         "http","model","finish","ni","no","hit","reason","usd","answer","detail")),
                         dump(r.get("hints")),r.get("reasoning_content"),idx))
-                self.held += cost-RESERVE
+                self.held += cost-self.request_hold
                 self.active -= 1
                 if r["state"] == "ok":
                     if not self.initial:

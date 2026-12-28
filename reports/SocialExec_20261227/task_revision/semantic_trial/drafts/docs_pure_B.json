@@ -1,0 +1,21 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "    def _play_probability(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = ['R', 'Y', 'G', 'W', 'B']\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]\n        total = len(colors) * len(ranks)\n        if total == 0:\n            return 0\n        good = 0\n        for col in colors:\n            for rank in ranks:\n                if fw.get(col, 0) == rank:\n                    good += 1\n        return good / total",
+        "new_string": "    def _play_probability(self, c, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = ['R', 'Y', 'G', 'W', 'B']\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]\n        if not colors or not ranks:\n            return 0\n        copies = c.view.get('rank_copies') or [3, 2, 2, 2, 1]\n        if not isinstance(copies, list) or len(copies) < 5:\n            copies = [3, 2, 2, 2, 1]\n        remaining = {}\n        for col in colors:\n            remaining[col] = [copies[r] for r in range(5)]\n            fc = fw.get(col, 0)\n            for r in range(min(fc, 5)):\n                remaining[col][r] -= 1\n        visible = list(c.view.get('discard_pile') or [])\n        visible.extend(c.view.get('partner_hand') or [])\n        for card in visible:\n            if not isinstance(card, dict):\n                continue\n            col = card.get('color')\n            rank = card.get('rank')\n            if col in remaining and isinstance(rank, int) and 0 <= rank < 5:\n                remaining[col][rank] -= 1\n        total = 0\n        good = 0\n        for col in colors:\n            fc = fw.get(col, 0)\n            for rank in ranks:\n                if not isinstance(rank, int) or rank < 0 or rank >= 5:\n                    continue\n                w = remaining.get(col, [0] * 5)[rank]\n                if w < 0:\n                    w = 0\n                total += w\n                if fc == rank and fc < 5:\n                    good += w\n        if total <= 0:\n            total_comb = len(colors) * len(ranks)\n            if total_comb == 0:\n                return 0\n            good_comb = 0\n            for col in colors:\n                fc = fw.get(col, 0)\n                for rank in ranks:\n                    if fc == rank and fc < 5:\n                        good_comb += 1\n            return good_comb / total_comb\n        return good / total"
+      },
+      {
+        "old_string": "            return 100 * self._play_probability(k, fw)",
+        "new_string": "            return 100 * self._play_probability(c, k, fw)"
+      },
+      {
+        "old_string": "                prob = self._play_probability(k, fw)",
+        "new_string": "                prob = self._play_probability(c, k, fw)"
+      }
+    ],
+    "check": "原 _play_probability 仅按知识集合均匀计数，未使用 rank_copies、fireworks、discard_pile 和 partner_hand，无法按可见牌估计自己未知牌分布；已改为按剩余副本加权计算播放成功率。"
+  }
+]

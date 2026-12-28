@@ -18,7 +18,7 @@
 3. 两项同时启用时，先在隔离 Docker 容器中执行脚本，再读取最新版文件。脚本可读取 `/work/turn.json`，内容为当前被测席位收到的可见 user 和 assistant 消息的 role、content 字段。它只在该次自动执行中提供。没有系统提示、模型推理、裁判结果或隐藏状态。执行成功才保留 `private/` 改动。脚本内容与登记时版本不符则取消，需重新登记。
 4. 每项结果向该成员返回最多 1,400 个字符的私有预览，可继续手动读文件。脚本无需按固定格式输出。登记和实际触发均占工具额度，实际执行也计入 Python 次数。失败会结束对应登记，基础设施异常仍按原运行器处理。没有额外的强制模型调用。
 
-[操作实现](../../src/socialrsi/agents/workspace_actions.py) · [单次输出配置](../../configs/workspace.yaml) · [回读与判断维护案例](../../docs/research/workspace-memory-proposal.md)
+[操作实现](../../src/socialrsi/agents/workspace_actions.py) · [单次输出配置](../../configs/workspace.yaml) · [判断与执行案例](../../docs/reports/knowing-doing-explained.md)
 
 ## 首轮已完成 · CI 固定开场 32 局
 

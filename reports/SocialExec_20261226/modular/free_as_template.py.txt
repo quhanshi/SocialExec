@@ -1,0 +1,40 @@
+class Candidate(Program):
+    def weight(self, c, action, outcome):
+        # Reproduce free/B's averaging set, including any exhausted identities.
+        k = c.view["own_card_knowledge"][action["card_index"]]
+        color, rank = outcome
+        colors = [k["color"]] if k.get("color") is not None else (k.get("plausible_colors") or c.view["fireworks"])
+        ranks = [k["rank"]] if k.get("rank") is not None else (k.get("plausible_ranks") or range(5))
+        return 1 if color in colors and rank in ranks else 0
+
+    def value(self, c, field, action, outcome):
+        # The template maximizes expected utility. The original minimizes mean loss.
+        v = c.view
+        color, r = outcome
+        f = v["fireworks"].get(color, 0)
+        if r < f:
+            return 0.0
+        loss = 7.0 if r == f else max(0.05, (5.0 - r) * 0.8 / (r - f))
+
+        def matches(card):
+            return card.get("color") == color and card.get("rank") == r
+
+        dc = sum(matches(x) for x in v["discard_pile"])
+        pc = sum(matches(x) for x in v["partner_hand"])
+        oc = sum(matches(x) for j, x in enumerate(v["own_card_knowledge"])
+                 if j != action["card_index"])
+        remaining = v["rank_copies"][r] - dc - pc - oc - 1
+        if remaining <= 0:
+            loss *= 2.5
+        elif remaining == 1:
+            loss *= 1.5
+        if pc > 0:
+            loss *= 0.45
+        if oc > 0:
+            loss *= 0.5
+        if dc > 0 and pc == 0 and oc == 0:
+            loss *= 1.2
+        return -loss
+
+    def suggest(self, c, rows):
+        return next(row["action"] for row in rows if row["rank"] == 1)

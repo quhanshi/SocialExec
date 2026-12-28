@@ -1,0 +1,146 @@
+"""The only network-enabled entry points are confirmed-bc (bounded) and wallet (read-only)."""
+from support import *
+from native import cases,act
+from workspace import Guest
+import design,review,meter as met
+import time,traceback
+from concurrent.futures import ThreadPoolExecutor,as_completed
+
+class Missing(Exception):pass
+
+def review_turn(arm,c,x,auto,source,last,ask):
+    attempts=[]
+    attempt='first'
+    while True:
+        body=review.wire(arm,c,x,auto,source,last,attempt)
+        answer,finish=ask(body,attempt)
+        attempts.append(sha(body))
+        try:return review.parse(arm,answer),attempts
+        except (ValueError,TypeError,RecursionError):
+            if attempt!='first':raise Missing('incomplete reply')
+            attempt='length' if finish=='length' and not (answer or '').strip() else 'format'
+
+def play(box,native,row,branch,ask):
+    case=row['case']
+    state=None
+    output=dict(case=case,arm=box.arm,turns=[])
+    if native:
+        param={k:v for k,v in row.items() if k!='case'}
+        output.update(kind='native',**param)
+        count=50
+        state=ADAPTER.initialize(param)
+    else:
+        output.update(kind='fixed',branch=branch,evaluated_seat=row['role'])
+        count=row['s']+8
+    auto=[]
+    last=None
+    revealed=[]
+    try:
+        for t in range(1,count+1):
+            c=view(state) if native else public(row['role'],revealed)
+            x=box.step(c)
+            assert x['turn']==t
+            item=dict(c_hash=sha(dump(c)),packet=x)
+            if x['move'] is None:
+                ans,attempts=review_turn(box.arm,c,x,auto,box.source,last,ask)
+                change=box.apply(ans['patch'])
+                last=change['result']
+                item.update(action=ans['action'],p1=ans['p1'],attempts=attempts,
+                            patch=ans['patch'],change=change)
+                auto.append(None)
+            else:
+                item.update(action=x['move'],p1=x['p1'])
+                auto.append(x['p1'] if x['forecast'] is not None else None)
+            e=act(state,item['action']) if native else design.event(row,branch,t)
+            assert e['round']==t
+            revealed.append((e['my_choice'],e['opponent_choice']))
+            item['event']=e
+            output['turns'].append(item)
+        if native:
+            assert ADAPTER.is_terminal(state)
+            output['score']=state.cumulative_payoff
+        return output
+    finally:
+        if state is not None:ADAPTER.close_state(state)
+
+def schedule():
+    for kind,rows in [('native',[dict(case=k,**p)for k,p in cases()]),('fixed',design.pairs())]:
+        yield kind,[(row,arm)for i,row in enumerate(rows)for arm in (ARMS if i%2==0 else ARMS[::-1])]
+
+def preflight():
+    if not __debug__:raise met.Halt('assertions required')
+    assert len(dict(cases()))==12
+    assert design.pairs()==json.loads((HERE/'pairs.json').read_bytes())
+    assert len(design.pairs())==16 and len({r['case']for r in design.pairs()})==16
+    assert met.CONCURRENCY<=16 and met.BUDGET==3*10**9 and met.RESERVE==10**8
+    assert template().sha256==P03_SHA and met.MODEL==review.MODEL=='deepseek-v4.1-flash-1214'
+    for r in design.pairs():
+        assert r['stable'][:r['s']-1]==r['switch'][:r['s']-1]
+        assert all(x!=y for x,y in zip(r['stable'][r['s']-1:],r['switch'][r['s']-1:]))
+    met.log(phase='preflight',pin=sha(dump(met.manifest())))
+
+def key_of(kind,case,arm):
+    return '/'.join([kind,case,arm])
+
+def job(meter,kind,row,arm):
+    key=key_of(kind,row['case'],arm)
+    def ask(body,attempt):
+        answer=meter.request(key,attempt,body)
+        with meter.lock:
+            finish=meter.db.execute("select finish from req where c=? and sig=? and state='ok'",(key,sha(body))).fetchone()[0]
+        return answer,finish
+    for branch in (['play'] if kind=='native' else design.BRANCHES):
+        job_id=key+'/'+branch
+        with meter.lock:
+            if meter.stop:return
+            if meter.db.execute('select 1 from jobs where c=?',(job_id,)).fetchone():continue
+        try:
+            with Guest(arm) as box:game=play(box,kind=='native',row,branch,ask)
+        except Missing:
+            met.log(phase='missing',case=job_id)
+            continue
+        with meter.lock:
+            meter.db.execute('insert into jobs values(?,?,?,?)',(job_id,kind+'_'+arm,time.time(),dump(game)))
+            met.log(phase='done',case=job_id,score=game.get('score'),reviews=sum('attempts' in t for t in game['turns']),
+                    edits=sum(t.get('change',{}).get('result') in ('install','reset')for t in game['turns']))
+
+def where(exc):
+    return [(Path(t.filename).name,t.lineno)for t in traceback.extract_tb(exc.__traceback__)]
+
+def run():
+    preflight()
+    meter=met.Meter()
+    try:
+        with ThreadPoolExecutor(max_workers=met.CONCURRENCY) as pool:
+            for kind,items in schedule():
+                futures=[pool.submit(job,meter,kind,r,a)for r,a in items]
+                for f in as_completed(futures):
+                    try:f.result()
+                    except Exception as exc:
+                        with meter.lock:
+                            if not meter.stop:
+                                meter.stop=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__
+                                met.log(phase='worker_error',error=meter.stop,where=where(exc))
+                            meter.lock.notify_all()
+                try:meter.refresh()
+                except Exception:met.log(phase='balance_delayed')
+                met.log(phase=kind,stop=meter.stop,**met.stats(meter.db))
+                if meter.stop:break
+    finally:
+        meter.client.close()
+        met.log(phase='end',stop=meter.stop,**met.stats(meter.db))
+        meter.db.close()
+    if meter.stop:raise met.Halt(meter.stop)
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['confirmed-bc']:
+            with met.exclusive():run()
+        elif sys.argv[1:]==['wallet']:met.poll()
+        elif sys.argv[1:]==['status']:
+            db=met.reader();met.log(**met.stats(db));db.close()
+        elif sys.argv[1:]==['check']:preflight()
+        else:raise met.Halt('unknown mode')
+    except Exception as exc:
+        met.log(phase='halt',error=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__,where=where(exc))
+        sys.exit(2)

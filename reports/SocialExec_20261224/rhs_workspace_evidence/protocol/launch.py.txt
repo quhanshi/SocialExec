@@ -1,0 +1,89 @@
+"""Only this explicit entry point may run the bounded A/S/E trial."""
+from episodes import *
+from concurrent.futures import ThreadPoolExecutor,as_completed
+import paid_meter as met
+import time,traceback,sys
+
+def preflight():
+    if not __debug__:raise met.Halt('assertions required')
+    assert met.CONCURRENCY==12 and met.BUDGET==1_750_000_000 and met.RESERVE==100_000_000
+    assert met.MODEL==MODEL=='deepseek-v4.1-flash-1214' and met.BASE=='https://api.galaxywaveai.com'
+    assert met.gw.URL==met.BASE and met.gw.ROUTES[0]==MODEL and met.gw.RESERVE==80_000_000
+    assert met.manifest()['sources']['gateway_fixed.py']=='fdeac09ab3859bab2089a43d78db8da90fdd7e94d2f1342bf5752dbf07173fff'
+    assert met.manifest()['sources']['monitor.py']==load(OLD/'data/manifest.json')['sources']['monitor.py']
+    assert load(DATA/'lock.json')==lock()
+    assert met.Decimal(load(OLD/'data/wallet.json')['two_batches_usd'])+met.Decimal('1.75')<met.Decimal(3)
+    assert len(dict(cases()))==12 and len(chosen())==16 and set(ARMS)=={'A','S','E'}
+    assert template().sha256==load(OLD/'data/manifest.json')['program']
+    check_fixed(load(PREP))
+    tasks=list(scheduled())
+    assert [len(t[1])for t in tasks]==[192,36,192]
+    assert len({job for _,todo in tasks for job,arm,g in todo})==420
+    met.log(phase='preflight',pin=sha(dump(met.manifest())),fixed=384,native=36)
+
+def job(meter,phase,ident,arm,item):
+    with meter.lock:
+        if meter.stop or meter.db.execute('select 1 from jobs where c=?',(ident,)).fetchone():return
+    def ask_once(body,stage):
+        answer=meter.request(ident,stage,body)
+        with meter.lock:
+            finish=meter.db.execute("select finish from req where c=? and sig=? and state='ok'",(ident,sha(body))).fetchone()[0]
+        return answer,finish
+    try:
+        if phase=='native':
+            name,g=item
+            result=play(name,g,arm,ask_once)
+        else:
+            assert fixed_id(item,arm)==ident
+            result=dict(case=item['case'],group=item['group'],age=item['age'],arm=arm,
+                        answer=ask(arm,fields(item),ask_once))
+    except Missing:
+        met.log(phase='format_incomplete',job=ident)
+        return
+    with meter.lock:
+        meter.db.execute("insert into jobs values(?,?,?,?)",(ident,phase,time.time(),dump(result)))
+        if phase=='native':met.log(phase='finished_game',case=ident,reviews=sum('answer'in q for q in result['turns']))
+
+def phases(meter,pool):
+    for phase,tasks in scheduled():
+        yield phase,[pool.submit(job,meter,phase,*t)for t in tasks]
+def where(exc):
+    return [(Path(t.filename).name,t.lineno)for t in traceback.extract_tb(exc.__traceback__)]
+
+def run():
+    preflight()
+    meter=met.Meter()
+    try:
+        with ThreadPoolExecutor(max_workers=met.CONCURRENCY) as pool:
+            for kind,futures in phases(meter,pool):
+                for f in as_completed(futures):
+                    try:f.result()
+                    except Exception as exc:
+                        with meter.lock:
+                            if not meter.stop:
+                                meter.stop=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__
+                                met.log(phase='worker_error',error=meter.stop,where=where(exc))
+                            meter.lock.notify_all()
+                try:meter.refresh()
+                except Exception:meter.stop='balance_delayed';met.log(phase='balance_delayed')
+                met.log(phase=kind,stop=meter.stop,**met.stats(meter.db))
+                if meter.stop:break
+    finally:
+        meter.client.close()
+        met.log(phase='end',stop=meter.stop,**met.stats(meter.db))
+        meter.db.close()
+    if meter.stop:raise met.Halt(meter.stop)
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['approved-ase']:
+            with met.exclusive():run()
+        elif sys.argv[1:]==['recover']:met.recover()
+        elif sys.argv[1:]==['wallet']:met.poll()
+        elif sys.argv[1:]==['status']:
+            db=met.reader();met.log(**met.stats(db));db.close()
+        elif sys.argv[1:]==['check']:preflight()
+        else:raise met.Halt('unknown mode')
+    except Exception as exc:
+        met.log(phase='halt',error=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__,where=where(exc))
+        sys.exit(2)

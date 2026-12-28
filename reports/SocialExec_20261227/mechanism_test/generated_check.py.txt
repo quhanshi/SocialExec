@@ -1,0 +1,36 @@
+    def check_candidate(self, view, move):
+        if not isinstance(view, dict) or not isinstance(move, dict):
+            return None
+        t = move.get('action_type')
+        fw = view.get('fireworks') or {}
+        if t == 'PLAY':
+            idx = move.get('card_index')
+            ks = view.get('own_card_knowledge') or []
+            if not isinstance(idx, int) or idx < 0 or idx >= len(ks):
+                return "PLAY index is not a current own hand slot"
+            k = ks[idx] or {}
+            cs = k.get('plausible_colors') or []
+            rs = k.get('plausible_ranks') or []
+            if not cs or not rs:
+                return None
+            if self._play_prob(view, idx) == 0.0:
+                return "PLAY slot %s cannot advance: no plausible color/rank equals its firework count" % idx
+            return None
+        if t == 'DISCARD':
+            if view.get('information_tokens', 0) >= 8:
+                return "DISCARD cannot earn a token: information tokens are already at maximum 8"
+            return None
+        if t in ('REVEAL_COLOR', 'REVEAL_RANK'):
+            if view.get('information_tokens', 0) <= 0:
+                return "Hint cannot be paid: no information tokens remain"
+            hand = view.get('partner_hand') or []
+            if t == 'REVEAL_COLOR':
+                col = move.get('color')
+                if not any(isinstance(card, dict) and card.get('color') == col for card in hand):
+                    return "REVEAL_COLOR %s matches no partner card" % col
+            else:
+                rank = move.get('rank')
+                if not any(isinstance(card, dict) and card.get('rank') == rank for card in hand):
+                    return "REVEAL_RANK %s matches no partner card" % rank
+            return None
+        return None

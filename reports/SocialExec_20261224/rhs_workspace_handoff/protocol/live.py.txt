@@ -1,0 +1,88 @@
+"""Development experiment. Only 'live-approved-12' below can submit a paid request."""
+from native import cases, played_game, Guest, MODES
+from support import sha, dump, HERE, lines
+from review import wire, parse, MODEL
+import meter as met
+import sys, time, traceback
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+
+def preflight():
+    inputs = lines(HERE/'dev/native_baseline.jsonl')
+    assert len(inputs) == len(dict(cases())) == 12
+    from support import public
+    samples = []
+    for (key, params), g in zip(cases(), inputs):
+        assert g['case'] == key and all(g[k] == v for k,v in params.items())
+        history = []
+        for t in g['turns']:
+            c = public(g['evaluated_seat'], history)
+            assert sha(dump(c)) == t['c_hash']
+            for m, note in t['review'].items():
+                if note is not None:
+                    request = wire(c, note)
+                    assert all(x not in request for x in ('WSLS', 'ToM2', 'rhs_s', 'q_truth', 'seed'))
+                    samples.append(len(request.encode()))
+            history.append((t['event']['my_choice'], t['event']['opponent_choice']))
+    assert parse('{"action":0}') == 0 and parse('{"action":1}') == 1
+    met.log(phase='offline_preflight',n=len(samples),max_bytes=max(samples),pin=sha(dump(met.manifest())))
+
+
+def job(meter, mode, case, params):
+    key=case+'/'+mode
+    with meter.lock:
+        if meter.stop or meter.db.execute("select 1 from jobs where c=?", (key,)).fetchone():
+            return
+    def reviewer(c, note):
+        reply = meter.request(case, 'action', wire(c, note))
+        return parse(reply)
+    with Guest() as box:
+        game=played_game(box, case, params, mode, reviewer)
+    with meter.lock:
+        meter.db.execute('insert into jobs values(?,?,?,?)',(key,mode,time.time(),dump(game)))
+        met.log(phase='done',mode=mode,case=case,score=game['score'],
+                asks=sum(t['packet']['receipt'] is not None for t in game['turns']))
+
+
+def run():
+    preflight()
+    meter=met.Meter()
+    try:
+        with ThreadPoolExecutor(max_workers=met.CONCURRENCY) as pool:
+            for mode in MODES[1:]:
+                futures=[pool.submit(job,meter,mode,c,p) for c,p in cases()]
+                for f in as_completed(futures):
+                    try:f.result()
+                    except Exception as exc:
+                        with meter.lock:
+                            if not meter.stop:
+                                meter.stop=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__
+                                met.log(phase='worker_error',error=meter.stop,where=where(exc))
+                            meter.lock.notify_all()
+                try:meter.refresh()
+                except Exception:met.log(phase='balance_delayed')
+                met.log(phase=mode,stop=meter.stop,**met.stats(meter.db))
+                if meter.stop:break
+    finally:
+        meter.client.close()
+        met.log(phase='end',stop=meter.stop,**met.stats(meter.db))
+        meter.db.close()
+    if meter.stop:raise met.Halt(meter.stop)
+
+
+def where(exc):
+    return [(Path(t.filename).name,t.lineno)for t in traceback.extract_tb(exc.__traceback__)]
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['live-approved-12']:
+            with met.exclusive():run()
+        elif sys.argv[1:]==['wallet']:met.poll()
+        elif sys.argv[1:]==['status']:
+            db=met.reader();met.log(**met.stats(db));db.close()
+        elif sys.argv[1:]==['check']:preflight()
+        else:raise met.Halt('unknown mode')
+    except Exception as exc:
+        met.log(phase='halt',error=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__,where=where(exc))
+        sys.exit(2)

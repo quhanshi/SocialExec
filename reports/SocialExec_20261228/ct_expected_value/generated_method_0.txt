@@ -1,0 +1,125 @@
+
+    def value_branches(self, c, move):
+        view = c.view
+        ev = self.evaluate_action(c, move)
+        facts = ev.get('facts', {})
+        outcomes = ev.get('outcomes', [])
+        if not facts.get('legal', False):
+            return {
+                'branches': [{
+                    'condition': 'illegal action; no legal outcome',
+                    'p': 1.0,
+                    'gain': None,
+                    'cost': None,
+                    'terminal': False,
+                    'continuation': None
+                }],
+                'assumptions': 'Legality is taken from the visible view; no hidden response or future interaction is assumed.'
+            }
+        a = move.get('action')
+        if a == 'withdraw':
+            o = outcomes[0] if outcomes else {}
+            return {
+                'branches': [{
+                    'condition': 'immediate withdrawal; initial holdings kept',
+                    'p': 1.0,
+                    'gain': o.get('gain', 0.0),
+                    'cost': o.get('cost', 1.0),
+                    'terminal': True,
+                    'continuation': 0.0
+                }],
+                'assumptions': 'Withdrawal is treated as ending negotiation and keeping initial holdings.'
+            }
+        if a == 'accept':
+            incoming = view.get('incoming_offer_for_me')
+            if incoming is None:
+                return {
+                    'branches': [{
+                        'condition': 'accept requested but incoming offer not visible',
+                        'p': 1.0,
+                        'gain': None,
+                        'cost': None,
+                        'terminal': False,
+                        'continuation': None
+                    }],
+                    'assumptions': 'can_accept is visible but the incoming allocation is missing, so value is unknown.'
+                }
+            o = outcomes[0] if outcomes else {}
+            return {
+                'branches': [{
+                    'condition': 'immediate accept of incoming offer',
+                    'p': 1.0,
+                    'gain': o.get('gain'),
+                    'cost': o.get('cost', 1.0),
+                    'terminal': True,
+                    'continuation': 0.0
+                }],
+                'assumptions': 'Acceptance is final and valued from the visible incoming allocation; hidden opponent goal is irrelevant.'
+            }
+        if a != 'propose':
+            return {
+                'branches': [{
+                    'condition': 'unknown legal action; outcome not modeled',
+                    'p': 1.0,
+                    'gain': None,
+                    'cost': None,
+                    'terminal': False,
+                    'continuation': None
+                }],
+                'assumptions': 'The action is not among the native actions, so its return is unknown.'
+            }
+        p_accept = self.forecast(c, move)
+        p_accept = float(p_accept) if isinstance(p_accept, (int, float)) else 0.0
+        o0 = outcomes[0] if outcomes else {}
+        branches = [{
+            'condition': 'other player accepts your proposed final allocation on immediate reply',
+            'p': p_accept,
+            'gain': o0.get('gain'),
+            'cost': o0.get('cost', 2.0),
+            'terminal': True,
+            'continuation': 0.0
+        }]
+        residual = 1.0 - p_accept
+        if residual > 0.0:
+            q_timeout = 0.05
+            maxa = view.get('max_actions')
+            elapsed = view.get('actions_elapsed')
+            if isinstance(maxa, (int, float)) and isinstance(elapsed, (int, float)) and maxa > 0:
+                remaining = maxa - elapsed
+                if remaining <= 1:
+                    q_timeout = 1.0
+                elif remaining <= 3:
+                    q_timeout = 0.25
+            q_counter = 0.65 * (1.0 - q_timeout)
+            q_withdraw = 0.35 * (1.0 - q_timeout)
+            p_counter = residual * q_counter
+            p_withdraw = residual * q_withdraw
+            p_timeout = residual - p_counter - p_withdraw
+            branches.append({
+                'condition': 'other player counters; negotiation remains open',
+                'p': p_counter,
+                'gain': 0.0,
+                'cost': 2.0,
+                'terminal': False,
+                'continuation': None
+            })
+            branches.append({
+                'condition': 'other player withdraws; initial holdings kept',
+                'p': p_withdraw,
+                'gain': 0.0,
+                'cost': 2.0,
+                'terminal': True,
+                'continuation': 0.0
+            })
+            branches.append({
+                'condition': 'timeout or no reply; initial holdings kept',
+                'p': p_timeout,
+                'gain': 0.0,
+                'cost': 1.0,
+                'terminal': True,
+                'continuation': 0.0
+            })
+        return {
+            'branches': branches,
+            'assumptions': 'Acceptance uses forecast over uniformly possible hidden opponent goals; opponent reply policy is unknown. Nonacceptance split is estimated 65/35 counter/withdraw with timeout probability 5% (raised near max_actions); counter continuation is unknown.'
+        }

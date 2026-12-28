@@ -1,0 +1,17 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "    def _risk(self,k,fw):\n        if not k: return 4\n        kr=self._known(k)\n        if kr:\n            col,r=kr; cur=fw.get(col,0)\n            if cur==5 or r<cur: return 0\n            if r==cur: return 10\n            return 5\n        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []\n        if cs and rs:\n            for col in cs:\n                if fw.get(col,0) in rs: return 8\n        return 4",
+        "new_string": "    def _risk(self,k,fw):\n        if not k: return 4\n        def cost(col,r):\n            cur=fw.get(col,0)\n            if cur>=5 or r<cur: return 0.0\n            if r==cur: return 10.0\n            return 4.0\n        kr=self._known(k)\n        if kr: return cost(kr[0],kr[1])\n        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []\n        if not cs or not rs: return 4\n        tot=0.0\n        for col in cs:\n            for r in rs: tot+=cost(col,r)\n        return tot/float(len(cs)*len(rs))"
+      },
+      {
+        "old_string": "                pk=pknow[i] if i<len(pknow) else {}\n                if self._known(pk)==(col,rank): continue",
+        "new_string": "                pk=pknow[i] if i<len(pknow) else {}\n                if self._safe(pk,fw): continue"
+      }
+    ],
+    "check": "提示分支原先只用 _known 判断搭档已知无歧义的颜色和 rank，未判断搭档能否由单值 plausible 集合推出该牌可安全打出；现改用 _safe 避免重复提示。弃牌估值改用各 plausible 颜色与 rank 组合的平均损失，使死牌损失为 0、可安全打出的牌代价最高。"
+  }
+]

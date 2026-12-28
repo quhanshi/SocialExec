@@ -74,6 +74,20 @@ def markdown(report):
         f"在途预留 {status['held_usd']} 美元，合计记账 {status['booked_usd']}/{status['budget_usd']} 美元。",
         "",
     ]
+    if report.get("protocol", {}).get("provider") == "amd":
+        p = report["protocol"]
+        usage = status["usage"]
+        lines[-2] = (
+            f"AMD {p['model']} · {p['shard']} · {p['effort']}。"
+            f"输入 {usage.get('input_tokens', 0)} token，输出 {usage.get('output_tokens', 0)} token。"
+            "账户每日额度按 AMD points 记录。"
+        )
+        if change := p.get("sampling_change"):
+            lines += [
+                f"请求编号至 {change['last_previous_id']}（含）使用 medium、温度 0，"
+                "随后使用 high 并省略温度。AMD 将两者映射到同一推理档位。"
+                "下表跨温度设置汇总，逐局标记见 games.csv 的 sampling 列。", ""
+            ]
     if status.get("budget_cny"):
         lines += [
             f"人民币预算 {status['budget_cny']} 元，按高峰单价估计 {status['estimated_cny']} 元，"
@@ -123,6 +137,12 @@ def markdown(report):
         lines += ["", "主动计划和代码维护意图单列在整局记录中。未登记或无法核验的计划不补抽。"]
     else:
         lines += ["先计算同条件分差，再在独立开局内平均。区间按开局有放回重采样 10,000 次。小样本仅作描述。"]
+        if report.get("protocol", {}).get("primary") == "HistoryReplay":
+            lines += [
+                "半正式整局验证。HistoryReplay 为 SocialExec H，模型可授权程序连续行动。"
+                "四主组为 HistoryReplay、Text、Program 和 Generic。H 的工具次数统计 pytest 测试次数。",
+                "分机报告只含每个开局的一个席位。合并两机后按开局聚类重新计算配对区间。",
+            ]
         for name, block in tables.items():
             lines += [
                 "",
@@ -185,9 +205,16 @@ def export(root: Path):
         db.db.execute("BEGIN")
         spec, status, results = db.get("manifest"), db.status(), db.results()
         grouped = defaultdict(list)
+        change = spec["protocol"].get("sampling_change")
+        sampling = {}
 
         def requests():
             for r in db.export():
+                if change:
+                    label = "temperature_0" if r["id"] <= change["last_previous_id"] else "provider_default"
+                    r["sampling"] = label
+                    if sampling.setdefault(r["job"], label) != label:
+                        sampling[r["job"]] = "mixed"
                 grouped[r["job"]].append(
                     {
                         k: r[k] if k != "usage" else encode(r[k]) if r[k] else None
@@ -206,7 +233,8 @@ def export(root: Path):
                 yield encode(r) + "\n"
 
         atomic_text(root / "requests.jsonl", requests())
-        costs = {k: totals(grouped[k]) for k in spec["jobs"]}
+        amd = spec["protocol"].get("provider") == "amd"
+        costs = {k: totals(grouped[k], amd=amd) for k in spec["jobs"]}
     report = summarize(spec, status, results, costs)
     save_snapshot(root / "report.json", report)
     save_snapshot(root / "results.json", results)
@@ -231,7 +259,7 @@ def export(root: Path):
                 "estimated_cny",
                 "booked_cny",
                 "booked_usd",
-            ]
+            ] + (["input_tokens", "output_tokens"] if amd else []) + (["sampling"] if change else [])
         )
         for key, spec_row in spec["jobs"].items():
             result = results.get(key, {})
@@ -249,7 +277,8 @@ def export(root: Path):
                         "booked_cny",
                         "booked_usd",
                     )
-                ]
+                ] + ([costs[key]["usage"].get(k, 0) for k in ("input_tokens", "output_tokens")] if amd else [])
+                + ([sampling.get(key, "no_requests")] if change else [])
             )
         atomic_text(root / "games.csv", [buf.getvalue()])
     return report

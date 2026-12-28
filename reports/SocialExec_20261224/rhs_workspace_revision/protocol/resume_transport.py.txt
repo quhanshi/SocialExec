@@ -1,0 +1,95 @@
+"""Single-call transport recovery, explicitly limited to the interrupted p03 C seat.
+Preserve the no-response row and the full $0.10 reservation even after reconciliation.
+No treatment changes. Only the previously scheduled two branches can run.
+"""
+import json,time,threading,sys,httpx
+from decimal import Decimal
+from live import met,job,preflight,where,design,sha,dump
+from support import HERE
+PIN='18922124fc952b24b0442d5a0f8a1da50b19716c22debcd68bbebb1fd7afdc87'
+SIG='70fbe28feffbe935c7d32f0e37279461dcbff1cfe9edbe8e8d4a4e8cbe932d9e'
+KEY='fixed/p03/C'
+
+def verify(db):
+    assert sha(dump(met.manifest()))==PIN
+    assert db.execute("select v from config where k='design'").fetchone()[0]==dump(met.manifest())
+    assert db.execute("select v from config where k='cap'").fetchone()[0]==dump([3*10**9,10**8,'1.25'])
+    assert tuple(db.execute('select count(*),max(id)from req').fetchone())==(309,309)
+    assert tuple(db.execute('select count(*) from jobs').fetchone())==(86,)
+    assert not db.execute("select 1 from jobs where c like 'fixed/p03/C/%'").fetchone()
+    r=db.execute('select * from req where id=250').fetchone()
+    assert (r['state'],r['reserved'],r['c'],r['stage'],r['sig'],r['answer'],r['http'],r['code'])==(
+        'unknown',met.RESERVE,KEY,'first',SIG,None,0,'RemoteProtocolError')
+    assert sha(r['body'])==SIG
+    stats=met.stats(db)
+    assert stats['states']=={'ok':308,'unknown':1}
+    # The account already settled above the priced receipts. No attribution to a specific token count.
+    after=[Decimal(x[0]) for x in db.execute('select val from wallet where t>? order by t',(r['ended'],))]
+    residual=Decimal(stats['drop'])-Decimal(stats['estimated'])
+    assert len(after)>=2 and after[-1]==after[-2] and 0<=residual<Decimal('0.10')
+    assert stats['guarded_usd']<.81 and Decimal(stats['drop'])<Decimal('.81')
+    return dict(pin=PIN,id=250,call=SIG,drop=stats['drop'],receipt_estimate=stats['estimated'],
+                prior_difference=str(residual),reserved_in_full='0.10',when='before recovery',
+                scope=KEY,version=sha((HERE/'resume_transport.py').read_bytes()))
+
+class Recovery(met.Meter):
+    def __init__(self):
+        if (HERE/'CLOSED').exists() or (HERE/'PAUSE').exists():raise met.Halt('closed or paused')
+        self.lock=threading.Condition(threading.RLock())
+        self.db=db=met.init_db(met.DB)
+        self.acct=met.safe_account()
+        met.check_binding(db,self.acct)
+        self.stop=None
+        self.refresh()
+        proof=verify(db)
+        db.execute('insert into config values(?,?)',('one_transport_recovery',dump(proof)))
+        self.spent=db.execute('select sum(reserved)from req').fetchone()[0]
+        self.initialok=True
+        self.total_limits=self.streak=self.last=self.active=self.pause_until=0
+        self.delay=.6;self.maxactive=1
+        self.client=httpx.Client(base_url=met.BASE+'/v1/',headers={'Authorization':'Bearer '+self.acct.api_key},
+                    timeout=httpx.Timeout(420,connect=20),follow_redirects=False,
+                    limits=httpx.Limits(max_connections=1,max_keepalive_connections=1))
+        met.log(phase='preserved_unknown',**proof)
+    def reserve(self,c,stage,wire):
+        if c!=KEY or self.active or self.stop or (HERE/'PAUSE').exists():raise met.Halt('wrong recovery scope')
+        if self.db.execute('select count(*)from req where id>309').fetchone()[0]>=12:raise met.Halt('recovery limit')
+        if sha(wire)!=SIG or self.db.execute('select 1 from req where id>309').fetchone():
+            # Exactly the original admission rules for all other inputs, including cache and rate limits.
+            return super().reserve(c,stage,wire)
+        with self.lock:
+            previous=self.db.execute('select * from req where id=250').fetchone()
+            assert wire==previous['body'] and stage==previous['stage'] and len(wire.encode())<=met.MAX_INPUT_BYTES
+            protected=max(self.spent,self.drop+met.RESERVE)
+            if protected+met.RESERVE>met.BUDGET:raise met.Halt('budget_guard')
+            r=self.db.execute("insert into req(c,stage,sig,body,started,state,reserved) values(?,?,?,?,?,'held',?)",
+                              (c,stage,SIG,wire,time.time(),met.RESERVE))
+            self.spent+=met.RESERVE;self.active+=1;self.last=time.monotonic()
+            self.db.execute('insert into usage_log values(?,?,?)',(time.time(),protected+met.RESERVE,self.active))
+            assert r.lastrowid==310
+            return r.lastrowid,None
+
+def run():
+    preflight()
+    meter=Recovery()
+    try:
+        z=next(r for r in design.pairs() if r['case']=='p03')
+        assert z['s']==15
+        job(meter,'fixed',z,'C')
+        assert meter.db.execute('select count(*) from jobs').fetchone()[0]==88
+    finally:
+        meter.client.close()
+        try:meter.refresh()
+        except Exception:met.log(phase='balance_delayed')
+        met.log(phase='end_recovery',stop=meter.stop,**met.stats(meter.db))
+        meter.db.close()
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['check']:
+            db=met.reader();met.log(**verify(db));db.close()
+        elif sys.argv[1:]==['resume-p03-c']:
+            with met.exclusive():run()
+        else:raise met.Halt('requires explicit mode')
+    except Exception as exc:
+        met.log(phase='halt',error=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__,where=where(exc))
+        sys.exit(2)

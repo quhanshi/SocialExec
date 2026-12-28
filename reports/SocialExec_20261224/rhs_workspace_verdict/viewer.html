@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>新旧预测成绩能帮助模型吗？ · SocialExec 实测</title>
+<style>
+:root{--text:#142a36;--muted:#49636b;--line:#d6dfdc;--sea:#046c69;--blue:#385eac;--rust:#ab4528;--tint:#e4f5ee}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f2;color:var(--text);font:16px/1.66 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{width:min(1100px,93%);margin:auto}
+header{background:#112d39;color:white;border-bottom:5px solid #2bb39b;padding:32px 0}
+header small{color:#a5e1ce;letter-spacing:.12em}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(25px,3.5vw,41px);line-height:1.35;margin-top:12px}
+h2{font-size:clamp(21px,2.5vw,26px);letter-spacing:-.02em}h3{font-size:17px}
+header p{color:#dfebee;max-width:870px;margin-bottom:0}
+main{padding:22px 0}section{margin-bottom:18px;padding:25px;background:white;border:1px solid var(--line);border-radius:16px}
+p:last-child{margin-bottom:0}small,.note,footer{color:var(--muted);font-size:14px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.stats>div,.panel{background:#fff;padding:16px 18px;border:1px solid var(--line);border-radius:13px}
+.stats b{display:block;font-size:28px;line-height:1.45}.b{color:var(--blue)}.c,.plus{color:var(--sea)}.minus{color:var(--rust)}
+.flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.space{justify-content:space-between}
+.picker{display:flex;gap:5px;flex-wrap:wrap}
+button,select{font:inherit;line-height:1.4;font-size:14px;color:var(--text);background:#fff;border:1px solid #b8c9c6;cursor:pointer;border-radius:7px;padding:8px 11px;max-width:100%}
+button:hover{border-color:var(--sea);background:#eef8f4}
+button[aria-pressed=true]{background:#123f4c;border-color:#123f4c;color:#fff}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #e3964e;outline-offset:2px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:15px}td,th{border-bottom:1px solid #e0e7e5;text-align:right;padding:9px 12px}th{font-weight:600;background:#f0f5f4}
+td:first-child,th:first-child{text-align:left}
+.callout{margin:16px 0;padding:14px 18px;background:var(--tint);border-left:4px solid #068572}
+.panel{background:#f9fbfa}.panel small{display:block}.panel strong{font-size:20px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+#cases{margin:12px 0}#editor{margin-top:14px}
+#edits{margin:12px 0}details{padding:10px 0}summary{cursor:pointer;font-weight:600;color:var(--sea)}
+pre{background:#142f39;color:#d2f6e7;padding:15px;border-radius:9px;overflow:auto;font:13px/1.55 Consolas,monospace;tab-size:4}
+#series{position:relative}.legend{display:inline-block;width:12px;height:4px;vertical-align:middle;margin:0 5px 2px 12px}
+.legend:first-child{margin-left:0}.bb{background:var(--blue)}.cc{background:var(--sea)}
+#noise{margin:8px 0 14px}.chart{min-width:0}.chart .summary{font-size:14px}
+footer{padding:0 0 38px}a{color:var(--sea)}#transcript{margin-top:16px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;gap:8px}.stats>div,.panel{padding:12px}.stats b{font-size:23px}body{font-size:15px}section{padding:17px 14px}header{padding:24px 0}td,th{padding:8px;font-size:14px}.note,small{font-size:13px}}
+@media(max-width:600px){
+main>section:first-of-type th,main>section:first-of-type td{font-size:12px;padding:8px 3px}
+#series{overflow:auto}#series svg{min-width:510px}
+}
+@media print{body{background:white}section{break-inside:avoid}header{background:white;color:var(--text)}header p,header small{color:var(--muted)}}
+
+header{background:#102c37}
+#record,#nse{margin:12px 0}
+#record select{width:min(580px,100%);font-size:15px}
+.badge{display:inline-block;border-radius:6px;font-size:13px;padding:3px 8px;background:#edf1f1;color:#31505a;margin:1px 4px 1px 0}
+.timeline{width:100%;display:flex;gap:5px;align-items:center;margin:8px 0 16px}
+.timeline>span{height:11px;min-width:1px;border-radius:3px}
+.chip{background:#f3f6f7;border:1px solid #d8e2e4;border-radius:10px;padding:14px;min-width:0}
+.chip b,.number{display:block;font-size:23px;margin:4px 0}
+.hint{color:var(--muted);font-size:14px}
+.selector{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+#results .panel{padding:16px}
+#results b{font-size:23px}
+.yes{background:#e4f5ee;border-color:#a3d3c3}
+#records{padding-inline:0}
+#records td, #records th{padding:7px 9px}
+.key{font-size:12px;letter-spacing:.03em;color:#56726f}
+#table-fixed{margin:12px 0}
+.muted{color:#526971}.bar{display:flex;gap:8px;align-items:center;height:32px}
+.bar span{height:9px;border-radius:3px;display:block}
+.bar b{min-width:60px;font-size:15px}
+#record .picker{gap:4px}pre{max-height:340px}
+@media(max-width:660px){.selector{grid-template-columns:1fr}#records th,#records td{font-size:12px;padding:7px 5px}.stats b{font-size:20px}.bar b{font-size:14px}.compact{gap:8px}.compact .panel{padding:11px}#results b{font-size:20px}.compact{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head><body>
+<header><div><small>SOCIALEXEC　/　重复捉迷藏　/　2026.12.24</small>
+<h1>给模型看新旧程序的成绩，它会选得更好吗？</h1>
+<p id="intro"></p></div></header>
+<main>
+<div class="stats" id="kpi"></div>
+<section><h2>01　整局得分取决于哪些开局？</h2>
+<p>程序连续预测错两次，或已自动打满八手，就把当前一手交给模型。R 和 D 都能保留、回退、恢复初始程序或改写函数。只有 D 额外看到两版在相同历史上的逐次预测与得分。第一次出现对照前，两组共用同一模型回答。</p>
+<div class="scroll"><table><thead><tr><th>对手</th><th>配对</th><th class="b">R 隐藏</th><th class="c">D 显示</th><th>差值</th><th>提高 / 平 / 降</th></tr></thead><tbody id="main"></tbody></table></div>
+<div class="callout" id="scoreNote"></div>
+<details><summary>逐一查看 12 个开局</summary><div class="scroll"><table><thead><tr><th>开局</th><th>R</th><th>D</th><th>D − R</th><th>首次展示</th><th>首次不同动作</th><th>首次运行不同版本</th></tr></thead><tbody id="native"></tbody></table></div></details>
+<p class="note">净分按赢一手 +1、输一手 −1 累计，最高 50 分。横线表示该事件没有发生。只有三个独立环境种子，不能从 12 个角色与对手组合推断稳定增益。</p></section>
+<section><h2>02　同一局面，只拿掉成绩记录</h2>
+<p id="pairNote"></p>
+<div class="grid compact" id="rank"></div>
+<div class="callout" id="rankNote"></div>
+<p class="note">下拉列表按 44 条路径记录展示。4 个复核点在合成前史分叉前共用，选择统计去重后共 40 个。命中数的分母只含明确猜测方向的轮次。Brier 用实际揭晓的动作评分，越低越好。</p>
+<div class="selector" id="record"><select aria-label="选择同一局面复核点" id="event"></select><div class="picker"><button id="prev" type="button">上一个</button><button id="next" type="button">下一个</button></div></div>
+<div id="reading" aria-live="polite">
+<div id="state"></div>
+<div class="scroll" id="records"><table><thead><tr><th>版本</th><th>明确猜中</th><th>过去 Brier ↓</th><th>状态</th></tr></thead><tbody id="versions"></tbody></table></div>
+<details><summary>核对每手预测和已揭晓结果</summary><div class="scroll"><table><thead><tr><th>轮次</th><th>对手出手</th><th>当前版预测选 1</th><th>前版预测选 1</th></tr></thead><tbody id="preds"></tbody></table></div></details>
+<div class="grid compact" id="results"></div>
+<div id="meaning" class="callout"></div>
+<details><summary>查看这次复核前保留的两个版本</summary><div id="code"></div></details>
+</div></section>
+<section><h2>03　选完后，继续打会怎样？</h2>
+<p>把模型接管时的出手固定为 D 的实测动作。只替换它为下一手选定的程序，分别从相同的原生对局状态继续，允许对手随互动改变选择。续局中不再调用模型。</p>
+<div class="picker" id="horizons"></div><div id="fork"></div>
+<h3>只看最后选择了不同程序的复核点</h3>
+<p>同一局面给出不同版本的有 9 次，其中 7 次改变了选择类别，另 2 次都选择改写，但写出了不同函数。以下按相同的后续公开历史核对概率 MSE，数值越低越好。</p>
+<div class="scroll"><table><thead><tr><th>观察范围</th><th>可比较</th><th>隐藏</th><th>显示</th><th>改善 / 变差</th></tr></thead><tbody>
+<tr><td>原观察期，最多八手</td><td>7</td><td>0.0592</td><td>0.1285</td><td>0 / 7</td></tr>
+<tr><td>事后补足合成路径的八手</td><td>9</td><td>0.0693</td><td>0.0901</td><td>3 / 6</td></tr>
+</tbody></table></div>
+<p class="note">第一个范围中，两次决策发生在合成观测最后一手，无法观察后效。第二行只对合成序列使用原先冻结的后续动作，原生局到第 50 手截止。未向模型新增提问。两个范围都没有显示稳定的预测优势。</p>
+<h3>看过成绩才回退的七次，结果如何？</h3>
+<p>这七次中，有六次从保留改为回退，一次从重写改为回退。逐条点选可查看上段成绩和模型的实际决定。</p>
+<div class="picker" id="scope"></div>
+<div id="subset" class="callout" aria-live="polite"></div>
+<div class="scroll"><table><thead><tr><th>复核点</th><th>隐藏时选择</th><th>后续手数</th><th>隐藏 MSE</th><th>显示 MSE</th><th>变化</th></tr></thead><tbody id="outcomes"></tbody></table></div>
+<p class="note">每个复核点先求窗口内平均误差，再对复核点等权平均。合成与原生可以分开查看。各窗口可能重叠，同一开局也可能有多次复核，窗口累计分不能视为真实整局分差。</p></section>
+<section><h2>04　保持原规律和中途转向</h2>
+<p>16 对固定前史共享本方行动和随机扰动。每条前史在分叉后分别获得 2、4、6、8 条反馈时预测对手下一手，建议不会改变这段历史。两个指标都越低越好。</p>
+<div class="flex space" id="nse"><div id="noise" class="picker"></div><div id="metric" class="picker"></div></div>
+<div class="grid" id="prediction"></div>
+<div class="scroll"><table id="table-fixed"><thead><tr><th>反馈数</th><th>稳定 R</th><th>稳定 D</th><th>反转 R</th><th>反转 D</th></tr></thead><tbody id="ages"></tbody></table></div>
+<p class="note" id="fixedLabel"></p>
+<div class="callout" id="fixedNote"></div>
+<p class="note">真实概率仅用于本地事后评分，没有在每个时点询问“规则是否切换”。这里无法给出正式检出率、误报率和检出延迟。</p>
+</section>
+<section><h2>05　证据与运行范围</h2><p id="info"></p>
+<p class="note" id="limits"></p>
+<p><a href="README.md">完整研究记录</a>　<a href="tables/native_pairs.csv">原生得分</a>　<a href="tables/matched_choices.csv">同局面选择</a>　<a href="tables/fixed_points.csv">固定评分点</a>　<a href="REPRODUCE.md">复算说明</a></p></section>
+</main>
+<footer>SocialExec　·　工作区机制开发验证　/　GalaxyWaveAI　·　deepseek-v4.1-flash-1214</footer>
+<script id="raw" type="application/json">__RAW__</script>
+<script>__CLIENT__</script>
+</body></html>

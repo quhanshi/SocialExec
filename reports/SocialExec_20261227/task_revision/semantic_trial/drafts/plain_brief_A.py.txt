@@ -1,0 +1,222 @@
+class Rules(Program):
+    ALL_RANKS = (1, 2, 3, 4, 5)
+
+    def _info(self, v, idx):
+        own = v.get('own_card_knowledge') or []
+        k = own[idx] if idx is not None and 0 <= idx < len(own) else {}
+        fw = v.get('fireworks') or {}
+        cols = k.get('plausible_colors')
+        if cols is None:
+            if k.get('color'):
+                cols = [k['color']]
+            else:
+                cols = list(fw.keys()) if fw else []
+        ranks = k.get('plausible_ranks')
+        if ranks is None:
+            if k.get('rank') is not None:
+                ranks = [k['rank']]
+            else:
+                ranks = list(self.ALL_RANKS)
+        return cols, ranks
+
+    def _play_prob(self, v, idx):
+        cols, ranks = self._info(v, idx)
+        if not cols or not ranks:
+            return 0.0
+        fw = v.get('fireworks') or {}
+        good = total = 0
+        for col in cols:
+            cur = fw.get(col, 0)
+            for r in ranks:
+                total += 1
+                if cur == r and cur < 5:
+                    good += 1
+        return good / total if total else 0.0
+
+    def _copies_total(self, v, r):
+        rc = v.get('rank_copies')
+        if isinstance(rc, dict):
+            for key in (r, str(r)):
+                if key in rc:
+                    try:
+                        return int(rc[key])
+                    except (TypeError, ValueError):
+                        pass
+        elif isinstance(rc, (list, tuple)) and 1 <= r <= len(rc):
+            try:
+                return int(rc[r - 1])
+            except (TypeError, ValueError):
+                pass
+        if r == 1:
+            return 3
+        if r == 5:
+            return 1
+        return 2
+
+    def _discard_cost(self, v, idx):
+        cols, ranks = self._info(v, idx)
+        fw = v.get('fireworks') or {}
+        partner = v.get('partner_hand') or []
+        discard = v.get('discard_pile') or []
+        cost = 0.0
+        for col in cols:
+            cur = fw.get(col, 0)
+            if cur >= 5:
+                continue
+            for r in ranks:
+                if r == cur:
+                    c = 3.0
+                elif r > cur:
+                    c = 1.0
+                else:
+                    c = 0.0
+                if c <= 0.0:
+                    continue
+                seen_partner = 0
+                seen_discard = 0
+                for x in partner:
+                    if isinstance(x, dict) and x.get('color') == col and x.get('rank') == r:
+                        seen_partner += 1
+                for x in discard:
+                    if isinstance(x, dict) and x.get('color') == col and x.get('rank') == r:
+                        seen_discard += 1
+                total = self._copies_total(v, r)
+                remaining_after = total - seen_partner - seen_discard - 1
+                if seen_partner > 0:
+                    c *= 0.6
+                elif remaining_after <= 0:
+                    c *= 1.8
+                elif seen_discard > 0:
+                    c *= 1.2
+                if c > cost:
+                    cost = c
+        return cost
+
+    def _hint_score(self, v, act):
+        hand = v.get('partner_hand') or []
+        fw = v.get('fireworks') or {}
+        pknow = v.get('partner_card_knowledge') or []
+        typ = act.get('action_type')
+        if typ == 'REVEAL_RANK':
+            key, value = 'rank', act.get('rank')
+        elif typ == 'REVEAL_COLOR':
+            key, value = 'color', act.get('color')
+        else:
+            return -10.0
+        tok = v.get('information_tokens', 0)
+        if tok <= 0:
+            return -1.0
+        safe = useful = new_info = dead = 0
+        for i, x in enumerate(hand):
+            if not isinstance(x, dict) or x.get(key) != value:
+                continue
+            col = x.get('color')
+            r = x.get('rank')
+            cur = fw.get(col, 0)
+            if cur < 5 and r == cur:
+                safe += 1
+            elif cur >= 5 or (r is not None and r < cur):
+                dead += 1
+            else:
+                useful += 1
+            k = pknow[i] if i < len(pknow) and isinstance(pknow[i], dict) else {}
+            if typ == 'REVEAL_RANK':
+                known = k.get('rank') == value
+                if not known and k.get('plausible_ranks') is not None and len(k.get('plausible_ranks')) == 1 and k['plausible_ranks'][0] == value:
+                    known = True
+            else:
+                known = k.get('color') == value
+                if not known and k.get('plausible_colors') is not None and len(k.get('plausible_colors')) == 1 and k['plausible_colors'][0] == value:
+                    known = True
+            if not known:
+                new_info += 1
+        score = safe * 3.5 + useful * 0.5 + new_info * 0.7 - dead * 0.2
+        if tok <= 1:
+            score *= 0.4
+        if new_info == 0:
+            score -= 1.0
+        return score
+
+    def _score(self, v, act):
+        typ = act.get('action_type')
+        fw = v.get('fireworks') or {}
+        if typ == 'PLAY':
+            idx = act.get('card_index')
+            p = self._play_prob(v, idx)
+            cols, ranks = self._info(v, idx)
+            score_now = sum(fw.values())
+            finish = False
+            if 5 in ranks:
+                for c in cols:
+                    if fw.get(c, 0) == 4:
+                        finish = True
+                        break
+            bonus = 5.0 if p > 0.99 and finish else 0.0
+            life = v.get('life_tokens', 3)
+            if life <= 1:
+                risk = max(20.0, 2.0 * score_now)
+            elif life == 2:
+                risk = max(8.0, 1.0 * score_now)
+            else:
+                risk = 2.0
+            return p * 10.0 - (1.0 - p) * risk + bonus * p
+        if typ == 'DISCARD':
+            cost = self._discard_cost(v, act.get('card_index'))
+            tok = v.get('information_tokens', 0)
+            if tok >= 8:
+                base = 0.3
+            elif tok == 0:
+                base = 2.5
+            else:
+                base = 1.5
+            return base - cost * 0.5
+        if typ in ('REVEAL_RANK', 'REVEAL_COLOR'):
+            return self._hint_score(v, act)
+        return -5.0
+
+    def suggest(self, c, rows):
+        if not rows:
+            return None
+        v = c.view
+        scored = []
+        for row in rows:
+            act = row.get('action') if isinstance(row, dict) else row
+            if act is not None:
+                scored.append((self._score(v, act), act, row))
+        if not scored:
+            return choose_fallback(self.fallback, c, rows)
+        scored.sort(key=lambda x: x[0], reverse=True)
+        best_score = scored[0][0]
+        if len(scored) == 1 or best_score - scored[1][0] >= 1.0:
+            return scored[0][1]
+        remaining = [item[2] for item in scored if item[0] >= best_score - 1.0]
+        return choose_fallback(self.fallback, c, remaining or rows)
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        row = rows[0]
+        return row.get('action') if isinstance(row, dict) else row
+
+    def selftest(self):
+        class C: pass
+        c = C()
+        c.view = {'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0}, 'life_tokens': 3, 'information_tokens': 2,
+                  'own_card_knowledge': [{'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]},
+                                        {'color': 'Y', 'rank': 1, 'plausible_colors': ['Y'], 'plausible_ranks': [1]}],
+                  'partner_hand': [{'color': 'R', 'rank': 1}], 'partner_card_knowledge': []}
+        rows = [{'action': {'action_type': 'PLAY', 'card_index': 0}},
+                {'action': {'action_type': 'DISCARD', 'card_index': 1}},
+                {'action': {'action_type': 'REVEAL_RANK', 'rank': 1, 'target_offset': 1}}]
+        c.space = rows
+        res = self.suggest(c, rows)
+        assert res is not None and res.get('action_type') == 'PLAY'
+        c2 = C()
+        c2.view = {'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0}, 'life_tokens': 3, 'information_tokens': 1,
+                   'own_card_knowledge': [{'color': None, 'rank': None, 'plausible_colors': ['R', 'Y'], 'plausible_ranks': [0, 1]}],
+                   'partner_hand': [], 'partner_card_knowledge': []}
+        rows2 = [{'action': {'action_type': 'PLAY', 'card_index': 0}},
+                 {'action': {'action_type': 'DISCARD', 'card_index': 0}}]
+        c2.space = rows2
+        assert self.suggest(c2, rows2) is not None
+        assert self.suggest(c2, []) is None

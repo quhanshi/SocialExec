@@ -1,0 +1,79 @@
+def selftest(policy):
+    import types
+
+    view1 = {
+        'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+        'information_tokens': 8,
+        'life_tokens': 3,
+        'own_card_knowledge': [
+            {'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]},
+            {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]}
+        ],
+        'partner_hand': [],
+        'partner_card_knowledge': [],
+        'legal_moves': [
+            {'action_type': 'DISCARD', 'card_index': 1},
+            {'action_type': 'PLAY', 'card_index': 0}
+        ]
+    }
+    rows1 = [
+        {'action': {'action_type': 'DISCARD', 'card_index': 1}},
+        {'action': {'action_type': 'PLAY', 'card_index': 0}}
+    ]
+    c1 = types.SimpleNamespace(view=view1, space=view1['legal_moves'])
+    r1 = policy.suggest(c1, rows1)
+    assert r1 == {'action_type': 'PLAY', 'card_index': 0}
+
+    view2 = {
+        'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+        'information_tokens': 8,
+        'life_tokens': 3,
+        'own_card_knowledge': [
+            {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]},
+            {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]}
+        ],
+        'partner_hand': [{'color': 'R', 'rank': 0}],
+        'partner_card_knowledge': [
+            {'color': 'R', 'rank': None, 'plausible_colors': ['R'], 'plausible_ranks': [0, 1, 2, 3, 4]}
+        ],
+        'legal_moves': [
+            {'action_type': 'PLAY', 'card_index': 0},
+            {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1},
+            {'action_type': 'DISCARD', 'card_index': 1}
+        ]
+    }
+    rows2 = [
+        {'action': {'action_type': 'PLAY', 'card_index': 0}},
+        {'action': {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}},
+        {'action': {'action_type': 'DISCARD', 'card_index': 1}}
+    ]
+    c2 = types.SimpleNamespace(view=view2, space=view2['legal_moves'])
+    r2 = policy.suggest(c2, rows2)
+    assert r2 == {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}
+
+    view3 = {
+        'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+        'information_tokens': 0,
+        'life_tokens': 3,
+        'own_card_knowledge': [
+            {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]},
+            {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]}
+        ],
+        'partner_hand': [],
+        'partner_card_knowledge': [],
+        'legal_moves': [
+            {'action_type': 'PLAY', 'card_index': 1},
+            {'action_type': 'DISCARD', 'card_index': 0}
+        ]
+    }
+    rows3 = [
+        {'action': {'action_type': 'PLAY', 'card_index': 1}},
+        {'action': {'action_type': 'DISCARD', 'card_index': 0}}
+    ]
+    c3 = types.SimpleNamespace(view=view3, space=view3['legal_moves'])
+    r3 = policy.suggest(c3, rows3)
+    assert r3 == {'action_type': 'DISCARD', 'card_index': 0}
+
+    view4 = {'legal_moves': []}
+    c4 = types.SimpleNamespace(view=view4, space=[])
+    assert policy.suggest(c4, []) is None

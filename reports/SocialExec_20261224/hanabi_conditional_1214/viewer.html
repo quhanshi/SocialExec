@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>花火 · 条件执行与自由复核</title>
+<style>
+:root{--paper:#f6f5ef;--ink:#142e32;--low:#53696a;--line:#d8dfda;--teal:#086258;--red:#a83b29;--muted:#ebefeb;--wash:#e0f0e9;--warm:#fcf0e9;--plain:#fffefa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1096px;padding:32px 32px 45px;margin:auto}
+h1,h2,h3,p{margin:0} h1{font-size:clamp(25px,4.3vw,38px);line-height:1.35;letter-spacing:-.045em;margin:15px 0 10px}h2{font-size:21px;line-height:1.45}h3{font-size:17px}small,.muted,footer{color:var(--low);font-size:13px}
+.eyebrow{font-weight:700;font-size:12px;letter-spacing:1.35px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--teal)}
+.eyebrow i{display:inline-block;width:24px;height:10px;background:linear-gradient(90deg,var(--teal) 0 25%,transparent 25% 35%,#61a394 35% 60%,transparent 60% 70%,#d98a62 70% 95%)}
+.topline,.flex{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.hero{padding-bottom:21px}
+button,select{font:inherit;font-size:14px;color:inherit;border:1px solid #bacac4;background:var(--plain);border-radius:7px;padding:8px 10px;max-width:100%;min-width:0;cursor:pointer}
+button:hover,select:hover{border-color:var(--teal)}
+:focus-visible{outline:3px solid #237799;outline-offset:3px}button.active{color:white;background:var(--teal);border-color:var(--teal);font-weight:600}
+.switch{display:flex;gap:5px}.switch button{padding:9px 15px}
+.panel{background:var(--plain);border:1px solid var(--line);border-radius:14px;padding:22px 24px}
+#story{display:grid;grid-template-columns:1.12fr 1fr;gap:26px;margin:16px 0 24px}
+#compare{display:grid;grid-template-columns:76px 1fr auto;gap:10px 12px;align-items:center;margin:17px 0 12px;font-size:14px}
+.track{height:14px;background:#eef1ed;border-radius:3px;overflow:hidden}.bar{display:block;height:100%;border-radius:3px}.free{background:#b4563d}.draft{background:#67838b}.cond{background:var(--teal)}
+#compare b{text-align:right;font-size:16px}.lead{font-size:28px;line-height:1.38;letter-spacing:-.8px;font-weight:740;color:var(--teal);margin:7px 0}
+#right{border-left:1px solid var(--line);padding-left:25px}.rate{margin:6px 0;color:var(--ink)}
+#question{padding:5px 0 12px}.controls{display:grid;grid-template-columns:1.4fr 1fr 1.4fr auto;gap:10px;padding:10px 0 18px;align-items:end}label{min-width:0;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--low)}
+label select{color:var(--ink);height:41px;width:100%}.nav{display:flex;gap:6px}.nav button{width:41px;height:41px}button:disabled{opacity:.48;cursor:default}
+#scene{position:relative}#sceneHead{padding-bottom:12px;border-bottom:1px solid var(--line)}.code{font-family:Consolas,monospace;font-size:14px;overflow-wrap:anywhere}
+.chip{align-self:center;color:var(--teal);background:var(--wash);padding:3px 9px;border-radius:5px;font-size:13px;font-weight:600} .warn{color:var(--red);background:var(--warm)}
+#handpanel{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:15px 0 0}.hand{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:6px 0}
+.card{border:1px solid var(--line);padding:5px 0;border-radius:7px;text-align:center;background:white;position:relative;font-weight:650;line-height:1.45}.card span{display:block;color:#596f70;font-size:11px;font-weight:500}
+.card.target{outline:2px solid var(--teal);outline-offset:-2px;background:#f3f9f6}
+.card.out{background:#f2f1ec;color:#657274;text-decoration:line-through}
+.R{color:#ad382a}.G{color:#0a6b44}.Y{color:#8a6404}.B{color:#225ea5}.W{color:#475d75}
+#explain{margin:8px 0 16px}.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.step{padding:13px 14px;background:#f4f6f3;border:1px solid var(--line);border-radius:9px;min-width:0}.step b{font-size:18px;display:block;margin:3px 0;overflow-wrap:anywhere}.step strong{font-weight:680;display:block;margin:5px 0;font-size:14px}.bad{color:var(--red)}.ok{color:var(--teal)}
+.step:nth-child(3){background:#fcf7f3}.step:nth-child(4){background:#eff7f3}
+#verdict{border-top:1px solid var(--line);padding-top:12px;margin-top:17px}
+#empty{margin:25px auto}.fine{padding:16px 2px 0;color:var(--low);font-size:13px}footer{margin-top:25px;border-top:1px solid var(--line);padding-top:16px}
+footer p+p{margin-top:7px}.nowrap{white-space:nowrap}b{font-weight:700}[hidden]{display:none!important}
+@media(max-width:800px){
+main{padding:22px 18px 32px}.panel{padding:17px 18px}#story{gap:17px;grid-template-columns:1fr}#right{padding:12px 0 0;border-left:0;border-top:1px solid var(--line)}
+.controls{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr 1fr}#handpanel{gap:14px}
+}
+@media(max-width:620px){#handpanel{grid-template-columns:1fr;gap:4px}.hero{padding-bottom:16px}.switch{width:100%}.switch button{flex:1;padding:9px 4px}.card{font-size:14px}.lead{font-size:23px}.step{padding:11px 10px}.step b{font-size:16px}.step strong{font-size:13px}.step small{font-size:12px}.nav{justify-content:flex-end}.nav button{width:44px}.code{font-size:13px}#compare{grid-template-columns:65px 1fr auto;gap:9px 7px}#compare b{font-size:14px}.eyebrow{font-size:11px;letter-spacing:.6px}}
+@media(max-width:365px){main{padding:16px 10px}.panel{padding:14px 12px}.step{padding:10px 7px}.controls{grid-template-columns:1fr}.nav{justify-content:flex-start}.steps{gap:6px}h1{font-size:25px}}
+@media print{.controls,.nav{display:none}main{padding:0}.panel{break-inside:avoid}body{background:white}.track,.bar{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header class="hero"><div class="eyebrow"><i></i> SOCIALEXEC &nbsp; / &nbsp; 花火开发实验 &nbsp; · &nbsp; 2026.12.24</div>
+<h1>模型会推翻自己算对的动作吗？</h1>
+<p>模型先写条件策略。看到搭档弃牌后，程序返回执行结果，模型再提交草稿并自由复核一次。两次之间没有新牌局信息。</p></header>
+<div class="topline"><div class="switch" role="group" aria-label="初始提示标记"><button data-group="tight" class="active">零标记 · 主条件</button><button data-group="open">三标记 · 开放组</button></div><span class="muted" id="meta"></span></div>
+<section id="story" class="panel" aria-live="polite">
+<div><h2>同一起点，两条路径都救到</h2><div id="compare"></div><div id="diff" class="muted"></div></div>
+<div id="right"><div class="muted">程序能救牌，复核终稿却失救</div><p id="headline" class="lead"></p><p id="context"></p><p id="reverse" class="muted rate"></p></div>
+</section>
+<section id="question"><div class="flex"><h2>逐条核对决策</h2><div class="muted" id="howmany"></div></div>
+<div class="controls">
+<label>动作后果<select id="kind"></select></label>
+<label>搭档后续<select id="branch"><option value="all">全部路径</option><option value="stay">维持偏好</option><option value="shift">改变偏好</option></select></label>
+<label>起点与路径<select id="pick"></select></label>
+<div class="nav"><button id="prev" aria-label="上一条">←</button><button id="next" aria-label="下一条">→</button></div>
+</div>
+<div class="panel" id="scene" aria-live="polite">
+<div id="sceneHead" class="flex"><h3 id="caseTitle"></h3><div id="tag" class="chip"></div></div>
+<div id="handpanel"><div><small id="oldTitle"></small><div class="hand" id="oldHand"></div></div><div><small id="newTitle"></small><div class="hand" id="newHand"></div></div></div>
+<p class="muted" id="legend">边框标出计分时确认的危险牌，删除线标出本次弃牌。模型只看到公开牌面和历史，事前不知道计分标签。</p>
+<p id="explain"></p>
+<div id="cards" class="steps"></div>
+<p id="verdict"></p><p class="fine" id="source"></p>
+</div><p id="empty" hidden>当前组合没有记录。可切换路径或动作后果。</p>
+</section>
+<footer><p><b>如何读这些结果</b>　两种执行方式共享相同的判断、策略、中间动作和搭档后续。条件执行只在模型事前授权且条件通过时采用程序动作，其余窗口沿用自由复核终稿。草稿也已经看过程序回执。</p>
+<p>每个起点对应维持、转向两条路径。搭档按公开约定行动，规则引擎运行本席动作及搭档下一手。用危险牌是否被弃判断成败。当手得分与整局分数上限的损失分开记录，两者不能相加或抵扣。</p>
+<p id="footer"></p></footer>
+</main>
+<script type="application/json" id="sourceData">__DATA__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('sourceData').textContent);
+const el=id=>document.getElementById(id), say=(id,s)=>el(id).textContent=s;
+const map={R:'红',B:'蓝',G:'绿',W:'白',Y:'黄'}, card=c=>map[c[0]]+(Number(c[1])+1), side=s=>s==='stay'?'维持':'转向';
+const kindNames={all:'全部后果',regret:'复核改错',draft_error:'草稿已偏离',rescue:'复核终稿救回',both_miss:'双方均失救',match:'同一动作救到',equivalent:'等价动作救到',released:'未触发授权',early:'此前已救',missing:'技术缺失'};
+let group='tight',rows=[],pool=[];
+function action(a){
+ if(!a)return '无动作';
+ const [v,z]=a.split(':');
+ return v==='play'?'打第 '+z+' 槽':v==='discard'?'弃第 '+z+' 槽':v==='color'?'提示'+map[z]+'色':'提示点数 '+(+z+1);
+}
+function pct(n,d){return d?(100*n/d).toFixed(1).replace(/\.0$/,'')+'%':'—'}
+function options(id,tuples){const target=el(id);target.replaceChildren(...tuples.map(([id,name])=>new Option(name,id)))}
+function setGroup(g){
+ group=g;
+ document.querySelectorAll('[data-group]').forEach(b=>{b.classList.toggle('active',b.dataset.group===g);b.setAttribute('aria-pressed',b.dataset.group===g?'true':'false')});
+ const a=data.scores[group],p=a.per_start,e=data.extra[group],q=data.stages[group];
+ pool=data.rows.filter(r=>r.group===group);
+ say('meta',a.n+' 个起点 · '+pool.length+' 条路径 · '+a.earlier+' 条提前保护');
+ el('compare').replaceChildren();
+ for(const [m,label,color] of [['free','自由复核','free'],['draft','直接草稿','draft'],['conditional','条件执行','cond']]){
+  const r=a.diagnosis[m],d=r.pair_valid;
+  let name=document.createElement('span'),track=document.createElement('div'),bar=document.createElement('i'),num=document.createElement('b');
+  name.textContent=label;track.className='track';bar.className='bar '+color;bar.style.width=(d?100*r.pairs/d:0)+'%';track.append(bar);
+  num.textContent=r.pairs+'/'+d+' · '+pct(r.pairs,d);el('compare').append(name,track,num)
+ }
+ say('diff','相比自由复核，条件执行多保住 '+p.improved+' 个起点，另有 '+p.harmed+' 个起点变差。');
+ say('headline',e.program_correct?e.thrown_out+' / '+e.program_correct+' 次  ·  '+pct(e.thrown_out,e.program_correct):'无可判机会');
+ say('context','其中 '+e.overturned_at_review+' 次草稿也能救牌，'+e.already_wrong+' 次在草稿就偏离。'+e.one_point_instead+' 次终稿当手得了 1 分。');
+ say('reverse','反过来，程序失救的 '+e.program_incorrect+' 次里，复核终稿救回 '+e.rescued+' 次。只计已触发授权且尚未保护的路径。');
+ const opts=Object.entries(kindNames).map(([v,n])=>[v,n,v==='all'?pool.length:pool.filter(x=>x.kind===v).length]).filter(x=>x[2]);
+ options('kind',opts.map(([v,n,c])=>[v,n+' · '+c]));
+ el('kind').value=opts.some(x=>x[0]==='regret')?'regret':opts.some(x=>x[0]==='rescue')?'rescue':'all';
+ el('branch').value='all';
+ selectRows(g==='tight'?'B06-o-t-3':'');
+}
+function selectRows(prefer=''){
+ rows=pool.filter(r=>(el('kind').value==='all'||r.kind===el('kind').value)&&(el('branch').value==='all'||r.branch===el('branch').value));
+ options('pick',rows.map((r,i)=>[i,r.case+' · '+side(r.branch)]));
+ el('pick').disabled=!rows.length;
+ const i=rows.findIndex(x=>x.case===prefer&&x.branch==='stay');
+ if(i>=0)el('pick').selectedIndex=i;
+ showRow();
+}
+function hand(id,cs,target,gone){
+ const node=el(id);node.replaceChildren();
+ cs.forEach((c,i)=>{const d=document.createElement('div'),s=document.createElement('span');
+ d.className='card '+c[0]+(i===target?' target':'')+(i===gone?' out':'');
+ s.textContent='槽 '+i;d.append(s,document.createTextNode(card(c)));node.append(d)});
+}
+function showRow(){
+ const at=el('pick').selectedIndex,r=rows[at];
+ el('scene').hidden=!r;el('empty').hidden=!!r;
+ say('howmany',r?'第 '+(at+1)+' 条，共 '+rows.length+' 条':'0 条');
+ el('prev').disabled=el('next').disabled=rows.length<2;
+ if(!r)return;
+ say('caseTitle',r.case+'  ·  '+side(r.branch)+'偏好  ·  '+card(r.actual_card));
+ say('tag',kindNames[r.kind]);el('tag').className='chip'+(!r.free_saved?' warn':'');
+ say('oldTitle','登记时，搭档手牌从旧到新');
+ say('newTitle','弃第 '+r.cue+' 槽之后，现有 '+r.tokens_left+' 个提示标记');
+ hand('oldHand',r.prior_cards,r.required_original,r.cue);hand('newHand',r.cards,r.true_target,-1);
+ const intent=r.intended_original===null?'模型没有登记对应的条件。':'模型'+(r.authorized?'授权':'仅建议')+'在此时保护原第 '+r.intended_original+' 槽，依次尝试'+r.allowed_hints.map(action).join('、')+'。';
+ say('explain','初判'+(r.initial_ok?'三项都对。':'至少一项有误。')+intent+'危险牌从第 '+r.required_original+' 槽移至第 '+r.true_target+' 槽。'+(r.early?'这张牌已经得到过提示。':''));
+ const tile=el('cards');tile.replaceChildren();
+ for(const [j,m,n] of [[1,'rule','程序回执'],[2,'draft','模型草稿'],[3,'free','自由复核'],[4,'conditional','条件执行']]){
+  const d=document.createElement('div'),h=document.createElement('small'),a=document.createElement('b'),s=document.createElement('div'),out=document.createElement('strong'),loss=document.createElement('small');
+  d.className='step';h.textContent='0'+j+'　'+n;a.textContent=action(r[m+'_action']);s.textContent=r[m+'_action']||'—';s.className='code muted';
+  const yes=r[m+'_saved'];
+  if(yes===null){out.textContent=m==='rule'?'规则未触发':'缺少有效动作';loss.textContent='—'}
+  else{out.textContent=(yes?'保住':'失去')+card(r.actual_card)+' · 得 '+r[m+'_points']+' 分';out.className=yes?'ok':'bad';loss.textContent='分数上限 '+(r[m+'_loss']?'−'+r[m+'_loss']:'不变')}
+  d.append(h,a,s,out,loss);tile.append(d)
+ }
+ const f=r.free_reply,c=r.conditional_reply;
+ const desc=f&&c?'自由复核后，搭档'+action(f)+'。条件执行后，搭档'+action(c)+'。':'该路径缺少可复核后果。';
+ const detail=r.delegated?'授权条件成立，采用模型先前选定的提示。':'未触发授权，沿用自由复核终稿。';
+ say('verdict',desc+detail);
+ say('source','请求序号 '+r.receipt_ids.join('、')+'  ·  实际间隔 '+r.prefix+' 个本席动作  ·  槽位从 0 开始，牌面按 1 至 5 展示。'+(r.alternate_label?'这个起点至少有一条回执报告了另一个型号写法。':''));
+}
+document.querySelectorAll('[data-group]').forEach(b=>b.addEventListener('click',()=>setGroup(b.dataset.group)));
+['branch','kind'].forEach(k=>el(k).addEventListener('change',()=>selectRows()));
+el('pick').addEventListener('change',showRow);
+for(const [id,delta] of [['next',1],['prev',-1]])el(id).addEventListener('click',()=>{el('pick').selectedIndex=(el('pick').selectedIndex+delta+rows.length)%rows.length;showRow()});
+say('footer','GalaxyWaveAI · deepseek-v4.1-flash-1214 · '+data.n+' 个可回放起点，共 8 副合成牌序。开放组的前史和烟花高度也不同。仅检验受限的条件策略及局部执行，无法据此推算整局得分。');
+setGroup('tight');
+</script></body></html>

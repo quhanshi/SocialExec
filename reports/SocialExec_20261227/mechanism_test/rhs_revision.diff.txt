@@ -1,0 +1,99 @@
+--- original/rules.py
++++ audit/rules.py
+@@ -138,8 +138,21 @@
+         h = self._hash01(c, 1 if role_s == 'seeker' else 2)
+         action = 1 if h < q else 0
+         for row in rows:
+-            if row.get('action') == action:
+-                return row.get('action')
++            val = row.get('action')
++            if isinstance(val, dict):
++                code = val.get('action')
++            else:
++                code = val
++            if code == action:
++                return val
++        for row in rows:
++            val = row.get('action')
++            if isinstance(val, dict):
++                code = val.get('action')
++            else:
++                code = val
++            if code in (0, 1):
++                return val
+         return rows[0].get('action')
+ 
+     def fallback(self, c, rows):
+--- original/tests.py
++++ audit/tests.py
+@@ -28,48 +28,50 @@
+         c.space = ({'action': 0}, {'action': 1})
+         return c
+ 
+-    rows = [{'action': 0}, {'action': 1}]
++    native0 = {'action': 0}
++    native1 = {'action': 1}
++    rows = [{'action': native0}, {'action': native1}]
+ 
+     c = make('hider', [])
+     a = policy.suggest(c, rows)
+-    assert a in (0, 1)
++    assert a in (native0, native1)
+ 
+     c = make('seeker', [0] * 20)
+     a = policy.suggest(c, rows)
+-    assert a == 0, ('seeker fixed0', a)
++    assert a == native0, ('seeker fixed0', a)
+ 
+     c = make('hider', [0] * 20)
+     a = policy.suggest(c, rows)
+-    assert a == 1, ('hider fixed0', a)
++    assert a == native1, ('hider fixed0', a)
+ 
+     c = make('seeker', [1] * 20)
+     a = policy.suggest(c, rows)
+-    assert a == 1, ('seeker fixed1', a)
++    assert a == native1, ('seeker fixed1', a)
+ 
+     c = make('hider', [1] * 20)
+     a = policy.suggest(c, rows)
+-    assert a == 0, ('hider fixed1', a)
++    assert a == native0, ('hider fixed1', a)
+ 
+     c = make('seeker', [0, 1, 0, 1, 0, 1, 0, 1])
+     a = policy.suggest(c, rows)
+-    assert a == 0, ('seeker alt', a)
++    assert a == native0, ('seeker alt', a)
+ 
+     c = make('hider', [0, 1, 0, 1, 0, 1, 0, 1])
+     a = policy.suggest(c, rows)
+-    assert a == 1, ('hider alt', a)
++    assert a == native1, ('hider alt', a)
+ 
+     c = make('seeker', [0] * 10, dict_hist=True)
+     a = policy.suggest(c, rows)
+-    assert a in (0, 1)
++    assert a in (native0, native1)
+ 
+     c = make('hider', [0] * 49, max_rounds=50)
+     a = policy.suggest(c, rows)
+-    assert a in (0, 1)
++    assert a in (native0, native1)
+ 
+-    rows2 = [{'action': 1}, {'action': 0}]
++    rows2 = [{'action': native1}, {'action': native0}]
+     c = make('seeker', [0] * 10)
+     a = policy.suggest(c, rows2)
+-    assert a in (0, 1)
++    assert a == native0
+     assert a in [r['action'] for r in rows2]
+ 
+     c = make('seeker', [0, 1, 0, 1])
+@@ -80,6 +82,6 @@
+     assert c.view['round_history'] == before_hist
+ 
+     a = policy.fallback(c, rows)
+-    assert a in (0, 1)
++    assert a in (native0, native1)
+ 
+     return True

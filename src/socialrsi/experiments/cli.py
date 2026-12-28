@@ -47,6 +47,8 @@ def _parser(selected=None) -> argparse.ArgumentParser:
     fixed_opening.add_parser(commands)
     perspective_study.add_parser(commands)
     external_baselines.add_parser(commands)
+    from socialrsi.experiments import socialexec_main
+    socialexec_main.add_parser(commands)
 
     parser.epilog = "Preliminary run: run --experiment preliminary/NAME [--task TASK] -- RUNNER_OPTIONS"
     commands.add_parser("list", help="List functional experiments and their legacy phase mappings")
@@ -190,6 +192,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # A dedicated benchmark uses only its own argument definitions and dispatcher.
     selected = (import_module(f"socialrsi.experiments.{argv[0]}")
                 if argv and argv[0] in _SOCIAL_TOM else None)
+    if argv[:1] == ["socialexec-main"]:
+        selected = import_module("socialrsi.experiments.socialexec_main")
     if selected is None:
         from socialrsi.analysis.workspace_behavior import analyze_ablation_batches, analyze_social60_batches
         from socialrsi.experiments import (

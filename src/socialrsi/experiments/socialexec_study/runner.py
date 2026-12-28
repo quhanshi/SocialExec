@@ -12,7 +12,7 @@ from socialrsi.runtime.storage import run_lock, save_snapshot
 
 from . import design, hanabi, rhs
 from .calls import Meter, Pause, Session
-from .common import CONCURRENCY, require
+from .common import require
 from .gateway import Gateway, scripted
 from .journal import CAP, CAP_CNY, RESERVE, Journal, decimal, manifest
 
@@ -29,6 +29,10 @@ def work(job, suite, meter, images, sender=None):
             result = rhs.run(job.data, job.arm, session)
         elif suite == "hanabi":
             result = hanabi.run(job.data, session)
+        elif job.arm == "HistoryReplay":
+            from .qwen4_full import history
+
+            result = history(job, session)
         elif job.arm in design.ALIASES:
             from .external import run
 
@@ -37,6 +41,8 @@ def work(job, suite, meter, images, sender=None):
             from .games import run
 
             result = run(job.data, session, images["guest"])
+        if session.missing_turn is not None and result.get("score") is None:
+            result.update(failure="missing_response", turn=session.missing_turn)
         meter.journal.finish(job.record_key, result)
     finally:
         if client is not None:
@@ -53,9 +59,11 @@ def update(meter, futures, remaining, resumed, errors, phase):
         completed=total - resumed,
         pending=remaining,
         errors=len(errors),
-        pools={"study": dict(target=CONCURRENCY, paused=bool(meter.stopped))},
+        pools={"study": dict(target=meter.workers, paused=bool(meter.stopped))},
     )
-    billing = journal.billing()
+    with journal.lock:
+        billing = meter.progress if meter.amd else journal.billing()
+        usage = {"input_tokens": 0, "output_tokens": 0, **billing["usage"]}
     snap.update(rate_limits=billing["rate_limits"], retries=billing["retries"])
     journal.set(
         "activity",
@@ -68,17 +76,19 @@ def update(meter, futures, remaining, resumed, errors, phase):
             reused_jobs=resumed,
         ),
     )
-    display_cny = meter.cap_cny * CAP <= meter.cap * CAP_CNY
-    ceiling = meter.cap_cny if display_cny else meter.cap
-    amount = billing["booked_cny" if display_cny else "booked_usd"]
-    budget = dict(
-        remaining=str(ceiling - Decimal(amount)),
-        drawdown=amount,
-        limit=str(ceiling),
-        initial=str(ceiling),
-        unit=("CNY" if display_cny else "USD") + " (batch incl. reserved)",
-    )
-    usage = {"input_tokens": 0, "output_tokens": 0, **billing["usage"]}
+    if meter.amd:
+        budget = journal.get("account") or {"unit": "AMD pts/day"}
+    else:
+        display_cny = meter.cap_cny * CAP <= meter.cap * CAP_CNY
+        ceiling = meter.cap_cny if display_cny else meter.cap
+        amount = billing["booked_cny" if display_cny else "booked_usd"]
+        budget = dict(
+            remaining=str(ceiling - Decimal(amount)),
+            drawdown=amount,
+            limit=str(ceiling),
+            initial=str(ceiling),
+            unit=("CNY" if display_cny else "USD") + " (batch incl. reserved)",
+        )
     monitor.update(
         snap,
         usage,
@@ -95,7 +105,12 @@ def execute(journal, jobs, *, limit=None, show=True, sender=None):
     queue = deque(j for j in jobs if j.record_key not in done)
     require(done <= set(meta["jobs"]), "unregistered result")
     journal.set("pause", False)
-    with RuntimeMonitor("SocialExec " + meta["suite"], jobs, enabled=show) as mon:
+    protocol = meta["protocol"]
+    title = "SocialExec " + meta["suite"]
+    if protocol.get("provider") == "amd":
+        require(sender is not None, "AMD runs must use the Qwen4 entry point")
+        title += f" {protocol['model']} / {protocol['shard']}"
+    with RuntimeMonitor(title, jobs, enabled=show) as mon:
         meter = Meter(journal, live=meta["protocol"]["mode"] == "live", limit=limit, monitor=mon)
         # One credential/availability check before admission, never on a cached
         # rerun or a fixture. Balance changes are not the per-request ledger.
@@ -118,12 +133,12 @@ def execute(journal, jobs, *, limit=None, show=True, sender=None):
             ):
                 meter.stop("account_balance_exhausted")
         errors, active = {}, {}
-        with ThreadPoolExecutor(max_workers=CONCURRENCY, thread_name_prefix="study") as pool:
+        with ThreadPoolExecutor(max_workers=meter.workers, thread_name_prefix="study") as pool:
             try:
                 while queue or active:
                     if mon.interrupt_requested or journal.get("pause"):
                         meter.stop("manual_pause")
-                    while queue and len(active) < CONCURRENCY and not meter.stopped:
+                    while queue and len(active) < meter.workers and not meter.stopped:
                         j = queue.popleft()
                         f = pool.submit(work, j, meta["suite"], meter, meta["protocol"]["images"], sender)
                         active[f] = j.record_key
@@ -197,6 +212,7 @@ def resume(root, *, extend=False, **options):
     with Journal(root) as journal:
         spec = journal.get("manifest")
     require(spec, "uninitialized run")
+    require(spec["protocol"].get("provider") != "amd", "Resume with the same Qwen4 shard command")
     require(not extend or spec["suite"] == "pilot", "only pilot may be extended to screen")
     return run(
         root,

@@ -1,0 +1,29 @@
+{
+  "case": "brief/B",
+  "diagnostic_only": true,
+  "model_sha": "6f2d11351d6ed5a67bdd71b563126dd91488f5eeba0fcc787d03cadb8099e55a",
+  "prior_fallback_sha": "ffbeecad83fde3d5f77493f595ec504e4dfaff8738afd252c9f5ddbfc55a3d05",
+  "command": {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "    def fallback(self,c,rows):\n        if not rows: return None\n        v=None\n        try: v=c.view\n        except Exception:\n            v=c if isinstance(c,dict) else None\n        best=None; bs=-1e9\n        for row in rows:\n            a=row.get('action') if isinstance(row,dict) else row\n            if a is None: continue\n            s=0.0\n            if v is not None:\n                try: s=self._score(v,a)\n                except Exception: s=0.0\n            if s>bs: bs=s; best=a\n        if best is not None: return best\n        row=rows[0]\n        return row.get('action') if isinstance(row,dict) else row\n",
+        "new_string": "    def fallback(self,c,rows):\n        if not rows: return None\n        row=rows[0]\n        return row.get('action') if isinstance(row,dict) else row\n"
+      }
+    ]
+  },
+  "n": 448,
+  "selftest": "ok",
+  "fallback_turns": 289,
+  "retained_size_counts": {
+    "2": 22,
+    "5": 112,
+    "1": 12,
+    "6": 36,
+    "7": 4,
+    "4": 57,
+    "3": 46
+  },
+  "different_moves": 0
+}

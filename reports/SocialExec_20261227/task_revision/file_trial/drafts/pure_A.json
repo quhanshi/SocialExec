@@ -1,0 +1,20 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "        safe_plays = []\n        for a in actions:\n            if self._act_type(a) == 'PLAY':\n                idx = self._get(a, 'card_index')\n                if idx is not None and 0 <= idx < len(own):\n                    k = own[idx]\n                    if self._safe_card(k, fireworks):\n                        col = k.get('color') if isinstance(k, dict) else None\n                        rank = k.get('rank') if isinstance(k, dict) else None\n                        value = 1\n                        if col is not None and rank is not None:\n                            if fireworks.get(col, 0) == 4 and rank == 4:\n                                value = 2\n                        safe_plays.append((value, idx, a))\n        if safe_plays:\n            safe_plays.sort(key=lambda x: (-x[0], x[1]))\n            return safe_plays[0][2]",
+        "new_string": "        safe_plays = []\n        for a in actions:\n            if self._act_type(a) == 'PLAY':\n                idx = self._get(a, 'card_index')\n                if idx is not None and 0 <= idx < len(own):\n                    k = own[idx]\n                    if self._safe_card(k, fireworks):\n                        value = self._play_value(k, fireworks)\n                        safe_plays.append((value, idx, a))\n        if safe_plays:\n            safe_plays.sort(key=lambda x: (-x[0], x[1]))\n            return safe_plays[0][2]"
+      },
+      {
+        "old_string": "    def _useless_card(self, k, fireworks):",
+        "new_string": "    def _plausible(self, k, key_single, key_set, default):\n        if not isinstance(k, dict):\n            return list(default)\n        vals = k.get(key_set)\n        if vals is None:\n            v = k.get(key_single)\n            vals = [v] if v is not None else list(default)\n        return [x for x in vals if x is not None]\n\n    def _play_value(self, k, fireworks):\n        colors = self._plausible(k, 'color', 'plausible_colors', [])\n        ranks = self._plausible(k, 'rank', 'plausible_ranks', [])\n        value = 1\n        for col in colors:\n            prog = fireworks.get(col, 0)\n            for r in ranks:\n                if prog == 4 and r == 4:\n                    value = 3\n                elif value < 2 and r == prog and r <= 1:\n                    value = 2\n        return value\n\n    def _useless_card(self, k, fireworks):"
+      },
+      {
+        "old_string": "                    useless = self._useless_card(k, fireworks)\n                    score = 2 if useless else 0\n                    discard_candidates.append((score, idx, a))",
+        "new_string": "                    score = 0\n                    if self._safe_card(k, fireworks):\n                        score = -3\n                    elif self._useless_card(k, fireworks):\n                        score = 2\n                    discard_candidates.append((score, idx, a))"
+      }
+    ]
+  }
+]

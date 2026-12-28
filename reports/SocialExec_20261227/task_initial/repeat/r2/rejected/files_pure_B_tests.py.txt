@@ -1,0 +1,68 @@
+def selftest(policy):
+    from types import SimpleNamespace
+
+    def mk_view(**kw):
+        base = {
+            'deck_size': 30,
+            'discard_pile': [],
+            'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+            'information_tokens': 5,
+            'life_tokens': 3,
+            'own_card_knowledge': [],
+            'partner_card_knowledge': [],
+            'partner_hand': [],
+            'rank_copies': [3, 2, 2, 2, 1],
+            'legal_moves': [],
+            'round': 1,
+            'seat': 'P0',
+            'people': ['P0', 'P1'],
+        }
+        base.update(kw)
+        return base
+
+    own = [{'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]}]
+    own += [{'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]} for _ in range(4)]
+    view = mk_view(own_card_knowledge=own, information_tokens=5)
+    actions = [
+        {'action_type': 'DISCARD', 'card_index': 1},
+        {'action_type': 'PLAY', 'card_index': 0},
+        {'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1},
+    ]
+    rows = [{'action': a} for a in actions]
+    c = SimpleNamespace(view=view, space=actions, history=[])
+    got = policy.suggest(c, rows)
+    assert got == {'action_type': 'PLAY', 'card_index': 0}, got
+
+    partner_hand = [{'color': 'R', 'rank': 0}, {'color': 'Y', 'rank': 1}]
+    partner_knowledge = [
+        {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]},
+        {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]},
+    ]
+    own2 = [{'color': None, 'rank': None, 'plausible_colors': ['R', 'Y', 'G', 'W', 'B'], 'plausible_ranks': [0, 1, 2, 3, 4]} for _ in range(5)]
+    view2 = mk_view(own_card_knowledge=own2, partner_hand=partner_hand, partner_card_knowledge=partner_knowledge, information_tokens=5)
+    actions2 = [
+        {'action_type': 'DISCARD', 'card_index': 0},
+        {'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1},
+        {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1},
+        {'action_type': 'PLAY', 'card_index': 1},
+    ]
+    rows2 = [{'action': a} for a in actions2]
+    c2 = SimpleNamespace(view=view2, space=actions2, history=[])
+    got2 = policy.suggest(c2, rows2)
+    assert got2 in ({'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1}, {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}), got2
+
+    view3 = mk_view(own_card_knowledge=own2, information_tokens=7, partner_hand=[], partner_card_knowledge=[])
+    actions3 = [
+        {'action_type': 'DISCARD', 'card_index': 0},
+        {'action_type': 'PLAY', 'card_index': 1},
+    ]
+    rows3 = [{'action': a} for a in actions3]
+    c3 = SimpleNamespace(view=view3, space=actions3, history=[])
+    got3 = policy.suggest(c3, rows3)
+    assert got3 == {'action_type': 'DISCARD', 'card_index': 0}, got3
+
+    rows4 = [{'action': {'action_type': 'PLAY', 'card_index': 2}}, {'action': {'action_type': 'DISCARD', 'card_index': 0}}]
+    got4 = policy.fallback(c, rows4)
+    assert got4 == {'action_type': 'PLAY', 'card_index': 2}, got4
+
+    assert policy.suggest(c, []) is None

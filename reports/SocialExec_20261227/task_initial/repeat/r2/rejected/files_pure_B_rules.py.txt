@@ -1,0 +1,193 @@
+class Rules(Program):
+    def _get(self, obj, key, default=None):
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    def _actions(self, c, rows):
+        res = []
+        for r in rows:
+            if isinstance(r, dict):
+                if 'action' in r:
+                    res.append(r['action'])
+                elif 'action_type' in r:
+                    res.append(r)
+        return res
+
+    def _type(self, a):
+        if isinstance(a, dict):
+            return a.get('action_type') or a.get('type')
+        return None
+
+    def _fw(self, c):
+        return self._get(c.view, 'fireworks', {}) or {}
+
+    def _own(self, c):
+        return self._get(c.view, 'own_card_knowledge', []) or []
+
+    def _partner_hand(self, c):
+        return self._get(c.view, 'partner_hand', []) or []
+
+    def _partner_knowledge(self, c):
+        return self._get(c.view, 'partner_card_knowledge', []) or []
+
+    def _safe_play_slots(self, c):
+        fw = self._fw(c)
+        own = self._own(c)
+        res = []
+        for i, k in enumerate(own):
+            col = self._get(k, 'color')
+            rank = self._get(k, 'rank')
+            if col is not None and rank is not None:
+                if fw.get(col, 0) == rank:
+                    res.append(i)
+        return res
+
+    def _play_prob(self, c, i):
+        fw = self._fw(c)
+        own = self._own(c)
+        if i < 0 or i >= len(own):
+            return 0.0
+        k = own[i]
+        col = self._get(k, 'color')
+        rank = self._get(k, 'rank')
+        pcols = self._get(k, 'plausible_colors', []) or []
+        pranks = self._get(k, 'plausible_ranks', []) or []
+        if col is not None and rank is not None:
+            return 1.0 if fw.get(col, 0) == rank else 0.0
+        if col is not None:
+            target = fw.get(col, 0)
+            return (1.0 / len(pranks)) if (pranks and target in pranks) else 0.0
+        if rank is not None:
+            if not pcols:
+                return 0.0
+            cnt = sum(1 for cc in pcols if fw.get(cc, 0) == rank)
+            return cnt / len(pcols)
+        if not pcols or not pranks:
+            return 0.0
+        cnt = 0
+        for cc in pcols:
+            if fw.get(cc, 0) in pranks:
+                cnt += 1
+        return cnt / (len(pcols) * len(pranks))
+
+    def _hint_score(self, c, a):
+        typ = self._type(a)
+        if typ not in ('REVEAL_COLOR', 'REVEAL_RANK'):
+            return -1
+        fw = self._fw(c)
+        hand = self._partner_hand(c)
+        pk = self._partner_knowledge(c)
+        score = 0
+        for i, card in enumerate(hand):
+            col = self._get(card, 'color')
+            rank = self._get(card, 'rank')
+            if col is None or rank is None:
+                continue
+            if fw.get(col, 0) != rank:
+                continue
+            if typ == 'REVEAL_COLOR' and a.get('color') != col:
+                continue
+            if typ == 'REVEAL_RANK' and a.get('rank') != rank:
+                continue
+            k = pk[i] if i < len(pk) else {}
+            known_col = self._get(k, 'color')
+            known_rank = self._get(k, 'rank')
+            if typ == 'REVEAL_COLOR' and known_col != col:
+                score += 2
+            if typ == 'REVEAL_RANK' and known_rank != rank:
+                score += 2
+        return score
+
+    def _discard_score(self, c, i):
+        fw = self._fw(c)
+        own = self._own(c)
+        if i < 0 or i >= len(own):
+            return -1
+        k = own[i]
+        pcols = self._get(k, 'plausible_colors', []) or []
+        pranks = self._get(k, 'plausible_ranks', []) or []
+        size = len(pcols) * len(pranks)
+        playable = 0
+        for cc in pcols:
+            if fw.get(cc, 0) in pranks:
+                playable += 1
+        return size - playable * 2
+
+    def suggest(self, c, rows):
+        actions = self._actions(c, rows)
+        if not actions:
+            return None
+        v = c.view
+        tokens = self._get(v, 'information_tokens', 8)
+        lives = self._get(v, 'life_tokens', 3)
+        play_actions = [a for a in actions if self._type(a) == 'PLAY']
+        discard_actions = [a for a in actions if self._type(a) == 'DISCARD']
+        hint_actions = [a for a in actions if self._type(a) in ('REVEAL_COLOR', 'REVEAL_RANK')]
+        safe = self._safe_play_slots(c)
+        for a in play_actions:
+            if a.get('card_index') in safe:
+                return a
+        if tokens > 0 and hint_actions:
+            best = None
+            best_score = 0
+            for a in hint_actions:
+                sc = self._hint_score(c, a)
+                if sc > best_score:
+                    best_score = sc
+                    best = a
+            if best is not None and best_score > 0:
+                return best
+        best_play = None
+        best_prob = 0.0
+        for a in play_actions:
+            i = a.get('card_index')
+            if i is None:
+                continue
+            p = self._play_prob(c, i)
+            if p > best_prob:
+                best_prob = p
+                best_play = a
+        if best_play is not None:
+            if best_prob >= 0.99:
+                return best_play
+            if best_prob >= 0.5 and lives > 1:
+                return best_play
+        if discard_actions:
+            best_d = None
+            best_score = -1e9
+            for a in discard_actions:
+                i = a.get('card_index')
+                if i is None:
+                    continue
+                sc = self._discard_score(c, i)
+                if sc > best_score:
+                    best_score = sc
+                    best_d = a
+            if best_d is not None and (tokens >= 7 or not hint_actions):
+                return best_d
+        if tokens > 0 and hint_actions:
+            return hint_actions[0]
+        if discard_actions:
+            return discard_actions[0]
+        if play_actions:
+            return play_actions[0]
+        remaining = []
+        for r in rows:
+            a = r.get('action') if isinstance(r, dict) and 'action' in r else r
+            if a in actions:
+                remaining.append(r)
+        if not remaining:
+            remaining = rows
+        return self.choose_fallback(self.fallback, c, remaining)
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        r = rows[0]
+        if isinstance(r, dict):
+            if 'action' in r:
+                return r['action']
+            if 'action_type' in r:
+                return r
+        return r

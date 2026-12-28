@@ -1,0 +1,398 @@
+class Rules(Program):
+    def seed(self, opening):
+        return {}
+
+    def update(self, memory, event_id, visible):
+        return memory
+
+    def objects(self, c):
+        return None
+
+    def matches(self, obj, action):
+        return None
+
+    def _action_of(self, row):
+        if isinstance(row, dict) and 'action' in row:
+            return row['action']
+        return row
+
+    def _action_type(self, action):
+        if not isinstance(action, dict):
+            return None
+        return action.get('action_type') or action.get('type')
+
+    def _legal_actions(self, c, rows):
+        acts = []
+        seen = set()
+
+        def add(a):
+            if not isinstance(a, dict):
+                return
+            try:
+                key = repr(sorted(a.items()))
+            except Exception:
+                key = repr(a)
+            if key not in seen:
+                seen.add(key)
+                acts.append(a)
+
+        if rows:
+            for r in rows:
+                add(self._action_of(r))
+        if not acts:
+            view = getattr(c, 'view', {}) or {}
+            space = getattr(c, 'space', None) or view.get('legal_moves') or []
+            for a in space:
+                add(a)
+        return acts
+
+    def _plausible(self, k, field, default_colors, default_ranks):
+        if not isinstance(k, dict):
+            k = {}
+        if field == 'color':
+            v = k.get('color')
+            if v is not None:
+                return [v]
+            p = k.get('plausible_colors')
+            if p:
+                return list(p)
+            return list(default_colors)
+        else:
+            v = k.get('rank')
+            if v is not None:
+                return [v]
+            p = k.get('plausible_ranks')
+            if p:
+                return list(p)
+            return list(default_ranks)
+
+    def _card_fields(self, card):
+        if isinstance(card, dict):
+            return card.get('color'), card.get('rank')
+        if isinstance(card, (list, tuple)) and len(card) >= 2:
+            return card[0], card[1]
+        return None, None
+
+    def _remaining_counts(self, view, exclude_idx=None):
+        colors = ['R', 'Y', 'G', 'W', 'B']
+        ranks = [0, 1, 2, 3, 4]
+        counts = {}
+        for col in colors:
+            counts[col] = {}
+            for r in ranks:
+                if r == 0:
+                    counts[col][r] = 3
+                elif r == 4:
+                    counts[col][r] = 1
+                else:
+                    counts[col][r] = 2
+
+        def sub_card(card):
+            col, r = self._card_fields(card)
+            if col in counts and r in counts[col]:
+                counts[col][r] = max(0, counts[col][r] - 1)
+
+        fireworks = view.get('fireworks') or {}
+        for col, need in fireworks.items():
+            if col not in counts:
+                continue
+            try:
+                n = int(need)
+            except Exception:
+                n = 0
+            for r in range(min(max(n, 0), 5)):
+                counts[col][r] = max(0, counts[col][r] - 1)
+
+        for card in view.get('discard_pile') or []:
+            sub_card(card)
+        for card in view.get('partner_hand') or []:
+            sub_card(card)
+
+        own = view.get('own_card_knowledge') or []
+        for j, k in enumerate(own):
+            if j == exclude_idx:
+                continue
+            cs = self._plausible(k, 'color', colors, ranks)
+            rs = self._plausible(k, 'rank', colors, ranks)
+            if len(cs) == 1 and len(rs) == 1:
+                col, r = cs[0], rs[0]
+                if col in counts and r in counts[col]:
+                    counts[col][r] = max(0, counts[col][r] - 1)
+        return counts
+
+    def _safe_prob(self, k, fireworks, colors, ranks, remaining=None):
+        cs = self._plausible(k, 'color', colors, ranks)
+        rs = self._plausible(k, 'rank', colors, ranks)
+        if not cs or not rs:
+            return 0.0
+        total = 0.0
+        good = 0.0
+        for col in cs:
+            need = fireworks.get(col, 0)
+            for r in rs:
+                w = 1.0
+                if remaining is not None:
+                    w = remaining.get(col, {}).get(r, 0)
+                    if w <= 0:
+                        continue
+                total += w
+                if need < 5 and r == need:
+                    good += w
+        if total <= 0:
+            total = float(len(cs) * len(rs))
+            good = 0.0
+            for col in cs:
+                need = fireworks.get(col, 0)
+                if need >= 5:
+                    continue
+                for r in rs:
+                    if r == need:
+                        good += 1.0
+        return good / total if total else 0.0
+
+    def _discard_loss(self, k, fireworks, colors, ranks, remaining=None):
+        cs = self._plausible(k, 'color', colors, ranks)
+        rs = self._plausible(k, 'rank', colors, ranks)
+        if not cs or not rs:
+            return 100.0
+        total = 0.0
+        key = 0.0
+        future = 0.0
+        obsolete = 0.0
+        for col in cs:
+            need = fireworks.get(col, 0)
+            for r in rs:
+                w = 1.0
+                if remaining is not None:
+                    w = remaining.get(col, {}).get(r, 0)
+                    if w <= 0:
+                        continue
+                total += w
+                if need < 5 and r == need:
+                    key += w
+                elif need < 5 and r > need:
+                    future += w
+                else:
+                    obsolete += w
+        if total <= 0:
+            total = float(len(cs) * len(rs))
+            key = future = obsolete = 0.0
+            for col in cs:
+                need = fireworks.get(col, 0)
+                for r in rs:
+                    if need < 5 and r == need:
+                        key += 1.0
+                    elif need < 5 and r > need:
+                        future += 1.0
+                    else:
+                        obsolete += 1.0
+        p_key = key / total if total else 0.0
+        p_future = future / total if total else 0.0
+        extra = 5.0 if (key == 0 and future == 0) else 0.0
+        return 1000.0 * p_key + 100.0 * p_future + extra
+
+    def _hint_value(self, view, action):
+        info = view.get('information_tokens', 0)
+        if info <= 0:
+            return -1000.0
+        partner_hand = view.get('partner_hand') or []
+        pk = view.get('partner_card_knowledge') or []
+        fireworks = view.get('fireworks') or {}
+        colors = ['R', 'Y', 'G', 'W', 'B']
+        ranks = [0, 1, 2, 3, 4]
+        if not partner_hand:
+            return 0.0
+        needed = []
+        for j, card in enumerate(partner_hand):
+            col, r = self._card_fields(card)
+            if col is None or r is None:
+                continue
+            need = fireworks.get(col, 0)
+            if need < 5 and r == need:
+                needed.append(j)
+        if not needed:
+            return -5.0
+        atype = self._action_type(action)
+        if atype == 'REVEAL_COLOR':
+            field = 'color'
+            val = action.get('color')
+        elif atype == 'REVEAL_RANK':
+            field = 'rank'
+            val = action.get('rank')
+        else:
+            return 0.0
+        if val is None:
+            return 0.0
+        value = 0.0
+        for j in needed:
+            k = pk[j] if j < len(pk) and isinstance(pk[j], dict) else {}
+            before = self._safe_prob(k, fireworks, colors, ranks)
+            if before >= 0.999:
+                continue
+            k2 = dict(k)
+            card = partner_hand[j] if j < len(partner_hand) else {}
+            card_col, card_rank = self._card_fields(card)
+            if field == 'color':
+                actual_match = card_col == val
+                if actual_match:
+                    k2['plausible_colors'] = [val]
+                else:
+                    old = k2.get('plausible_colors') or colors
+                    k2['plausible_colors'] = [x for x in old if x != val]
+            else:
+                actual_match = card_rank == val
+                if actual_match:
+                    k2['plausible_ranks'] = [val]
+                else:
+                    old = k2.get('plausible_ranks') or ranks
+                    k2['plausible_ranks'] = [x for x in old if x != val]
+            after = self._safe_prob(k2, fireworks, colors, ranks)
+            if after >= 0.999:
+                value += 200.0
+                if card_col is not None and fireworks.get(card_col, 0) == 4:
+                    value += 50.0
+            elif after - before >= 0.5:
+                value += 80.0
+            elif after > before:
+                value += 20.0
+        value -= 30.0
+        if info <= 1:
+            value -= 20.0
+        return value
+
+    def _score_action(self, c, action):
+        view = getattr(c, 'view', {}) or {}
+        fireworks = view.get('fireworks') or {}
+        life = view.get('life_tokens', 3)
+        info = view.get('information_tokens', 0)
+        colors = ['R', 'Y', 'G', 'W', 'B']
+        ranks = [0, 1, 2, 3, 4]
+        atype = self._action_type(action)
+        if atype == 'PLAY':
+            idx = action.get('card_index')
+            kn = view.get('own_card_knowledge') or []
+            if idx is None or idx < 0 or idx >= len(kn):
+                return -1000.0
+            k = kn[idx]
+            remaining = self._remaining_counts(view, idx)
+            p = self._safe_prob(k, fireworks, colors, ranks, remaining)
+            cs = self._plausible(k, 'color', colors, ranks)
+            rs = self._plausible(k, 'rank', colors, ranks)
+            success_gain = 0.0
+            if cs and rs:
+                for col in cs:
+                    need = fireworks.get(col, 0)
+                    if need < 5 and need in rs:
+                        gain = 50.0 + (30.0 if need == 4 else 0.0)
+                        if gain > success_gain:
+                            success_gain = gain
+            if p >= 0.999:
+                return 1000.0 + success_gain
+            if life <= 1:
+                return -1000.0 + 100.0 * p
+            if p >= 0.8 and life >= 2:
+                return 300.0 + 100.0 * p + success_gain
+            if p >= 0.5 and life >= 3:
+                return -50.0 + 40.0 * p
+            return -200.0 - 500.0 * (1.0 - p)
+        elif atype == 'DISCARD':
+            idx = action.get('card_index')
+            kn = view.get('own_card_knowledge') or []
+            if idx is None or idx < 0 or idx >= len(kn):
+                return -1000.0
+            remaining = self._remaining_counts(view, idx)
+            loss = self._discard_loss(kn[idx], fireworks, colors, ranks, remaining)
+            base = 20.0
+            if info < 8:
+                base += 30.0
+            else:
+                base -= 10.0
+            return base - loss
+        elif atype in ('REVEAL_RANK', 'REVEAL_COLOR'):
+            return self._hint_value(view, action)
+        else:
+            return -100.0
+
+    def suggest(self, c, rows):
+        acts = self._legal_actions(c, rows)
+        if not acts:
+            return None
+        scored = []
+        for a in acts:
+            scored.append((self._score_action(c, a), a))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        best_score = scored[0][0]
+        if len(scored) == 1 or best_score - scored[1][0] >= 50.0:
+            return scored[0][1]
+        remaining = []
+        for s, a in scored:
+            if s >= best_score - 50.0:
+                remaining.append({'action': a})
+        if not remaining:
+            remaining = [{'action': scored[0][1]}]
+        try:
+            return choose_fallback(self.fallback, c, remaining)
+        except NameError:
+            return self.fallback(c, remaining)
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        view = getattr(c, 'view', {}) or {}
+        info = view.get('information_tokens', 0)
+        if info >= 8:
+            for r in rows:
+                a = self._action_of(r)
+                if self._action_type(a) == 'DISCARD':
+                    return a
+        return self._action_of(rows[0])
+
+    def selftest(self):
+        class C:
+            pass
+
+        c = C()
+        c.view = {
+            'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+            'life_tokens': 3,
+            'information_tokens': 4,
+            'own_card_knowledge': [
+                {'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]},
+                {'color': None, 'rank': None, 'plausible_colors': ['Y'], 'plausible_ranks': [1]},
+            ],
+            'partner_hand': [{'color': 'Y', 'rank': 0}],
+            'partner_card_knowledge': [
+                {'color': None, 'rank': None, 'plausible_colors': ['Y'], 'plausible_ranks': [0, 1]}
+            ],
+            'legal_moves': [],
+            'discard_pile': [],
+            'deck_size': 10,
+            'rank_copies': [3, 2, 2, 2, 1],
+        }
+        c.history = []
+        rows = [
+            {'action': {'action_type': 'PLAY', 'card_index': 0}},
+            {'action': {'action_type': 'DISCARD', 'card_index': 1}},
+        ]
+        c.space = [r['action'] for r in rows]
+        a = self.suggest(c, rows)
+        assert a == rows[0]['action'], a
+        rows2 = [
+            {'action': {'action_type': 'DISCARD', 'card_index': 0}},
+            {'action': {'action_type': 'DISCARD', 'card_index': 1}},
+        ]
+        c.space = [r['action'] for r in rows2]
+        a2 = self.suggest(c, rows2)
+        assert a2 in [r['action'] for r in rows2], a2
+        c.space = []
+        c.view['legal_moves'] = []
+        a3 = self.suggest(c, [])
+        assert a3 is None or isinstance(a3, dict)
+        rows3 = [
+            {'action': {'action_type': 'REVEAL_COLOR', 'color': 'Y', 'target_offset': 1}},
+            {'action': {'action_type': 'DISCARD', 'card_index': 1}},
+        ]
+        c.space = [r['action'] for r in rows3]
+        a4 = self.suggest(c, rows3)
+        assert a4 in [r['action'] for r in rows3], a4
+        return True

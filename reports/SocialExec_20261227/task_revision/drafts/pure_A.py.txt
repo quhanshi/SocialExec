@@ -1,0 +1,305 @@
+class Rules(Program):
+    ALL_COLORS = ['R', 'Y', 'G', 'W', 'B']
+    ALL_RANKS = [0, 1, 2, 3, 4]
+
+    def _get(self, obj, key, default=None):
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    def _action(self, row):
+        if isinstance(row, dict) and 'action' in row:
+            return row['action']
+        return getattr(row, 'action', row)
+
+    def _act_type(self, action):
+        if isinstance(action, dict):
+            return action.get('action_type')
+        return getattr(action, 'action_type', None)
+
+    def _colors(self, k):
+        if not isinstance(k, dict):
+            return []
+        cs = k.get('plausible_colors')
+        if cs is None:
+            c = k.get('color')
+            return [c] if c is not None else []
+        return list(cs)
+
+    def _ranks(self, k):
+        if not isinstance(k, dict):
+            return []
+        rs = k.get('plausible_ranks')
+        if rs is None:
+            r = k.get('rank')
+            return [r] if r is not None else []
+        return list(rs)
+
+    def _all_safe(self, colors, ranks, fireworks):
+        if not colors or not ranks:
+            return False
+        for col in colors:
+            prog = fireworks.get(col, 0)
+            for r in ranks:
+                if r != prog:
+                    return False
+        return True
+
+    def _safe_card(self, k, fireworks):
+        return self._all_safe(self._colors(k), self._ranks(k), fireworks)
+
+    def _useless_card(self, k, fireworks):
+        colors = self._colors(k)
+        ranks = self._ranks(k)
+        if not colors or not ranks:
+            return False
+        for col in colors:
+            prog = fireworks.get(col, 0)
+            for r in ranks:
+                if prog < 5 and r >= prog:
+                    return False
+        return True
+
+    def _simulate_hint(self, hint_type, hint_val, partner_hand, partner_know, fireworks):
+        new_safe = 0
+        gain = 0
+        for i, actual in enumerate(partner_hand):
+            k = partner_know[i] if i < len(partner_know) and isinstance(partner_know[i], dict) else {}
+            colors = self._colors(k)
+            if not colors:
+                colors = list(self.ALL_COLORS)
+            ranks = self._ranks(k)
+            if not ranks:
+                ranks = list(self.ALL_RANKS)
+            before = self._all_safe(colors, ranks, fireworks)
+            if hint_type == 'color':
+                if self._get(actual, 'color') == hint_val:
+                    colors = [hint_val]
+                else:
+                    colors = [c for c in colors if c != hint_val]
+            else:
+                if self._get(actual, 'rank') == hint_val:
+                    ranks = [hint_val]
+                else:
+                    ranks = [r for r in ranks if r != hint_val]
+            if not colors or not ranks:
+                continue
+            after = self._all_safe(colors, ranks, fireworks)
+            if after and not before:
+                new_safe += 1
+                col = self._get(actual, 'color')
+                rank = self._get(actual, 'rank')
+                if col is not None and rank is not None:
+                    prog = fireworks.get(col, 0)
+                    if prog == 4 and rank == 4:
+                        gain += 2
+                    else:
+                        gain += 1
+                else:
+                    gain += 1
+        return new_safe, gain
+
+    def _count_visible(self, c, r, discard_pile, partner_hand):
+        cnt = 0
+        for pile in (discard_pile, partner_hand):
+            if isinstance(pile, list):
+                for card in pile:
+                    if self._get(card, 'color') == c and self._get(card, 'rank') == r:
+                        cnt += 1
+        return cnt
+
+    def _rank_total(self, rank_copies, r):
+        if rank_copies is None:
+            return None
+        if isinstance(rank_copies, dict):
+            for key in (r, str(r), r + 1, str(r + 1)):
+                if key in rank_copies:
+                    try:
+                        return int(rank_copies[key])
+                    except Exception:
+                        return None
+        elif isinstance(rank_copies, (list, tuple)):
+            if 0 <= r < len(rank_copies):
+                try:
+                    return int(rank_copies[r])
+                except Exception:
+                    return None
+        return None
+
+    def _discard_score(self, k, fireworks, own, idx, discard_pile, partner_hand, rank_copies):
+        colors = self._colors(k)
+        ranks = self._ranks(k)
+        if not colors or not ranks:
+            return 1
+        if self._useless_card(k, fireworks):
+            return 100
+        if self._safe_card(k, fireworks):
+            return -100
+        score = 0
+        for c in colors:
+            prog = fireworks.get(c, 0)
+            for r in ranks:
+                if prog < 5 and r == prog:
+                    score -= 30
+                    if r == 4:
+                        score -= 30
+                elif prog < 5 and r > prog:
+                    score -= 5
+                elif r < prog:
+                    score += 2
+        if len(colors) == 1 and len(ranks) == 1:
+            c = colors[0]
+            r = ranks[0]
+            dup = 0
+            for j, k2 in enumerate(own):
+                if j == idx:
+                    continue
+                cs2 = self._colors(k2)
+                rs2 = self._ranks(k2)
+                if len(cs2) == 1 and len(rs2) == 1 and cs2[0] == c and rs2[0] == r:
+                    dup += 1
+            if dup > 0:
+                score += 40
+            total = self._rank_total(rank_copies, r)
+            if total is not None:
+                seen = self._count_visible(c, r, discard_pile, partner_hand)
+                prog = fireworks.get(c, 0)
+                if r < prog:
+                    seen += 1
+                if seen >= total:
+                    score += 60
+                elif seen + dup + 1 >= total:
+                    score += 10
+        return score
+
+    def suggest(self, c, rows):
+        if not rows:
+            return None
+        view = getattr(c, 'view', c)
+        fireworks = self._get(view, 'fireworks', {}) or {}
+        own = self._get(view, 'own_card_knowledge', []) or []
+        partner_hand = self._get(view, 'partner_hand', []) or []
+        partner_know = self._get(view, 'partner_card_knowledge', []) or []
+        info = self._get(view, 'information_tokens', 0) or 0
+        discard_pile = self._get(view, 'discard_pile', []) or []
+        rank_copies = self._get(view, 'rank_copies', None)
+        actions = []
+        for row in rows:
+            a = self._action(row)
+            if a is not None:
+                actions.append(a)
+        if not actions:
+            return None
+
+        safe_plays = []
+        for a in actions:
+            if self._act_type(a) == 'PLAY':
+                idx = self._get(a, 'card_index')
+                if idx is not None and 0 <= idx < len(own):
+                    k = own[idx]
+                    if self._safe_card(k, fireworks):
+                        col = k.get('color') if isinstance(k, dict) else None
+                        rank = k.get('rank') if isinstance(k, dict) else None
+                        value = 1
+                        if col is not None and rank is not None:
+                            prog = fireworks.get(col, 0)
+                            if prog == rank:
+                                value += 1
+                                if rank == 4:
+                                    value += 2
+                        safe_plays.append((value, idx, a))
+        if safe_plays:
+            safe_plays.sort(key=lambda x: (-x[0], x[1]))
+            return safe_plays[0][2]
+
+        if info > 0 and partner_hand:
+            best_hint = None
+            best_score = -1
+            for a in actions:
+                t = self._act_type(a)
+                if t == 'REVEAL_COLOR':
+                    col = self._get(a, 'color')
+                    ns, gain = self._simulate_hint('color', col, partner_hand, partner_know, fireworks)
+                    score = ns * 10 + gain
+                    if score > best_score:
+                        best_score = score
+                        best_hint = a
+                elif t == 'REVEAL_RANK':
+                    rank = self._get(a, 'rank')
+                    ns, gain = self._simulate_hint('rank', rank, partner_hand, partner_know, fireworks)
+                    score = ns * 10 + gain
+                    if score > best_score:
+                        best_score = score
+                        best_hint = a
+            if best_hint is not None and best_score > 0:
+                return best_hint
+
+        discard_candidates = []
+        for a in actions:
+            if self._act_type(a) == 'DISCARD':
+                idx = self._get(a, 'card_index')
+                if idx is not None and 0 <= idx < len(own):
+                    k = own[idx]
+                    score = self._discard_score(k, fireworks, own, idx, discard_pile, partner_hand, rank_copies)
+                    discard_candidates.append((score, idx, a))
+        if discard_candidates:
+            discard_candidates.sort(key=lambda x: (-x[0], x[1]))
+            return discard_candidates[0][2]
+
+        return self.choose_fallback(self.fallback, c, rows)
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        return self._action(rows[0])
+
+    def selftest(self):
+        class Dummy:
+            def __init__(self, view):
+                self.view = view
+                self.history = []
+                self.space = []
+
+        view = {
+            'fireworks': {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+            'own_card_knowledge': [
+                {'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]}
+            ],
+            'partner_hand': [],
+            'partner_card_knowledge': [],
+            'information_tokens': 0,
+            'life_tokens': 3,
+        }
+        rows = [{'action': {'action_type': 'PLAY', 'card_index': 0}}]
+        r = self.suggest(Dummy(view), rows)
+        assert r == rows[0]['action']
+
+        view2 = {
+            'fireworks': {'R': 1, 'Y': 0, 'G': 0, 'W': 0, 'B': 0},
+            'own_card_knowledge': [
+                {'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]}
+            ],
+            'partner_hand': [],
+            'partner_card_knowledge': [],
+            'information_tokens': 0,
+            'life_tokens': 3,
+        }
+        rows2 = [{'action': {'action_type': 'DISCARD', 'card_index': 0}}]
+        r2 = self.suggest(Dummy(view2), rows2)
+        assert r2 == rows2[0]['action']
+
+        assert self.suggest(Dummy(view), []) is None
+
+        view3 = {
+            'fireworks': {'R': 0, 'Y': 1, 'G': 0, 'W': 0, 'B': 0},
+            'own_card_knowledge': [],
+            'partner_hand': [{'color': 'R', 'rank': 0}],
+            'partner_card_knowledge': [
+                {'color': None, 'rank': None, 'plausible_colors': ['R', 'Y'], 'plausible_ranks': [0]}
+            ],
+            'information_tokens': 1,
+            'life_tokens': 3,
+        }
+        rows3 = [{'action': {'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1}}]
+        r3 = self.suggest(Dummy(view3), rows3)
+        assert r3 == rows3[0]['action']

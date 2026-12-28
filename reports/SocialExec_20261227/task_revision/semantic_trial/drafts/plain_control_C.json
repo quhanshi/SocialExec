@@ -1,0 +1,20 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "        needed = []\n        for j, card in enumerate(partner_hand):\n            if not isinstance(card, dict):\n                continue\n            col = card.get('color')\n            r = card.get('rank')\n            need = fireworks.get(col, 0)\n            if need < 5 and r == need:\n                needed.append(j)",
+        "new_string": "        needed = []\n        for j, card in enumerate(partner_hand):\n            col, r = self._card_fields(card)\n            if col is None or r is None:\n                continue\n            need = fireworks.get(col, 0)\n            if need < 5 and r == need:\n                needed.append(j)"
+      },
+      {
+        "old_string": "            if field == 'color':\n                actual_match = card_col == val\n                if actual_match:\n                    k2['plausible_colors'] = [val]\n                else:\n                    old = k2.get('plausible_colors') or colors\n                    k2['plausible_colors'] = [x for x in old if x != val]\n            else:\n                actual_match = card_rank == val\n                if actual_match:\n                    k2['plausible_ranks'] = [val]\n                else:\n                    old = k2.get('plausible_ranks') or ranks\n                    k2['plausible_ranks'] = [x for x in old if x != val]",
+        "new_string": "            if field == 'color':\n                old = k2.get('plausible_colors')\n                if not old:\n                    cval = k2.get('color')\n                    old = [cval] if cval is not None else list(colors)\n                actual_match = card_col == val\n                if actual_match:\n                    k2['plausible_colors'] = [val]\n                else:\n                    k2['plausible_colors'] = [x for x in old if x != val]\n                k2['color'] = None\n            else:\n                old = k2.get('plausible_ranks')\n                if not old:\n                    rval = k2.get('rank')\n                    old = [rval] if rval is not None else list(ranks)\n                actual_match = card_rank == val\n                if actual_match:\n                    k2['plausible_ranks'] = [val]\n                else:\n                    k2['plausible_ranks'] = [x for x in old if x != val]\n                k2['rank'] = None"
+      },
+      {
+        "old_string": "        view = getattr(c, 'view', {}) or {}\n        info = view.get('information_tokens', 0)\n        if info >= 8:\n            for r in rows:\n                a = self._action_of(r)\n                if self._action_type(a) == 'DISCARD':\n                    return a\n        return self._action_of(rows[0])",
+        "new_string": "        view = getattr(c, 'view', {}) or {}\n        info = view.get('information_tokens', 0)\n        best = None\n        best_key = None\n        for r in rows:\n            a = self._action_of(r)\n            if not isinstance(a, dict):\n                continue\n            s = self._score_action(c, a)\n            if info >= 8 and self._action_type(a) == 'DISCARD':\n                s += 10.0\n            if best_key is None or s > best_key:\n                best_key = s\n                best = a\n        if best is not None:\n            return best\n        return self._action_of(rows[0])"
+      }
+    ]
+  }
+]

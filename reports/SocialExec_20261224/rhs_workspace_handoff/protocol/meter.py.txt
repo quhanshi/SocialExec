@@ -1,0 +1,173 @@
+"""Single-use live ledger. Durable reservations before posting. No paid operations on import."""
+from support import HERE, dump, sha, template, COMPONENT
+from review import MAX_INPUT_BYTES, MODEL
+from route import BASE
+import json, threading
+from pathlib import Path
+from route import gw, safe_account, balance, guarded, estimated_drop, Decimal, BUDGET, UNIT, nano, RESERVE
+import time, sqlite3, httpx, sys, traceback, msvcrt
+from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, as_completed
+DB=HERE/'run.sqlite3'
+RESPONSES=(MODEL,'deepseek-v4-1-flash-261214')
+
+CONCURRENCY=6
+def manifest():
+    src={p.name:sha(p.read_bytes()) for p in (
+        *(HERE/n for n in ("PLAN.md","support.py","native.py","review.py","live.py","route.py","meter.py","handoff.py")),
+        *(COMPONENT/n for n in ("monitor.py","seat_rhs.py")),
+        Path('runs/socialexec_fixed/20261224/fixed_1224/gateway_fixed.py'))}
+    return dict(trial="rhs-dev-handoff-01",sources=src,program=template().sha256,model=MODEL,
+                concurrency=CONCURRENCY,cap=BUDGET,reserve=RESERVE,aliases=RESPONSES)
+
+class Halt(Exception):pass
+def log(**kw):
+    print(dump(dict(ts=int(time.time()),**kw)),flush=True)
+@contextmanager
+def exclusive():
+    with (HERE/'single.lock').open('a+b')as f:
+        if not f.tell():f.write(b'0');f.flush()
+        f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+        try:yield
+        finally:
+            f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+def reader():
+    con=sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True,timeout=15)
+    con.row_factory=sqlite3.Row
+    return con
+def stats(db):
+    states=dict(db.execute("select state,count(*) from req group by state"))
+    costs=list(db.execute("select usd from req where state='ok' order by ended"))
+    total=sum((Decimal(x[0]) for x in costs),Decimal(0))
+    estimated=sum((estimated_drop(x[0]) for x in costs),Decimal(0))
+    w=[Decimal(x[0]) for x in db.execute('select val from wallet order by rowid')]
+    times=db.execute('select min(started),max(ended) from req').fetchone()
+    held=db.execute("select coalesce(sum(reserved),0) from req").fetchone()[0]
+    return dict(states=states,done=dict(db.execute('select wave,count(*) from jobs group by wave')),
+                usd=str(total),estimated=str(estimated),drop=str(w[0]-w[-1]) if w else None,
+                guarded_usd=round(held/UNIT,8),elapsed=round(time.time()-times[0]) if times[0] else 0,
+                tail=round(time.time()-times[1]) if times[1] else None)
+def account_id(acct):return sha('bound-galaxy-rhs-handoff-'+acct.api_key)
+def init_db(path):
+    con=sqlite3.connect(path,timeout=15,isolation_level=None,check_same_thread=False)
+    con.row_factory=sqlite3.Row
+    con.executescript("""
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS req(id integer primary key,c text,stage text,sig text,body text,
+        started real,ended real,state text,reserved integer,http integer,model text,finish text,ni integer,
+        no integer,hit integer,reason integer,usd text,answer text,code text,hints text);
+        CREATE INDEX IF NOT EXISTS by_key ON req(c,sig);
+        CREATE TABLE IF NOT EXISTS wallet(t real,val text);
+        CREATE TABLE IF NOT EXISTS jobs(c text primary key,wave text,t real,payload text);
+        CREATE TABLE IF NOT EXISTS config(k text primary key,v text);
+        CREATE TABLE IF NOT EXISTS usage_log(t real,held integer,n_active integer);
+    """)
+    return con
+def check_binding(db,acct):
+    if db.execute("select v from config where k='key'").fetchone()[0]!=dump(account_id(acct)):raise Halt('different account')
+def poll():
+    acct=safe_account()
+    with exclusive():
+        db=sqlite3.connect(DB.as_uri()+'?mode=rw',uri=True,timeout=20,isolation_level=None)
+        check_binding(db,acct)
+        db.execute('insert into wallet values(?,?)',(time.time(),str(balance(acct))))
+        log(**stats(db));db.close()
+class Meter:
+    def __init__(self):
+        if (HERE/'CLOSED').exists():raise Halt('sealed ledger')
+        self.lock=threading.Condition(threading.RLock())
+        self.db=db=init_db(DB)
+        self.acct=safe_account()
+        for k,obj in [('design',manifest()),('key',account_id(self.acct)),('cap',[BUDGET,RESERVE,'1.25'])]:
+            db.execute("insert or ignore into config values(?,?)",(k,dump(obj)))
+            if db.execute('select v from config where k=?',(k,)).fetchone()[0]!=dump(obj):raise Halt('pin mismatch')
+        if db.execute("select count(*) from req where state not in ('ok','limit','denied')").fetchone()[0]:raise Halt('uncertain pending request')
+        self.spent=db.execute('select coalesce(sum(reserved),0) from req').fetchone()[0]
+        self.initialok=bool(db.execute("select 1 from req where state='ok'").fetchone())
+        self.stop=None;self.total_limits=0;self.streak=0;self.last=0;self.active=0;self.pause_until=0
+        self.delay=.40;self.maxactive=CONCURRENCY
+        self.refresh()
+        self.client=httpx.Client(base_url=BASE+'/v1/',headers={'Authorization':'Bearer '+self.acct.api_key},
+            timeout=httpx.Timeout(420,connect=20),follow_redirects=False,
+            limits=httpx.Limits(max_connections=16,max_keepalive_connections=16))
+        log(phase='ready',**stats(db))
+    def refresh(self):
+        w=balance(self.acct)
+        self.db.execute("insert into wallet values(?,?)",(time.time(),str(w)))
+        first=Decimal(self.db.execute('select val from wallet order by rowid limit 1').fetchone()[0])
+        self.drop=max(nano(first-w),0)
+        self.wallet_at=time.monotonic()
+        self.since_wallet=self.db.execute("select coalesce(max(id),0) from req where state='ok'").fetchone()[0]
+        if self.drop>BUDGET or nano(w)<RESERVE: self.stop='wallet_guard'
+    def reserve(self,c,stage,wire):
+        assert len(wire.encode('utf8'))<=MAX_INPUT_BYTES
+        sig=sha(wire)
+        with self.lock:
+            old=self.db.execute("select * from req where c=? and sig=? order by id desc limit 1",(c,sig)).fetchone()
+            if old:
+                if old['stage']!=stage or old['body']!=wire:raise Halt('replay mismatch')
+                if old['state']=='ok':return None,old['answer']
+                if old['state'] not in ('limit','denied'):raise Halt('unknown cost or receipt')
+            while True:
+                if (HERE/'PAUSE').exists():self.stop='pause'
+                if self.stop:raise Halt(self.stop)
+                now=time.monotonic()
+                if now-self.wallet_at>=120:
+                    try:self.refresh()
+                    except Exception:
+                        self.wallet_at=now-65;log(phase='balance_delayed')
+                    continue
+                # Protect all unsettled operations, plus at least 25 percent for invoicing differences.
+                newer=self.db.execute("select coalesce(sum(reserved),0) from req where id>? or state='held'",(self.since_wallet,)).fetchone()[0]
+                protected=max(self.spent,self.drop+newer)
+                if protected+RESERVE>BUDGET:
+                    if not self.active:
+                        if self.spent+RESERVE<=BUDGET:
+                            self.refresh()
+                            if max(self.spent,self.drop)+RESERVE<=BUDGET:continue
+                        self.stop='budget_guard';raise Halt(self.stop)
+                elif self.active<(self.maxactive if self.initialok else 1) and now>=self.pause_until and now-self.last>=self.delay:
+                    r=self.db.execute("insert into req(c,stage,sig,body,started,state,reserved) values(?,?,?,?,?,'held',?)",
+                        (c,stage,sig,wire,time.time(),RESERVE))
+                    self.spent+=RESERVE;self.active+=1;self.last=now
+                    self.db.execute('insert into usage_log values(?,?,?)',(time.time(),protected+RESERVE,self.active))
+                    return r.lastrowid,None
+                self.lock.wait(.16)
+    def request(self,c,stage,wire):
+        for attempt in range(5):
+            i,cached=self.reserve(c,stage,wire)
+            if i is None:return cached
+            try:
+                x=self.client.post('chat/completions',content=wire.encode('utf8'),headers={'Content-Type':'application/json'})
+                r=gw.decode(x,self.acct.api_key)
+            except Exception as e:
+                r=gw.decode(None,None);r['detail']=type(e).__name__
+            if r['state']=='ok' and (r['model'] not in RESPONSES or not 0 < r['price'] <= gw.RESERVE):r['state']='wrong_model'
+            cost=guarded(r['price'])
+            if r['state'] not in ('ok','limit','denied'):cost=max(RESERVE,cost)
+            with self.lock:
+                self.db.execute("""update req set ended=?,state=?,reserved=?,http=?,model=?,finish=?,ni=?,no=?,hit=?,
+                  reason=?,usd=?,answer=?,code=?,hints=? where id=?""",
+                 (time.time(),r['state'],cost,*(r[k] for k in ('http','model','finish','ni','no','hit','reason','usd','answer','detail')),dump(r.get('hints')),i))
+                self.spent+=cost-RESERVE;self.active-=1
+                if r['state']=='ok':
+                    if not self.initialok:log(phase='first',model=r['model'],usd=r['usd'])
+                    self.initialok=True;self.streak=0
+                    if i%32==0:log(phase='meter',**stats(self.db))
+                elif r['state']=='limit':
+                    self.total_limits+=1;self.streak+=1
+                    now=time.monotonic()
+                    if now>=self.pause_until:
+                        self.maxactive=max(1,self.maxactive//2);self.delay=min(12,max(1.,self.delay*1.7))
+                    delay=max(r['wait'],min(120,8*2**attempt))
+                    self.pause_until=max(self.pause_until,now+delay)
+                    if self.streak>=8 or self.total_limits>=20 or delay>240 or attempt==4:self.stop='rate_limited'
+                    log(phase='limit',tags=r.get('hints'),delay=delay,active_limit=self.maxactive)
+                else:
+                    self.stop='http_or_meter_guard'
+                    log(phase='halt',http=r['http'],state=r['state'],tag=r['detail'])
+                self.lock.notify_all()
+            if r['state']=='ok':return r['answer']
+            if self.stop or r['state']!='limit':raise Halt(self.stop or 'failed request')
+        raise Halt('throttled')

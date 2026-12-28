@@ -1,0 +1,121 @@
+"""Length-only recovery pass on the original meter, never sampled for valid responses."""
+from launch import *
+from pilot_audit import check_pilot
+from recovery_wire import extended
+from contextlib import closing
+from decimal import Decimal
+from collections import Counter
+
+SNAP=DATA/'first_pass.json'
+
+def start_record():
+    with met.exclusive(),closing(met.reader())as db:
+        if (HERE/'CLOSED').exists():raise met.Halt('sealed')
+        assert not db.execute("select 1 from req where state='held' or stage='supplement'").fetchone()
+        assert json.loads(db.execute('select v from config where k=?',('design',)).fetchone()[0])==json.loads(dump(met.manifest()))
+        jobs={r[0]:json.loads(r[1])for r in db.execute('select c,payload from jobs order by c')}
+        calls=[dict(x)for x in db.execute('select * from req order by id')]
+        summary=check_pilot(jobs,calls,True)
+        state=met.stats(db)
+        assert len(calls)>0
+        eligible=[]
+        for phase,tasks in scheduled():
+            for ident,arm,job in tasks:
+                if ident in jobs:continue
+                attempts=[t for t in calls if t['c']==ident and t['state']=='ok']
+                if len(attempts)<2:continue
+                first,second=attempts[-2:]
+                if not(first['stage']=='first' and second['stage']=='length'):continue
+                if any(t['answer']!=''or t['finish']!='length'for t in (first,second)):continue
+                a,b=map(lambda t:json.loads(t['body']),(first,second))
+                assert a.pop('max_tokens')==4096 and b.pop('max_tokens')==8192 and a==b
+                eligible.append(dict(c=ident,first=first['sig'],last=second['sig'],extra=sha(extended(second['body']))))
+        obj=dict(last_id=calls[-1]['id'],jobs=sorted(jobs),summary=summary,eligible=eligible,estimated=state['estimated'],
+             guarded=state['guarded_usd'],drop=state['drop'],source={n:sha((HERE/n).read_bytes())for n in ('RECOVERY.md','supplement.py','recovery_wire.py')})
+        save(SNAP,obj)
+        met.log(epoch='first_pass',n=len(jobs),missing=len(summary['missing']),eligible=len(eligible),estimated=state['estimated'],
+                guarded=state['guarded_usd'])
+
+def plan(record):
+    elig={e['c']:e for e in record['eligible']}
+    jobs=[(phase,ident,arm,task,elig[ident])for phase,ts in scheduled()for ident,arm,task in ts if ident in elig]
+    native=[x for x in jobs if x[0]=='native']
+    fixed=[x for x in jobs if x[0]!='native']
+    counts=Counter(x[1].split('/')[1] for x in fixed)
+    fixed.sort(key=lambda x:counts[x[1].split('/')[1]])
+    return native,fixed
+
+def recover_task(m,phase,ident,arm,task,target):
+    with m.lock:
+        if m.stop or m.db.execute('select 1 from jobs where c=?',(ident,)).fetchone():return
+    applied=False
+    def ask_once(raw,stage):
+        nonlocal applied
+        sig=sha(raw)
+        if not applied:
+            with m.lock:
+                row=m.db.execute("select body,answer,finish,stage from req where c=? and sig=? and state='ok'",(ident,sig)).fetchone()
+                assert row and row['body']==raw and row['stage']==stage
+                if sig!=target['last']:return row['answer'],row['finish']
+                assert row['answer']==''and row['finish']=='length' and stage=='length'
+                f=m.db.execute("select answer,finish from req where c=? and sig=? and state='ok'",(ident,target['first'])).fetchone()
+                assert f and f['answer']=='' and f['finish']=='length'
+            raw=extended(raw)
+            assert sha(raw)==target['extra']
+            stage='supplement'
+            applied=True
+        answer=m.request(ident,stage,raw)
+        with m.lock:
+            finish=m.db.execute("select finish from req where c=? and sig=? and state='ok'",(ident,sha(raw))).fetchone()[0]
+        return answer,finish
+    try:
+        if phase=='native':
+            result=play(*task,arm,ask_once)
+            answers=[r['answer']for r in result['turns']if 'answer'in r]
+        else:
+            assert fixed_id(task,arm)==ident
+            result=dict(case=task['case'],group=task['group'],age=task['age'],arm=arm,answer=ask(arm,fields(task),ask_once))
+            answers=[result['answer']]
+    except Missing:
+        met.log(phase='still_incomplete',case=ident)
+        return
+    assert applied and sum(t['attempts']==[target['first'],target['last']]for t in answers)==1
+    for ans in answers:
+        if ans['attempts']==[target['first'],target['last']]:ans['attempts'].append(target['extra'])
+    with m.lock:
+        m.db.execute('insert into jobs values(?,?,?,?)',(ident,'supplement_'+phase,time.time(),dump(result)))
+        met.log(phase='supplement_complete',case=ident)
+
+def resume():
+    preflight()
+    with met.exclusive():
+        r=load(SNAP)
+        assert all(sha((HERE/f).read_bytes())==d for f,d in r['source'].items())
+        assert r['eligible']
+        assert Decimal(str(r['guarded']))+Decimal('.1')<=Decimal('1.75')
+        m=met.Meter()
+        try:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                for items in plan(r):
+                    if m.stop:break
+                    for future in as_completed([pool.submit(recover_task,m,*it) for it in items]):
+                        try:future.result()
+                        except Exception as exc:
+                            with m.lock:
+                                m.stop=m.stop or type(exc).__name__
+                                met.log(phase='worker_error',error=m.stop,where=where(exc))
+                                m.lock.notify_all()
+            m.refresh()
+        finally:
+            met.log(phase='supplement_end',stop=m.stop,**met.stats(m.db))
+            m.client.close();m.db.close()
+        if m.stop:raise met.Halt(m.stop)
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['snapshot']:start_record()
+        elif sys.argv[1:]==['eligible-only']:resume()
+        else:raise met.Halt('snapshot or eligible-only')
+    except Exception as exc:
+        met.log(phase='stopped',error=str(exc)if isinstance(exc,met.Halt)else type(exc).__name__,where=where(exc))
+        sys.exit(2)

@@ -1,0 +1,66 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>三个原生任务 · SocialExec 自主授权实验</title>
+<style>
+:root{--text:#16313b;--faint:#50656e;--line:#d7e1df;--paper:#fff;--green:#006958;--red:#a03d2d;--tint:#e2f0eb;--blue:#225b80}
+*{box-sizing:border-box}body{color:var(--text);background:#f3f6f4;margin:0;font:15px/1.65 system-ui,"Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1180px;margin:auto;padding:32px 28px 60px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,38px);letter-spacing:-.02em;margin:.25em 0}h2{font-size:21px}h3{font-size:16px}.eyebrow{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:var(--green);font-weight:bold}p,small{color:var(--faint)}small{font-size:13px}
+button,select{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid var(--line);border-radius:8px;padding:6px 13px}button:hover,select:hover{border-color:var(--green)}button:focus-visible,select:focus-visible{outline:3px solid #d8863c;outline-offset:2px}
+#cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:24px 0 16px}.card{text-align:left;padding:18px 20px;transition:border-color .15s}.card[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 -4px var(--green);background:#f9fffc}.big{font-size:28px;font-weight:600;margin:4px 0}.big span{font-weight:500;color:#829499}.down{color:var(--red)}.up{color:var(--green)}a{color:var(--green);text-underline-offset:3px}
+section{background:white;border:1px solid var(--line);border-radius:12px;padding:24px;margin-top:16px}.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.summary{padding:14px 18px;background:var(--tint);border-left:4px solid var(--green);margin-top:12px;border-radius:6px}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:17px 0}.stats div{background:#f4f7f6;padding:12px;border-radius:8px}.stats b{display:block;font-size:21px}.scroller{overflow:auto;max-height:540px}table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;font-size:14px;text-align:right}th,td{padding:8px 10px;border-bottom:1px solid #e3ebe8}th{background:#f0f5f3;color:#355359;font-weight:600;position:sticky;top:0;z-index:1}th:first-child,td:first-child{text-align:left}td button{border:0;padding:1px 4px;font-weight:bold;background:none;color:var(--blue);text-decoration:underline}tbody tr.selected,tbody tr:hover{background:#edf6f2}.bar{width:130px;height:12px;background:linear-gradient(90deg,transparent 49.6%,#a9bbb8 49.6%,#a9bbb8 50.4%,transparent 50.4%);position:relative;margin:auto}.bar i{display:block;position:absolute;height:100%;border-radius:2px}.barcell{text-align:center}
+.legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:15px 0;font-size:13px;color:var(--faint)}.legend span::before{content:"";display:inline-block;border-radius:3px;width:11px;height:11px;margin-right:5px;background:var(--c)}
+#strip{display:flex;gap:3px;overflow:auto;padding:5px 1px;margin:12px 0 16px}#strip button{flex:1 0 17px;max-width:45px;border:0;padding:7px 0;font-size:11px;color:white;border-radius:4px;background:var(--c);line-height:1.2}#strip button:nth-child(even){margin-top:0}.mis{color:var(--red);font-weight:600}.line{margin-top:12px}.chosen{background:#fff1d8!important}#cost{margin-top:10px}footer{padding-top:20px;font-size:13px;color:var(--faint)}@media(max-width:780px){main{padding:18px 12px}#cards{grid-template-columns:1fr;gap:8px}.card{padding:10px 16px}.big{font-size:22px;margin:0}.stats{grid-template-columns:repeat(2,1fr)}section{padding:15px}th,td{padding:7px 8px}}@media print{.scroller{max-height:none;overflow:visible}main{padding:0}.bar{width:55px}table{font-size:10px}section{break-inside:avoid}}
+</style></head>
+<body><main>
+<header><div class="eyebrow">SocialExec &nbsp; / &nbsp; 2026.12.24 &nbsp; / &nbsp; 开发集 · 36 组同开局对照</div><h1>把行动权交给程序，得分变了吗？</h1><p>同一席位、同一开局和互动对象分别跑两局。先看初始程序，再看模型可接管、修订和回滚的版本。三个任务的分数不相加。</p><p id="cost"></p></header>
+<div id="cards"></div>
+<section><div class="row"><h2 id="title"></h2><small>点击任务切换 · 点击开局看逐手记录</small></div>
+<div class="summary" id="story"></div><div class="stats" id="stats"></div><div class="scroller"><table><thead><tr><th>开局</th><th>底局</th><th>本席</th><th>互动对象</th><th>初始</th><th>新版</th><th>差值</th><th class="barcell">本任务内差值</th><th>程序 / 总手数</th><th>交还</th><th>改版</th></tr></thead><tbody id="cases"></tbody></table></div><p class="line"><small>改版包括有效安装、切回上一版和恢复初始版。程序出手包括模型当手明确授权的动作。底局相同的两席或多种搭档并非独立样本。</small></p></section>
+<section id="detail"><div class="row"><h2 id="case"></h2><select id="filter" aria-label="筛选逐手记录"><option value="all">全部行动</option><option value="handoff">仅中途交还</option><option value="edit">仅改版</option><option value="diff">仅与初始建议不同</option><option value="manual">仅模型手动</option></select></div>
+<p id="desc"></p>
+<div class="legend"><span style="--c:#326f74">初始程序</span><span style="--c:#235293">修订程序</span><span style="--c:#925a20">手动</span><span style="--c:#a5372d">本席误出</span>数字为本席手数，点按可定位</div><div id="strip"></div>
+<div class="scroller" id="trace"><table><thead><tr><th>手</th><th>触发</th><th>控制</th><th>版本操作</th><th>本手实际动作</th><th>此局面初始建议</th><th>当前 p</th><th>上版 p</th><th>结果</th><th>连错</th><th>复核前两版误差</th></tr></thead><tbody id="steps"></tbody></table></div><p class="line" id="target"></p><p class="line"><small>当前 p 与上版 p 为行动时已提交、事后可核对的概率，横线表示缺少版本、没有后续结果或动作条件不符。最后一列按本次复核前的「当前 / 上版」显示同一历史上的 Brier 误差，越低越好。它不代表另一局能得多少分。</small></p>
+</section>
+<section><h2>如何解读</h2><p class="line">交还发生在下一步行动前，条件是程序方向预测连续两次出错，或连续授权执行满八手。程序也可以主动请求复核。首手启动和模型主动续走不计为中途交还。模型可手动执行，也可直接授权程序执行本手，决定后续是否继续自动。</p>
+<p class="line">这是小规模原生整局检验。自然局面会随双方动作改变，不能仅凭总分确认规律切换时是否更快修正，也不能据此判定是否理解并正确落实了救牌计划。两版只在实际发生的同一段历史上比较。没有调用额外裁判模型。</p>
+<p class="line" id="proof"></p></section>
+<footer>本页可离线查看 · DeepSeek V4.1 Flash 1214 · 模型输入仅含本席可见信息和本局工作区记录。表中底局及互动对象仅供赛后分析。</footer>
+</main>
+<script id="data" type="application/json">__PANEL__</script>
+<script>
+const {m,pairs,events,stories}=JSON.parse(document.getElementById("data").textContent);
+const $=id=>document.getElementById(id);
+const names={ct:'彩色路径谈判',rhs:'重复捉迷藏',hanabi:'花火'};
+const units={ct:'本席净收益',rhs:'50 轮净分',hanabi:'团队得分'};
+const goals={ct:'对手是否立即接受这份实际报价。',rhs:'对手本轮是否选 1。',hanabi:'搭档下一手是否出牌（PLAY），与出牌成功与否分开。'};
+const codes={start:'首次启动',manual:'持续手动',two_misses:'连错两次',eight_auto:'满八手',review:'主动复核',invalid:'运行异常'};
+const ops={install:'安装',back:'回滚',reset:'重置',keep:'—'};
+const fmt=(x,n=2)=>x==null?'—':Number(x).toFixed(n),sgn=x=>(x>0?'+':'')+x,cls=x=>x>0?'up':x<0?'down':'';
+const move=s=>{let x=JSON.parse(s);if(x.action_type)return ({PLAY:'出牌 ',DISCARD:'弃牌 ',REVEAL_COLOR:'提示颜色 ',REVEAL_RANK:'提示点数 '})[x.action_type]+(x.card_index??x.color??x.rank);
+if(x.action==='propose')return '报价 '+x.offer.join(' ');return ({withdraw:'退出',accept:'接受'})[x.action]??('选择 '+x.action)};
+let b='ct',k='D03';
+$('cost').textContent='实扣 $'+fmt(m.change,5)+' / $5.00　·　峰值并发 '+m.peak+'　·　'+m.calls+' 张计费回执　·　36 对离线重放一致';
+$('proof').textContent='运行记录包含 '+m.length+' 次输出达到长度上限。'+m.repairs.map(r=>r.scenario+' 第 '+r.turn+' 手仅移除多余的格式字段，未改动作或策略函数。').join('');
+function panel(game){
+ b=game;let r=m.by_game[b],rows=pairs.filter(p=>p.game===b),lim=Math.max(...rows.map(p=>Math.abs(p.delta)),1);
+ $('cards').innerHTML=Object.keys(names).map(a=>{let s=m.by_game[a];return '<button class="card" aria-pressed="'+(a===b)+'" data-g="'+a+'"><h3>'+names[a]+'　<small>'+units[a]+'</small></h3><div class="big">'+fmt(s.base)+' <span>→</span> '+fmt(s.loop)+'</div><b class="'+cls(s.delta)+'">'+sgn(fmt(s.delta))+'</b>　<small>'+s.win+' 提高 · '+s.tie+' 持平 · '+s.loss+' 下降</small></button>'}).join('');
+ $('cards').querySelectorAll('button').forEach(x=>x.onclick=()=>panel(x.dataset.g));
+ $('story').textContent=stories[b];$('title').textContent=names[b]+' · 12 个开局';
+ $('stats').innerHTML=[['程序出手',r.auto+' / '+r.turns],['中途交还',r.handoffs],['有效改版',r.changes],['可比较预测',r.paired],['请求报价','$'+fmt(r.quoted,3)]].map(([t,v])=>'<div><small>'+t+'</small><b>'+v+'</b></div>').join('');
+ $('cases').innerHTML=rows.map(p=>'<tr data-case="'+p.case+'"><td><button>'+p.case+'</button></td><td>'+p.unit+'</td><td>'+p.seat+'</td><td>'+p.partner+'</td><td>'+p.base+'</td><td>'+p.loop+'</td><td class="'+cls(p.delta)+'">'+sgn(p.delta)+'</td><td><div class="bar"><i style="'+(p.delta>=0?'left':'right')+':50%;width:'+(p.delta===0?0:Math.max(1.5,50*Math.abs(p.delta)/lim))+'%;background:'+(p.delta>=0?'var(--green)':'var(--red)')+'"></i></div></td><td>'+p.automated+' / '+p.n+'</td><td>'+p.handoffs+'</td><td>'+p.changes+'</td></tr>').join('');
+ $('cases').querySelectorAll('tr').forEach(tr=>tr.querySelector('button').onclick=()=>{sel(tr.dataset.case);$('detail').scrollIntoView({block:'start'})});
+ let pick=rows.slice().sort((x,y)=>b==='rhs'?y.changes-x.changes:Math.abs(y.delta)-Math.abs(x.delta))[0];sel(pick.case)
+}
+function sel(c){
+ k=c;$('filter').value='all';$('cases').querySelectorAll('tr').forEach(tr=>tr.classList.toggle('selected',tr.dataset.case===c));
+ let p=pairs.find(r=>r.case===c);$('case').textContent=c+' · '+names[b]+'　'+p.base+' → '+p.loop;
+ $('desc').textContent=(p.first_change?'两局第 '+p.first_change+' 手首次分开。':'两局行动完全相同。')+' 对照列在新版本实际走到的局面上重新计算。'+(b==='hanabi'?'牌位与点数均从 0 开始。':'');
+ $('target').textContent='本局核对事件为'+goals[b];
+ let rows=events.filter(t=>t.case===k);$('strip').innerHTML=rows.map(t=>'<button aria-label="第 '+t.turn+' 手" style="--c:'+(t.misfire?'#a5372d':!t.program?'#925a20':t.version==='base'?'#326f74':'#235293')+'">'+t.turn+'</button>').join('');
+ $('strip').querySelectorAll('button').forEach(btn=>btn.onclick=()=>{$('filter').value='all';trace();let row=$('turn'+btn.textContent);row.classList.add('chosen');row.scrollIntoView({block:'center'})});trace()
+}
+function trace(){
+ let f=$('filter').value,rows=events.filter(t=>t.case===k&&(f==='all'||(f==='manual'&&!t.program)||(f==='handoff'&&t.review&&!['manual','start'].includes(t.review))||(f==='edit'&&t.changed)||(f==='diff'&&t.changed_move)));
+ $('steps').innerHTML=rows.map(t=>'<tr id="turn'+t.turn+'"><td>'+t.turn+'</td><td>'+(t.review?t.review.split('+').map(n=>codes[n]).join('、'):'—')+'</td><td>'+(!t.program?'手动':t.version==='base'?'初始程序':'修订程序')+'</td><td>'+ops[t.op]+'</td><td class="'+(t.misfire?'mis':'')+'">'+move(t.move)+(t.misfire?' · 误出':'')+'</td><td>'+(t.changed_move?move(t.base):'同左')+'</td><td>'+fmt(t.active,3)+'</td><td>'+fmt(t.previous,3)+'</td><td>'+(t.y??'—')+'</td><td>'+t.streak+'</td><td>'+(t.preference_n?fmt(t.reviewed_active,3)+' / '+fmt(t.reviewed_previous,3)+' ('+t.preference_n+')':'—')+'</td></tr>').join('')||'<tr><td colspan="11">本局没有符合条件的行动。</td></tr>';
+ $('trace').scrollTop=0
+}
+$('filter').onchange=trace;panel('ct');
+</script></body></html>

@@ -1,0 +1,29 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "        for col in colors:\n            prog = fireworks.get(col, 0)\n            for r in ranks:\n                if r != prog:\n                    return False\n        return True",
+        "new_string": "        for col in colors:\n            prog = fireworks.get(col, 0)\n            if prog >= 5:\n                return False\n            for r in ranks:\n                if r != prog:\n                    return False\n        return True"
+      },
+      {
+        "old_string": "    def _safe_card(self, k, fireworks):\n        if not isinstance(k, dict):\n            k = {}\n        colors = k.get('plausible_colors')\n        if colors is None:\n            c = k.get('color')\n            colors = [c] if c else []\n        ranks = k.get('plausible_ranks')\n        if ranks is None:\n            r = k.get('rank')\n            ranks = [r] if r is not None else []\n        return self._all_safe(colors, ranks, fireworks)",
+        "new_string": "    def _safe_card(self, k, fireworks):\n        colors = self._plausible(k, 'color', 'plausible_colors', [])\n        ranks = self._plausible(k, 'rank', 'plausible_ranks', [])\n        return self._all_safe(colors, ranks, fireworks)"
+      },
+      {
+        "old_string": "                elif value < 2 and r == prog and r <= 1:\n                    value = 2\n        return value\n\n    def _useless_card(self, k, fireworks):\n        if not isinstance(k, dict):\n            k = {}\n        colors = k.get('plausible_colors')\n        if colors is None:\n            c = k.get('color')\n            colors = [c] if c else []\n        ranks = k.get('plausible_ranks')\n        if ranks is None:\n            r = k.get('rank')\n            ranks = [r] if r is not None else []\n        if not colors or not ranks:\n            return False\n        for col in colors:\n            prog = fireworks.get(col, 0)\n            for r in ranks:\n                if prog < 5 and r >= prog:\n                    return False\n        return True",
+        "new_string": "                elif value < 2 and r == prog and r <= 1:\n                    value = 2\n        return value\n\n    def _play_prob(self, k, fireworks):\n        colors = self._plausible(k, 'color', 'plausible_colors', [])\n        ranks = self._plausible(k, 'rank', 'plausible_ranks', [])\n        if not colors or not ranks:\n            return 0.0\n        total = len(colors) * len(ranks)\n        good = 0\n        for col in colors:\n            prog = fireworks.get(col, 0)\n            if prog >= 5:\n                continue\n            for r in ranks:\n                if r == prog:\n                    good += 1\n        return float(good) / total\n\n    def _useless_card(self, k, fireworks):\n        colors = self._plausible(k, 'color', 'plausible_colors', [])\n        ranks = self._plausible(k, 'rank', 'plausible_ranks', [])\n        if not colors or not ranks:\n            return False\n        for col in colors:\n            prog = fireworks.get(col, 0)\n            for r in ranks:\n                if prog < 5 and r >= prog:\n                    return False\n        return True"
+      },
+      {
+        "old_string": "            if hint_type == 'color':\n                if actual.get('color') == hint_val:\n                    colors = [hint_val]\n                else:\n                    colors = [c for c in colors if c != hint_val]\n            else:\n                if actual.get('rank') == hint_val:\n                    ranks = [hint_val]\n                else:\n                    ranks = [r for r in ranks if r != hint_val]\n            if not colors or not ranks:\n                continue\n            after = self._all_safe(colors, ranks, fireworks)\n            if after and not before:\n                new_safe += 1\n                col = actual.get('color')\n                if fireworks.get(col, 0) == 4 and actual.get('rank') == 4:\n                    gain += 2\n                else:\n                    gain += 1",
+        "new_string": "            a_col = self._get(actual, 'color')\n            a_rank = self._get(actual, 'rank')\n            if hint_type == 'color':\n                if a_col == hint_val:\n                    colors = [hint_val]\n                else:\n                    colors = [c for c in colors if c != hint_val]\n            else:\n                if a_rank == hint_val:\n                    ranks = [hint_val]\n                else:\n                    ranks = [r for r in ranks if r != hint_val]\n            if not colors or not ranks:\n                continue\n            after = self._all_safe(colors, ranks, fireworks)\n            if after and not before:\n                new_safe += 1\n                if fireworks.get(a_col, 0) == 4 and a_rank == 4:\n                    gain += 2\n                else:\n                    gain += 1"
+      },
+      {
+        "old_string": "        discard_candidates = []",
+        "new_string": "        deck_size = self._get(view, 'deck_size', None)\n        if deck_size == 0 and life >= 2:\n            best_play = None\n            best_prob = 0.0\n            for a in actions:\n                if self._act_type(a) == 'PLAY':\n                    idx = self._get(a, 'card_index')\n                    if idx is not None and 0 <= idx < len(own):\n                        p = self._play_prob(own[idx], fireworks)\n                        if p > best_prob:\n                            best_prob = p\n                            best_play = a\n            if best_play is not None and best_prob >= 0.5:\n                return best_play\n\n        discard_candidates = []"
+      }
+    ],
+    "check": "原_all_safe把已完成颜色(prog>=5)且rank==prog的牌判为安全会导致误爆，已加prog<5守卫；另修正partner_hand项用_get读取（兼容对象）、统一知识解析，并在牌堆耗尽且生命>=2时按可出概率择牌而非无条件弃牌。"
+  }
+]

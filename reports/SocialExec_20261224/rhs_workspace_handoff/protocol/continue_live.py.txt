@@ -1,0 +1,74 @@
+"""Single transport amendment: retry ONLY completely empty output exhausted in reasoning."""
+import json,time,sys
+from pathlib import Path
+from live import met, preflight, job, where, cases, MODES, dump, sha, ThreadPoolExecutor, as_completed
+
+PIN='7615c4d86f7dcb1338b14455a951e1a6301cfebf671d52164eef6031f8e459d5'
+RETRY_MAX=32768
+
+
+class MissingAction(Exception):
+    pass
+
+
+class ResumeMeter(met.Meter):
+    def request(self,c,stage,wire):
+        # The original response, including any failed generation and its cost, remains immutable.
+        answer=super().request(c,stage,wire)
+        if answer:
+            return answer
+        with self.lock:
+            r=self.db.execute("select * from req where c=? and sig=? and state='ok'",(c,sha(wire))).fetchone()
+        payload=json.loads(wire)
+        if not (stage=='action' and r and r['answer']=='' and r['finish']=='length'
+                and r['reason']==r['no']==payload['max_tokens']==8192):
+            raise MissingAction('empty')
+        payload['max_tokens']=RETRY_MAX
+        met.log(phase='retry_truncated',id=r['id'])
+        retry=super().request(c,'action_long',dump(payload))
+        if not retry:raise MissingAction('retry_exhausted')
+        return retry
+
+
+def resume():
+    preflight()
+    if sha(dump(met.manifest()))!=PIN or not met.DB.exists():raise met.Halt('requires original pinned study')
+    meter=ResumeMeter()
+    losses=[]
+    try:
+        amendment=dump(dict(pin=PIN,change='one retry only for zero content when entire limit used in reasoning',
+                            after=30,limit=RETRY_MAX,src=sha(Path(__file__).read_bytes())))
+        meter.db.execute("insert or ignore into config values('retry',?)",(amendment,))
+        if meter.db.execute("select v from config where k='retry'").fetchone()[0]!=amendment:
+            raise met.Halt('retry policy changed')
+        with ThreadPoolExecutor(max_workers=met.CONCURRENCY) as pool:
+            for mode in MODES[1:]:
+                tasks={pool.submit(job,meter,mode,c,p):c for c,p in cases()}
+                for f in as_completed(tasks):
+                    try:f.result()
+                    except MissingAction as exc:
+                        losses.append((mode,tasks[f]))
+                        met.log(phase='missing',mode=mode,case=tasks[f],cause=str(exc))
+                    except Exception as exc:
+                        with meter.lock:
+                            if not meter.stop:
+                                meter.stop=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__
+                                met.log(phase='worker_error',error=meter.stop,where=where(exc))
+                            meter.lock.notify_all()
+                try:meter.refresh()
+                except Exception:met.log(phase='balance_delayed')
+                met.log(phase=mode,stop=meter.stop,**met.stats(meter.db))
+                if meter.stop:break
+    finally:
+        meter.client.close()
+        met.log(phase='end',stop=meter.stop,missing=losses,**met.stats(meter.db))
+        meter.db.close()
+    if meter.stop:raise met.Halt(meter.stop)
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]!=['resume-12']:raise met.Halt('Requires explicit resume')
+        with met.exclusive():resume()
+    except Exception as exc:
+        met.log(phase='halt',error=str(exc) if isinstance(exc,met.Halt) else type(exc).__name__,where=where(exc))
+        sys.exit(2)

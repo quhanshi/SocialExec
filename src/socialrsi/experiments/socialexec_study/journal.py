@@ -232,7 +232,7 @@ class Journal:
                     "," + saved + " AS has_text FROM attempts"
                 )
             )
-        return totals(rows)
+        return totals(rows, amd=self.get("manifest", {}).get("protocol", {}).get("provider") == "amd")
 
     def export(self):
         with self.lock:
@@ -271,7 +271,7 @@ class Journal:
             faults=errors,
             **active,
             pause_requested=self.get("pause", False),
-            budget_usd=meta["protocol"]["budget_usd"],
+            budget_usd=meta["protocol"].get("budget_usd"),
             budget_cny=meta["protocol"].get("budget_cny"),
             account=self.get("account"),
             gateway_requests=billing["attempts"] if mode == "live" else 0,
@@ -279,7 +279,7 @@ class Journal:
         )
 
 
-def totals(rows):
+def totals(rows, *, amd=False):
     actual = held = charged = Decimal(0)
     estimated_usd = estimated_cny = held_cny = charged_cny = Decimal(0)
     counts, usage = Counter(), Counter()
@@ -323,7 +323,7 @@ def totals(rows):
             )
             if reserve == RESERVE and charge > 0:
                 charged_cny += RESERVE_CNY
-        bad |= charge > reserve or (cost is None and estimate is None and state in ("ok", "invalid"))
+        bad |= charge > reserve or (not amd and cost is None and estimate is None and state in ("ok", "invalid"))
         charged += charge
         actual += cost or 0
         counts["unpriced"] += int(cost is None and estimate is None and not rejected)
@@ -352,13 +352,13 @@ def totals(rows):
             if len(rows) > counts["pending"]
             else None
         ),
-        reported_usd=str(actual),
+        reported_usd=None if amd else str(actual),
         estimated_requests=counts["estimated"],
-        estimated_usd=str(estimated_usd),
-        estimated_cny=str(estimated_cny),
-        held_cny=str(held_cny),
-        booked_cny=str(charged_cny + held_cny),
-        held_usd=str(held),
-        booked_usd=str(charged + held),
+        estimated_usd=None if amd else str(estimated_usd),
+        estimated_cny=None if amd else str(estimated_cny),
+        held_cny=None if amd else str(held_cny),
+        booked_cny=None if amd else str(charged_cny + held_cny),
+        held_usd=None if amd else str(held),
+        booked_usd=None if amd else str(charged + held),
         usage=dict(usage),
     )

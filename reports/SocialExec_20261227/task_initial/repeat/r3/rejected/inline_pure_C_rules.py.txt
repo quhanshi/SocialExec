@@ -1,0 +1,328 @@
+class Rules(Program):
+    @staticmethod
+    def _g(o, k, d=None):
+        if o is None:
+            return d
+        if isinstance(o, dict):
+            return o.get(k, d)
+        return getattr(o, k, d)
+
+    def _rows_actions(self, rows):
+        out = []
+        for r in rows or []:
+            a = self._g(r, 'action', r)
+            if a is not None:
+                out.append(a)
+        return out
+
+    def _colors(self, k):
+        if k is None:
+            return []
+        col = self._g(k, 'color')
+        if col is not None:
+            return [col]
+        pc = self._g(k, 'plausible_colors', None)
+        return list(pc) if pc else []
+
+    def _ranks(self, k):
+        if k is None:
+            return []
+        r = self._g(k, 'rank')
+        if r is not None:
+            return [r]
+        pr = self._g(k, 'plausible_ranks', None)
+        return list(pr) if pr else []
+
+    def _safe_play(self, k, fw):
+        colors = self._colors(k)
+        ranks = self._ranks(k)
+        if not colors or not ranks:
+            return False
+        for col in colors:
+            f = self._g(fw, col, 0)
+            for r in ranks:
+                if r != f:
+                    return False
+        return True
+
+    def _safe_discard(self, k, fw):
+        colors = self._colors(k)
+        ranks = self._ranks(k)
+        if not colors or not ranks:
+            return False
+        for col in colors:
+            f = self._g(fw, col, 0)
+            for r in ranks:
+                if not (f == 5 or r < f):
+                    return False
+        return True
+
+    def _play_prob(self, k, fw):
+        colors = self._colors(k)
+        ranks = self._ranks(k)
+        total = 0
+        good = 0
+        for col in colors:
+            f = self._g(fw, col, 0)
+            for r in ranks:
+                total += 1
+                if r == f:
+                    good += 1
+        return good / total if total else 0.0
+
+    def _discard_cost(self, k, fw):
+        colors = self._colors(k)
+        ranks = self._ranks(k)
+        if not colors or not ranks:
+            return 1.0
+        total = 0
+        val = 0
+        for col in colors:
+            f = self._g(fw, col, 0)
+            for r in ranks:
+                total += 1
+                if f == 5 or r < f:
+                    v = 0
+                elif r == f:
+                    v = 3
+                else:
+                    v = 1
+                val += v
+        return val / total if total else 1.0
+
+    def _sim_reveal(self, k, actual, a):
+        typ = self._g(a, 'action_type')
+        col = self._g(k, 'color')
+        rnk = self._g(k, 'rank')
+        pcolors = self._colors(k)
+        pranks = self._ranks(k)
+        if typ == 'REVEAL_COLOR':
+            val = self._g(a, 'color')
+            if self._g(actual, 'color') == val:
+                pcolors = [val]
+                col = val
+            else:
+                pcolors = [x for x in pcolors if x != val]
+                if col == val:
+                    col = None
+                if len(pcolors) == 1:
+                    col = pcolors[0]
+        elif typ == 'REVEAL_RANK':
+            val = self._g(a, 'rank')
+            if self._g(actual, 'rank') == val:
+                pranks = [val]
+                rnk = val
+            else:
+                pranks = [x for x in pranks if x != val]
+                if rnk == val:
+                    rnk = None
+                if len(pranks) == 1:
+                    rnk = pranks[0]
+        return {
+            'color': col,
+            'rank': rnk,
+            'plausible_colors': pcolors,
+            'plausible_ranks': pranks,
+        }
+
+    def _hint_gain(self, c, a):
+        view = c.view
+        fw = self._g(view, 'fireworks', {})
+        ph = self._g(view, 'partner_hand', []) or []
+        pk = self._g(view, 'partner_card_knowledge', []) or []
+        before = 0
+        after = 0
+        n = min(len(ph), len(pk))
+        for i in range(n):
+            k = pk[i]
+            actual = ph[i]
+            if self._safe_play(k, fw):
+                before += 1
+            nk = self._sim_reveal(k, actual, a)
+            if self._safe_play(nk, fw):
+                after += 1
+        return after - before
+
+    def _is_type(self, a, t):
+        return self._g(a, 'action_type') == t
+
+    def fallback(self, c, rows):
+        acts = self._rows_actions(rows)
+        if not acts:
+            return None
+        view = c.view
+        fw = self._g(view, 'fireworks', {})
+        own = self._g(view, 'own_card_knowledge', []) or []
+
+        for a in acts:
+            if self._is_type(a, 'DISCARD'):
+                idx = self._g(a, 'card_index')
+                if isinstance(idx, int) and 0 <= idx < len(own):
+                    if self._safe_discard(own[idx], fw):
+                        return a
+
+        discards = [a for a in acts if self._is_type(a, 'DISCARD')]
+        if discards:
+            best = None
+            best_cost = None
+            for a in discards:
+                idx = self._g(a, 'card_index')
+                if isinstance(idx, int) and 0 <= idx < len(own):
+                    cost = self._discard_cost(own[idx], fw)
+                else:
+                    cost = 1e9
+                if best_cost is None or cost < best_cost:
+                    best_cost = cost
+                    best = a
+            return best
+
+        hints = [a for a in acts if self._is_type(a, 'REVEAL_COLOR') or self._is_type(a, 'REVEAL_RANK')]
+        if hints:
+            best = None
+            best_gain = None
+            for a in hints:
+                g = self._hint_gain(c, a)
+                if best_gain is None or g > best_gain:
+                    best_gain = g
+                    best = a
+            return best
+
+        plays = [a for a in acts if self._is_type(a, 'PLAY')]
+        if plays:
+            best = None
+            best_prob = None
+            for a in plays:
+                idx = self._g(a, 'card_index')
+                if isinstance(idx, int) and 0 <= idx < len(own):
+                    p = self._play_prob(own[idx], fw)
+                else:
+                    p = -1
+                if best_prob is None or p > best_prob:
+                    best_prob = p
+                    best = a
+            return best
+
+        return acts[0]
+
+    def suggest(self, c, rows):
+        acts = self._rows_actions(rows)
+        if not acts:
+            return None
+        view = c.view
+        fw = self._g(view, 'fireworks', {})
+        own = self._g(view, 'own_card_knowledge', []) or []
+
+        best_play = None
+        best_pri = None
+        for a in acts:
+            if not self._is_type(a, 'PLAY'):
+                continue
+            idx = self._g(a, 'card_index')
+            if not (isinstance(idx, int) and 0 <= idx < len(own)):
+                continue
+            k = own[idx]
+            if self._safe_play(k, fw):
+                colors = self._colors(k)
+                ranks = self._ranks(k)
+                pri = 0
+                if len(colors) == 1 and len(ranks) == 1 and ranks[0] == 4:
+                    pri = 2
+                elif len(colors) == 1 and len(ranks) == 1 and ranks[0] == 3:
+                    pri = 1
+                if best_pri is None or pri > best_pri:
+                    best_pri = pri
+                    best_play = a
+        if best_play is not None:
+            return best_play
+
+        hints = [a for a in acts if self._is_type(a, 'REVEAL_COLOR') or self._is_type(a, 'REVEAL_RANK')]
+        best_hint = None
+        best_gain = 0
+        for a in hints:
+            g = self._hint_gain(c, a)
+            if g > best_gain:
+                best_gain = g
+                best_hint = a
+        if best_hint is not None and best_gain > 0:
+            return best_hint
+
+        life = self._g(view, 'life_tokens', 3)
+        remaining = []
+        for a in acts:
+            t = self._g(a, 'action_type')
+            if t == 'PLAY' and life <= 1:
+                continue
+            remaining.append(a)
+        if not remaining:
+            remaining = acts
+        rem_rows = [{'action': a} for a in remaining]
+        return self.choose_fallback(self.fallback, c, rem_rows)
+
+    def selftest(self):
+        class O:
+            pass
+
+        r = Rules()
+
+        def make(own, fw=None, life=3, tokens=8, ph=None, pk=None):
+            v = O()
+            v.fireworks = fw or {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0}
+            v.life_tokens = life
+            v.information_tokens = tokens
+            v.own_card_knowledge = own
+            v.partner_hand = ph or []
+            v.partner_card_knowledge = pk or []
+            v.deck_size = 30
+            v.discard_pile = []
+            c = O()
+            c.view = v
+            return c
+
+        unknown = {'color': None, 'rank': None,
+                   'plausible_colors': ['R', 'Y', 'G', 'W', 'B'],
+                   'plausible_ranks': [0, 1, 2, 3, 4]}
+
+        c = make([
+            {'color': 'R', 'rank': 0, 'plausible_colors': ['R'], 'plausible_ranks': [0]},
+            unknown,
+        ])
+        rows = [
+            {'action': {'action_type': 'PLAY', 'card_index': 0}},
+            {'action': {'action_type': 'PLAY', 'card_index': 1}},
+            {'action': {'action_type': 'DISCARD', 'card_index': 1}},
+        ]
+        a = r.suggest(c, rows)
+        assert a == {'action_type': 'PLAY', 'card_index': 0}
+
+        pk = [{'color': 'R', 'rank': None,
+               'plausible_colors': ['R'],
+               'plausible_ranks': [0, 1, 2, 3, 4]}]
+        c = make([unknown], ph=[{'color': 'R', 'rank': 0}], pk=pk)
+        hint = {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}
+        rows = [
+            {'action': {'action_type': 'PLAY', 'card_index': 0}},
+            {'action': hint},
+            {'action': {'action_type': 'DISCARD', 'card_index': 0}},
+        ]
+        a = r.suggest(c, rows)
+        assert a == hint
+
+        c = make([unknown, unknown], life=3)
+        rows = [
+            {'action': {'action_type': 'PLAY', 'card_index': 0}},
+            {'action': {'action_type': 'DISCARD', 'card_index': 0}},
+        ]
+        a = r.suggest(c, rows)
+        assert a == {'action_type': 'DISCARD', 'card_index': 0}
+
+        c = make([unknown], life=1)
+        rows = [{'action': {'action_type': 'PLAY', 'card_index': 0}}]
+        a = r.suggest(c, rows)
+        assert a == {'action_type': 'PLAY', 'card_index': 0}
+
+        c = make([unknown], life=3, tokens=8)
+        rows = [{'action': {'action_type': 'PLAY', 'card_index': 0}}]
+        a = r.suggest(c, rows)
+        assert a == {'action_type': 'PLAY', 'card_index': 0}
+
+        return True

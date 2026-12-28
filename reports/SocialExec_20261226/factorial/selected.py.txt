@@ -1,0 +1,107 @@
+class Rules(Program):
+    def objects(self, c):
+        ph = (c.view.get('partner_hand') or [])
+        return {i: {'color': card.get('color'), 'rank': card.get('rank')} for i, card in enumerate(ph)}
+
+    def matches(self, obj, action):
+        if not isinstance(obj, dict):
+            return False
+        at = action.get('action_type')
+        if at == 'REVEAL_RANK' and action.get('target_offset') == 1:
+            return obj.get('rank') == action.get('rank')
+        if at == 'REVEAL_COLOR' and action.get('target_offset') == 1:
+            return obj.get('color') == action.get('color')
+        return False
+
+    def suggest(self, c, rows):
+        if not rows:
+            lm = c.view.get('legal_moves') or []
+            return lm[0] if lm else None
+        fw = c.view.get('fireworks') or {}
+        own = c.view.get('own_card_knowledge') or []
+        ph = c.view.get('partner_hand') or []
+        pk = c.view.get('partner_card_knowledge') or []
+        info = c.view.get('information_tokens', 0)
+
+        def safe_play(k):
+            if not k: return False
+            pc = k.get('plausible_colors') or []
+            pr = k.get('plausible_ranks') or []
+            if not pc or not pr: return False
+            for col in pc:
+                for rk in pr:
+                    if rk != fw.get(col, 0):
+                        return False
+            return True
+
+        def playable(card):
+            return card and card.get('rank') == fw.get(card.get('color'), 0)
+
+        for row in rows:
+            act = row['action']
+            if act.get('action_type') == 'PLAY':
+                idx = act.get('card_index')
+                if idx is not None and idx < len(own) and safe_play(own[idx]):
+                    return act
+
+        if info > 0:
+            best = None
+            best_score = 0
+            for row in rows:
+                act = row['action']
+                at = act.get('action_type')
+                if at not in ('REVEAL_COLOR', 'REVEAL_RANK'):
+                    continue
+                if act.get('target_offset') != 1:
+                    continue
+                hits = row.get('hits') or set()
+                score = 0
+                for slot in hits:
+                    if slot < len(ph) and playable(ph[slot]):
+                        p = pk[slot] if slot < len(pk) else {}
+                        if at == 'REVEAL_COLOR' and p.get('color') is None:
+                            score += 1
+                        elif at == 'REVEAL_RANK' and p.get('rank') is None:
+                            score += 1
+                if score > best_score:
+                    best_score = score
+                    best = act
+            if best is not None and best_score > 0:
+                return best
+
+        discard_rows = [r for r in rows if r['action'].get('action_type') == 'DISCARD']
+        if discard_rows:
+            best_row = None
+            best_val = None
+            for row in discard_rows:
+                idx = row['action'].get('card_index')
+                k = own[idx] if idx is not None and idx < len(own) else {}
+                col = k.get('color'); rk = k.get('rank')
+                if col is not None and rk is not None:
+                    if rk < fw.get(col, 0) or fw.get(col, 0) == 5:
+                        val = -100 + rk
+                    else:
+                        val = rk
+                else:
+                    pr = k.get('plausible_ranks') or []
+                    val = min(pr) if pr else 5
+                if best_val is None or val < best_val:
+                    best_val = val
+                    best_row = row
+            if best_row:
+                return best_row['action']
+
+        return rows[0]['action']
+
+    def selftest(self):
+        obj = {'color': 'R', 'rank': 0}
+        assert self.matches(obj, {'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1}) is True
+        assert self.matches(obj, {'action_type': 'REVEAL_COLOR', 'color': 'Y', 'target_offset': 1}) is False
+        assert self.matches(obj, {'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1}) is True
+        assert self.matches(obj, {'action_type': 'REVEAL_RANK', 'rank': 1, 'target_offset': 1}) is False
+
+        class FakeC:
+            view = {'partner_hand': [{'color': 'R', 'rank': 0}, {'color': 'B', 'rank': 2}]}
+        objs = self.objects(FakeC())
+        assert objs == {0: {'color': 'R', 'rank': 0}, 1: {'color': 'B', 'rank': 2}}
+        return True

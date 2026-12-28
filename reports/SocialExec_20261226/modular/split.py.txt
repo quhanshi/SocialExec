@@ -1,0 +1,75 @@
+class Candidate(Program):
+    def weight(self, c, action, outcome):
+        v = c.view
+        col, rk = outcome
+        k = v['own_card_knowledge'][action['card_index']]
+        if k.get('color') is not None and k.get('color') != col:
+            return 0
+        if k.get('rank') is not None and k.get('rank') != rk:
+            return 0
+        pc = k.get('plausible_colors')
+        if pc is not None and col not in pc:
+            return 0
+        pr = k.get('plausible_ranks')
+        if pr is not None and rk not in pr:
+            return 0
+        used = 0
+        for card in v['discard_pile']:
+            if card.get('color') == col and card.get('rank') == rk:
+                used += 1
+        for card in v['partner_hand']:
+            if card.get('color') == col and card.get('rank') == rk:
+                used += 1
+        if rk < v['fireworks'].get(col, 0):
+            used += 1
+        left = v['rank_copies'][rk] - used
+        if left <= 0:
+            return 0
+        return left
+
+    def value(self, c, field, action, outcome):
+        v = c.view
+        color, rank = outcome
+        fw = v['fireworks'].get(color, 0)
+        if rank < fw:
+            return 8.0
+        copies = v['rank_copies'][rank]
+        used = 0
+        for d in v['discard_pile']:
+            if d['color'] == color and d['rank'] == rank:
+                used += 1
+        for h in v['partner_hand']:
+            if h['color'] == color and h['rank'] == rank:
+                used += 1
+        others = copies - 1 - used
+        if others < 0:
+            others = 0
+        if rank == fw:
+            return -6.0 + 1.5 * others
+        return 1.5 - 0.4 * (rank - fw) + 1.2 * others
+
+    def suggest(self, c, rows):
+        top = [r for r in rows if r.get('rank') == 1]
+        if not top:
+            top = [min(rows, key=lambda r: r.get('rank', 999))]
+        fw = c.view.get('fireworks', {})
+        own = c.view.get('own_card_knowledge', [])
+        def danger(r):
+            i = r['action'].get('card_index', 0)
+            k = own[i] if i < len(own) else {}
+            col = k.get('color')
+            rk = k.get('rank')
+            pcs = k.get('plausible_colors') or ([col] if col else [])
+            prs = k.get('plausible_ranks') or ([rk] if rk is not None else [])
+            d = 0
+            if col is not None and rk is not None and fw.get(col, 0) == rk:
+                d += 100
+            for cc in pcs:
+                for rr in prs:
+                    if fw.get(cc, 0) == rr:
+                        d += 10
+            if rk == 4:
+                d += 5
+            return d
+        top.sort(key=lambda r: (danger(r), -r['action'].get('card_index', 0)))
+        return top[0]['action']

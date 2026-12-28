@@ -26,6 +26,15 @@ ANSWER = '{"move":"run","auto":true}'
 MESSAGES = [{"role": "system", "content": "rules"}, {"role": "user", "content": "turn"}]
 
 
+def test_loop_32k_output_changes_only_limit_and_preserves_historical_trials():
+    bodies = [json.loads(gateway.wire(MESSAGES, trial)) for trial in range(4)]
+    assert [b.pop("max_tokens") for b in bodies] == [8192, 12288, 16384, 32768]
+    assert all(b == bodies[0] for b in bodies)
+    assert "temperature" not in bodies[-1]
+    with pytest.raises(RuntimeError, match="prompt format"):
+        gateway.wire(MESSAGES, 4)
+
+
 def completion(**fields):
     return dict(id="sample", object="chat.completion", model=gateway.MODEL, created=1,
                 choices=[dict(index=0, finish_reason="stop",

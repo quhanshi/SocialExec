@@ -1,0 +1,25 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "    def _known(self,k):\n        if not k: return None\n        c,r=k.get('color'),k.get('rank')\n        if c is not None and r is not None: return (c,r)\n        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []\n        return (cs[0],rs[0]) if len(cs)==1 and len(rs)==1 else None",
+        "new_string": "    def _attrs(self,k):\n        if not k: return [],[]\n        c,r=k.get('color'),k.get('rank')\n        cs=k.get('plausible_colors') or ([c] if c is not None else [])\n        rs=k.get('plausible_ranks') or ([r] if r is not None else [])\n        return cs,rs\n    def _known(self,k):\n        if not k: return None\n        c,r=k.get('color'),k.get('rank')\n        if c is not None and r is not None: return (c,r)\n        cs,rs=self._attrs(k)\n        return (cs[0],rs[0]) if len(cs)==1 and len(rs)==1 else None"
+      },
+      {
+        "old_string": "        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []\n        if len(cs)==1 and rs:\n            col=cs[0]; cur=fw.get(col,0)\n            if cur>=5: return False\n            return all(cur==r for r in rs)",
+        "new_string": "        cs,rs=self._attrs(k)\n        if len(cs)==1 and rs:\n            col=cs[0]; cur=fw.get(col,0)\n            if cur>=5: return False\n            return all(cur==r for r in rs)"
+      },
+      {
+        "old_string": "        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []\n        if cs and rs:\n            for col in cs:\n                if fw.get(col,0) in rs: return 8\n        return 4",
+        "new_string": "        cs,rs=self._attrs(k)\n        if cs and rs:\n            for col in cs:\n                cur=fw.get(col,0)\n                if cur<5 and cur in rs: return 8\n        return 4"
+      },
+      {
+        "old_string": "        if tokens>0:\n            cands=[]\n            for i,card in enumerate(partner):\n                col,rank=card.get('color'),card.get('rank')\n                if col is None or rank is None or fw.get(col,0)!=rank: continue\n                pk=pknow[i] if i<len(pknow) else {}\n                if self._known(pk)==(col,rank): continue\n                cc=sum(1 for x in partner if x.get('color')==col)\n                rc=sum(1 for x in partner if x.get('rank')==rank)\n                cands.append((cc==1 or rc==1,col,rank,cc,rc))\n            for uniq,col,rank,cc,rc in cands:\n                if not uniq: continue\n                for a in acts:\n                    if a.get('action_type')=='REVEAL_COLOR' and a.get('color')==col and cc==1: return a\n                    if a.get('action_type')=='REVEAL_RANK' and a.get('rank')==rank and rc==1: return a\n            for uniq,col,rank,cc,rc in cands:\n                for a in acts:\n                    if a.get('action_type')=='REVEAL_COLOR' and a.get('color')==col: return a\n                    if a.get('action_type')=='REVEAL_RANK' and a.get('rank')==rank: return a",
+        "new_string": "        if tokens>0:\n            cands=[]\n            for i,card in enumerate(partner):\n                col,rank=card.get('color'),card.get('rank')\n                if col is None or rank is None or fw.get(col,0)!=rank: continue\n                pk=pknow[i] if i<len(pknow) else {}\n                cs,rs=self._attrs(pk)\n                kc=(len(cs)==1 and cs[0]==col)\n                kr=(len(rs)==1 and rs[0]==rank)\n                if kc and kr: continue\n                cc=sum(1 for x in partner if x.get('color')==col)\n                rc=sum(1 for x in partner if x.get('rank')==rank)\n                cands.append((kc,kr,col,rank,cc,rc))\n            for kc,kr,col,rank,cc,rc in cands:\n                if kc and not kr and rc==1:\n                    for a in acts:\n                        if a.get('action_type')=='REVEAL_RANK' and a.get('rank')==rank: return a\n                if kr and not kc and cc==1:\n                    for a in acts:\n                        if a.get('action_type')=='REVEAL_COLOR' and a.get('color')==col: return a\n            for kc,kr,col,rank,cc,rc in cands:\n                if kc or kr: continue\n                if cc==1:\n                    for a in acts:\n                        if a.get('action_type')=='REVEAL_COLOR' and a.get('color')==col: return a\n                if rc==1:\n                    for a in acts:\n                        if a.get('action_type')=='REVEAL_RANK' and a.get('rank')==rank: return a"
+      }
+    ],
+    "check": "修正了提示冗余与弃牌风险判断：原逻辑会给搭档已确知的属性再次提示（浪费 token）并可能对已完成颜色上的牌误判风险；现用 _attrs 统一推导已知/候选属性，仅提示能补全搭档信息的牌，并在 _risk 中排除 cur>=5 的死牌，同时允许从 color/rank 字段单独推导安全牌。"
+  }
+]

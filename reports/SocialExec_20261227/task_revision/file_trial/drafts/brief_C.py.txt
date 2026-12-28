@@ -1,0 +1,99 @@
+class Rules(Program):
+    def _known(self,k):
+        if not k: return None
+        c,r=k.get('color'),k.get('rank')
+        if c is not None and r is not None: return (c,r)
+        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []
+        return (cs[0],rs[0]) if len(cs)==1 and len(rs)==1 else None
+    def _safe(self,k,fw):
+        if not k: return False
+        kr=self._known(k)
+        if kr:
+            col,r=kr; cur=fw.get(col,0)
+            return cur<5 and cur==r
+        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []
+        if len(cs)==1 and rs:
+            col=cs[0]; cur=fw.get(col,0)
+            if cur>=5: return False
+            return all(cur==r for r in rs)
+        if len(rs)==1 and cs:
+            r=rs[0]
+            return all(fw.get(c,0)==r and fw.get(c,0)<5 for c in cs)
+        return False
+    def _risk(self,k,fw):
+        if not k: return 4
+        kr=self._known(k)
+        if kr:
+            col,r=kr; cur=fw.get(col,0)
+            if cur==5 or r<cur: return 0
+            if r==cur: return 10
+            return 5
+        cs=k.get('plausible_colors') or []; rs=k.get('plausible_ranks') or []
+        if cs and rs:
+            for col in cs:
+                if fw.get(col,0) in rs: return 8
+        return 4
+    def suggest(self,c,rows):
+        v=c.view; fw=v.get('fireworks',{}); own=v.get('own_card_knowledge') or []
+        partner=v.get('partner_hand') or []; pknow=v.get('partner_card_knowledge') or []
+        tokens=v.get('information_tokens',0); lives=v.get('life_tokens',3)
+        acts=[r.get('action') for r in rows if r.get('action')]
+        if not acts: return None
+        for a in acts:
+            if a.get('action_type')=='PLAY':
+                i=a.get('card_index')
+                if i is not None and 0<=i<len(own) and self._safe(own[i],fw): return a
+        if tokens>0:
+            cands=[]
+            for i,card in enumerate(partner):
+                col,rank=card.get('color'),card.get('rank')
+                if col is None or rank is None or fw.get(col,0)!=rank: continue
+                pk=pknow[i] if i<len(pknow) else {}
+                if self._known(pk)==(col,rank): continue
+                cc=sum(1 for x in partner if x.get('color')==col)
+                rc=sum(1 for x in partner if x.get('rank')==rank)
+                cands.append((cc==1 or rc==1,col,rank,cc,rc))
+            for uniq,col,rank,cc,rc in cands:
+                if not uniq: continue
+                for a in acts:
+                    if a.get('action_type')=='REVEAL_COLOR' and a.get('color')==col and cc==1: return a
+                    if a.get('action_type')=='REVEAL_RANK' and a.get('rank')==rank and rc==1: return a
+            for uniq,col,rank,cc,rc in cands:
+                for a in acts:
+                    if a.get('action_type')=='REVEAL_COLOR' and a.get('color')==col: return a
+                    if a.get('action_type')=='REVEAL_RANK' and a.get('rank')==rank: return a
+        ds=[]
+        for a in acts:
+            if a.get('action_type')=='DISCARD':
+                i=a.get('card_index')
+                if i is not None and 0<=i<len(own):
+                    ds.append((self._risk(own[i],fw),a))
+        if ds:
+            ds.sort(key=lambda x:x[0]); return ds[0][1]
+        if lives<=1:
+            non=[a for a in acts if a.get('action_type')!='PLAY']
+            if non: return non[0]
+        return acts[0]
+    def fallback(self,c,rows):
+        return rows[0]['action'] if rows else None
+
+    def selftest(self):
+        class C: pass
+        c=C(); c.space=[]; c.history=[]
+        c.view={'fireworks':{'R':0,'Y':0,'G':0,'W':0,'B':0},
+          'own_card_knowledge':[{'color':'R','rank':0,'plausible_colors':['R'],'plausible_ranks':[0]},
+                                {'color':None,'rank':None,'plausible_colors':['Y','G'],'plausible_ranks':[1,2]}],
+          'partner_hand':[{'color':'R','rank':0}],
+          'partner_card_knowledge':[{'color':None,'rank':None,'plausible_colors':['R'],'plausible_ranks':[0]}],
+          'information_tokens':1,'life_tokens':3}
+        rows=[{'action':{'action_type':'PLAY','card_index':0}},
+              {'action':{'action_type':'DISCARD','card_index':1}},
+              {'action':{'action_type':'REVEAL_COLOR','color':'R','target_offset':1}}]
+        r=Rules(); a=r.suggest(c,rows)
+        assert a['action_type']=='PLAY' and a['card_index']==0
+        c.view['own_card_knowledge'][0]={'color':None,'rank':None,'plausible_colors':['R','Y'],'plausible_ranks':[0,1]}
+        c.view['information_tokens']=0
+        a=r.suggest(c,rows); assert a['action_type']=='DISCARD'
+        rows2=[{'action':{'action_type':'REVEAL_COLOR','color':'R','target_offset':1}}]
+        assert r.suggest(c,rows2)['action_type']=='REVEAL_COLOR'
+        assert r.fallback(c,rows2)==rows2[0]['action']

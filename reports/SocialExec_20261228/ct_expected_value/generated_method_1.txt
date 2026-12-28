@@ -1,0 +1,99 @@
+
+    def value_branches(self, c, move):
+        view = c.view
+        a = move.get('action') if isinstance(move, dict) else None
+        legal_err = self.check_candidate(view, move) if isinstance(move, dict) else 'move must be an action object'
+        if legal_err is not None:
+            return {
+                'branches': [
+                    {'condition': 'illegal action; no state change', 'p': 1.0, 'gain': None, 'cost': None, 'terminal': False, 'continuation': None}
+                ],
+                'assumptions': 'Legality checked from visible view.'
+            }
+        own_init = tuple(view.get('own_initial_chips') or [])
+        incoming = view.get('incoming_offer_for_me')
+        can_accept = bool(view.get('can_accept', False))
+        offer = tuple(move.get('offer')) if a == 'propose' else None
+        if a == 'withdraw' or (a == 'propose' and offer == own_init):
+            return {
+                'branches': [
+                    {'condition': 'immediate withdrawal; initial holdings kept', 'p': 1.0, 'gain': 0.0, 'cost': 1.0, 'terminal': True, 'continuation': 0.0}
+                ],
+                'assumptions': 'Withdrawal resolves immediately before timeout.'
+            }
+        if a == 'accept' or (a == 'propose' and can_accept and incoming is not None and offer == tuple(incoming)):
+            ev = self.evaluate_action(c, {'action': 'accept'})
+            facts = ev.get('facts', {})
+            gain = facts.get('own_gain_before_costs')
+            if gain is None and ev.get('outcomes'):
+                gain = ev['outcomes'][0].get('gain')
+            return {
+                'branches': [
+                    {'condition': 'immediate acceptance of incoming offer', 'p': 1.0, 'gain': gain, 'cost': 1.0, 'terminal': True, 'continuation': 0.0}
+                ],
+                'assumptions': 'Acceptance resolves immediately before timeout.'
+            }
+        maxa = view.get('max_actions', 100)
+        elapsed = view.get('actions_elapsed', 0)
+        try:
+            maxa = int(maxa)
+            elapsed = int(elapsed)
+        except Exception:
+            maxa = 100
+            elapsed = 0
+        if a != 'propose':
+            return {
+                'branches': [
+                    {'condition': 'no modeled state change', 'p': 1.0, 'gain': None, 'cost': None, 'terminal': False, 'continuation': None}
+                ],
+                'assumptions': 'Unrecognized legal action; future return unknown.'
+            }
+        if elapsed + 1 >= maxa:
+            return {
+                'branches': [
+                    {'condition': 'novel proposal on last action; timeout keeps initial holdings', 'p': 1.0, 'gain': 0.0, 'cost': 1.0, 'terminal': True, 'continuation': 0.0}
+                ],
+                'assumptions': 'No reply action remains after this proposal.'
+            }
+        ev = self.evaluate_action(c, move)
+        facts = ev.get('facts', {})
+        gain_acc = facts.get('own_gain_before_costs')
+        if gain_acc is None and ev.get('outcomes'):
+            gain_acc = ev['outcomes'][0].get('gain')
+        p_acc = self.forecast(c, move)
+        if p_acc is None:
+            p_acc = 0.0
+        try:
+            p_acc = float(p_acc)
+        except Exception:
+            p_acc = 0.0
+        if p_acc < 0.0:
+            p_acc = 0.0
+        if p_acc > 1.0:
+            p_acc = 1.0
+        rest = 1.0 - p_acc
+        branches = [
+            {'condition': 'other player accepts proposed allocation on immediate reply', 'p': p_acc, 'gain': gain_acc, 'cost': 2.0, 'terminal': True, 'continuation': 0.0}
+        ]
+        if rest > 0.0:
+            if elapsed + 2 >= maxa:
+                branches.append(
+                    {'condition': 'no acceptance on last reply; withdrawal or unanswered counter leaves initial holdings', 'p': rest, 'gain': 0.0, 'cost': 2.0, 'terminal': True, 'continuation': 0.0}
+                )
+            else:
+                p_w = rest * 0.25
+                p_c = rest - p_w
+                if p_w > 0.0:
+                    branches.append(
+                        {'condition': 'other player withdraws on reply; initial holdings kept', 'p': p_w, 'gain': 0.0, 'cost': 2.0, 'terminal': True, 'continuation': 0.0}
+                    )
+                if p_c > 0.0:
+                    rem = maxa - (elapsed + 2)
+                    cond = 'other player counters with one action remaining' if rem == 1 else 'other player counters with further actions remaining'
+                    branches.append(
+                        {'condition': cond, 'p': p_c, 'gain': 0.0, 'cost': 2.0, 'terminal': False, 'continuation': None}
+                    )
+        return {
+            'branches': branches,
+            'assumptions': 'Utility from visible board/goal/rules; opponent goal and counter offers unknown; when budget remains, nonaccept reply split assumes 25% withdrawal; missing forecast treated as zero.'
+        }

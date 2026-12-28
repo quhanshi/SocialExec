@@ -1,0 +1,17 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "        for col in colors:\n            counts[col] = {}\n            for r in ranks:\n                counts[col][r] = 1 if r == 0 else 2",
+        "new_string": "        for col in colors:\n            counts[col] = {}\n            for r in ranks:\n                if r == 0:\n                    counts[col][r] = 3\n                elif r == 4:\n                    counts[col][r] = 1\n                else:\n                    counts[col][r] = 2"
+      },
+      {
+        "old_string": "        needed = []\n        for j, card in enumerate(partner_hand):\n            if not isinstance(card, dict):\n                continue\n            col = card.get('color')\n            r = card.get('rank')\n            need = fireworks.get(col, 0)\n            if need < 5 and r == need:\n                needed.append(j)",
+        "new_string": "        needed = []\n        for j, card in enumerate(partner_hand):\n            col, r = self._card_fields(card)\n            if col is None or r is None:\n                continue\n            need = fireworks.get(col, 0)\n            if need < 5 and r == need:\n                needed.append(j)"
+      }
+    ],
+    "check": "主要问题：_remaining_counts 的牌数分布与标准 Hanabi 0 基 rank 不一致（rank0 应为 3 张、rank4 应为 1 张），会扭曲安全概率与弃牌损失；另 _hint_value 跳过非 dict 手牌，与 _card_fields 支持 list/tuple 不一致，列表格式下提示价值会恒为负。"
+  }
+]

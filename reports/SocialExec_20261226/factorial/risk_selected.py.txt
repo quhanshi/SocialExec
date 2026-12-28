@@ -1,0 +1,83 @@
+class Risk(Program):
+    def _entry(self,c,a):
+        k=(c.view.get('own_card_knowledge') or [])
+        i=a.get('card_index',-1) if isinstance(a,dict) else -1
+        return k[i] if 0<=i<len(k) else {}
+    def _plaus(self,c,e):
+        fw=c.view.get('fireworks') or {}
+        allc=list(fw.keys()) or ['R','Y','G','W','B']
+        col=e.get('color')
+        if col is not None:
+            cols=[col]
+        else:
+            pc=e.get('plausible_colors') or []
+            cols=[x for x in pc if x in allc] or allc
+        r=e.get('rank')
+        if r is not None:
+            ranks=[r]
+        else:
+            pr=e.get('plausible_ranks') or []
+            ranks=[x for x in pr if isinstance(x,int) and 0<=x<=4] or [0,1,2,3,4]
+        return cols,ranks
+    def predict(self,c,field,given):
+        if field!='success':
+            return {0:0.5,1:0.5}
+        e=self._entry(c,given or {})
+        cols,ranks=self._plaus(c,e)
+        fw=c.view.get('fireworks') or {}
+        good=total=0
+        for col in cols:
+            need=fw.get(col,0)
+            for r in ranks:
+                total+=1
+                if r==need:
+                    good+=1
+        if total==0:
+            return {0:1.0,1:0.0}
+        p=good/total
+        return {0:1.0-p,1:p}
+    def value(self,c,field,action,outcome):
+        if field!='success':
+            return 0.0
+        if outcome==1:
+            return 10.0
+        lives=c.view.get('life_tokens',3)
+        if lives<=1:
+            return -100.0
+        if lives==2:
+            return -25.0
+        return -15.0
+    def suggest(self,c,rows):
+        if not rows:
+            return None
+        best=None
+        bestv=None
+        for row in rows:
+            v=(row.get('values') or {}).get('success')
+            if v is None:
+                pred=(row.get('predictions') or {}).get('success') or {0:1.0,1:0.0}
+                v=pred.get(0,0.0)*self.value(c,'success',row.get('action'),0)+pred.get(1,0.0)*self.value(c,'success',row.get('action'),1)
+            if bestv is None or v>bestv:
+                bestv=v
+                best=row.get('action')
+        alt=c.view.get('alternative') or {}
+        at=alt.get('action_type') if isinstance(alt,dict) else None
+        thr=0.25 if at in ('REVEAL_RANK','REVEAL_COLOR') else 1.0
+        return best if (bestv is not None and bestv>thr) else None
+    def selftest(self):
+        r=Risk()
+        class C: pass
+        c=C()
+        c.view={'fireworks':{'R':0,'Y':0,'G':0,'W':0,'B':0},'life_tokens':3,'own_card_knowledge':[{'color':'R','rank':0,'plausible_colors':['R'],'plausible_ranks':[0]}],'alternative':{'action_type':'DISCARD'}}
+        a={'action_type':'PLAY','card_index':0}
+        p=r.predict(c,'success',a)
+        assert abs(p[1]-1.0)<1e-9 and abs(p[0])<1e-9
+        c.view['own_card_knowledge']=[{'color':None,'rank':None,'plausible_colors':['R','Y'],'plausible_ranks':[0,1]}]
+        p2=r.predict(c,'success',a)
+        assert abs(p2[1]-0.5)<1e-9 and abs(p2[0]-0.5)<1e-9
+        assert r.value(c,'success',a,0)<0<r.value(c,'success',a,1)
+        c.view['life_tokens']=1
+        assert r.value(c,'success',a,0)==-100.0
+        row={'action':a,'predictions':{'success':p2},'values':{'success':p2[1]*10.0+p2[0]*(-15.0)}}
+        c.view['life_tokens']=3
+        assert r.suggest(c,[row]) is None

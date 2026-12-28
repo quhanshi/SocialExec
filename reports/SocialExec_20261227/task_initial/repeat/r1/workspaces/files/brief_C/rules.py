@@ -1,0 +1,133 @@
+class Rules(Program):
+    def _safe(self, v, idx):
+        ks = v.get('own_card_knowledge') or []
+        if idx is None or idx < 0 or idx >= len(ks):
+            return False
+        k = ks[idx]
+        cs = k.get('plausible_colors') or []
+        rs = k.get('plausible_ranks') or []
+        if not cs or len(rs) != 1:
+            return False
+        r = rs[0]
+        fw = v.get('fireworks') or {}
+        return all(fw.get(c, 0) == r for c in cs)
+
+    def _useless(self, v, idx):
+        ks = v.get('own_card_knowledge') or []
+        if idx is None or idx < 0 or idx >= len(ks):
+            return False
+        k = ks[idx]
+        cs = k.get('plausible_colors') or []
+        rs = k.get('plausible_ranks') or []
+        if not cs:
+            return False
+        fw = v.get('fireworks') or {}
+        if all(fw.get(c, 0) >= 5 for c in cs):
+            return True
+        if len(rs) == 1:
+            r = rs[0]
+            if all(fw.get(c, 0) > r for c in cs):
+                return True
+        return False
+
+    def _hint_score(self, v, a):
+        hand = v.get('partner_hand') or []
+        ks = v.get('partner_card_knowledge') or []
+        fw = v.get('fireworks') or {}
+        t = a.get('action_type')
+        score = 0
+        for i, card in enumerate(hand):
+            if i >= len(ks):
+                break
+            c = card.get('color')
+            r = card.get('rank')
+            if t == 'REVEAL_COLOR':
+                match = (c == a.get('color'))
+                unknown = len(ks[i].get('plausible_colors') or []) > 1 or ks[i].get('color') is None
+                other = len(ks[i].get('plausible_ranks') or []) == 1 or ks[i].get('rank') is not None
+            else:
+                match = (r == a.get('rank'))
+                unknown = len(ks[i].get('plausible_ranks') or []) > 1 or ks[i].get('rank') is None
+                other = len(ks[i].get('plausible_colors') or []) == 1 or ks[i].get('color') is not None
+            if not match or not unknown:
+                continue
+            if r == fw.get(c, 0):
+                score += 1
+                if other:
+                    score += 1
+        return score
+
+    def _play_prob(self, v, idx):
+        ks = v.get('own_card_knowledge') or []
+        if idx is None or idx < 0 or idx >= len(ks):
+            return 0.0
+        k = ks[idx]
+        cs = k.get('plausible_colors') or []
+        rs = k.get('plausible_ranks') or []
+        if not cs or not rs:
+            return 0.0
+        fw = v.get('fireworks') or {}
+        good = 0
+        for c in cs:
+            for r in rs:
+                if r == fw.get(c, 0):
+                    good += 1
+        return good / float(len(cs) * len(rs))
+
+    def fallback(self, c, rows):
+        if not rows:
+            return None
+        row = rows[0]
+        if isinstance(row, dict):
+            return row.get('action')
+        return None
+
+    def suggest(self, c, rows):
+        if not rows:
+            return None
+        v = c.view
+        acts = []
+        for row in rows:
+            if isinstance(row, dict) and row.get('action'):
+                acts.append((row, row['action']))
+        if not acts:
+            return None
+        for row, a in acts:
+            if a.get('action_type') == 'PLAY' and self._safe(v, a.get('card_index')):
+                return a
+        for row, a in acts:
+            if a.get('action_type') == 'DISCARD' and self._useless(v, a.get('card_index')):
+                return a
+        best = None
+        best_score = 0
+        for row, a in acts:
+            if a.get('action_type') in ('REVEAL_COLOR', 'REVEAL_RANK'):
+                s = self._hint_score(v, a)
+                if s > best_score:
+                    best_score = s
+                    best = a
+        if best is not None:
+            return best
+        if v.get('information_tokens', 0) >= 8:
+            for row, a in acts:
+                if a.get('action_type') in ('REVEAL_COLOR', 'REVEAL_RANK'):
+                    return a
+        for row, a in acts:
+            if a.get('action_type') == 'DISCARD':
+                return a
+        if v.get('life_tokens', 0) > 1:
+            best_p = -1.0
+            best_a = None
+            for row, a in acts:
+                if a.get('action_type') == 'PLAY':
+                    p = self._play_prob(v, a.get('card_index'))
+                    if p > best_p:
+                        best_p = p
+                        best_a = a
+            if best_a is not None and best_p > 0:
+                return best_a
+        for row, a in acts:
+            if a.get('action_type') in ('REVEAL_COLOR', 'REVEAL_RANK'):
+                return a
+        remaining = [row for row, a in acts]
+        return choose_fallback(self.fallback, c, remaining)

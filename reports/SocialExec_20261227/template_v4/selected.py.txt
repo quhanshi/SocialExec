@@ -1,0 +1,97 @@
+class Candidate(Program):
+    def weight(self, c, action, outcome):
+        v = c.view
+        col, rk = outcome
+        k = v['own_card_knowledge'][action['card_index']]
+        if k.get('color') is not None and k.get('color') != col:
+            return 0
+        if k.get('rank') is not None and k.get('rank') != rk:
+            return 0
+        pc = k.get('plausible_colors')
+        if pc is not None and col not in pc:
+            return 0
+        pr = k.get('plausible_ranks')
+        if pr is not None and rk not in pr:
+            return 0
+        used = 0
+        for card in v['discard_pile']:
+            if card.get('color') == col and card.get('rank') == rk:
+                used += 1
+        for card in v['partner_hand']:
+            if card.get('color') == col and card.get('rank') == rk:
+                used += 1
+        if rk < v['fireworks'].get(col, 0):
+            used += 1
+        left = v['rank_copies'][rk] - used
+        if left <= 0:
+            return 0
+        return left
+
+    def value(self, c, field, action, outcome):
+        v = c.view
+        fw = v["fireworks"]
+        rc = v["rank_copies"]
+        own = v.get("own_card_knowledge", [])
+        partner = v.get("partner_hand", [])
+        disc = v.get("discard_pile", [])
+        i = action["card_index"]
+        col, r = outcome
+
+        def cnt(pile, col, r):
+            n = 0
+            for x in pile:
+                if x.get("color") == col and x.get("rank") == r:
+                    n += 1
+            return n
+
+        def other_known(i, col, r):
+            n = 0
+            for j, k in enumerate(own):
+                if j == i:
+                    continue
+                if k.get("color") == col and k.get("rank") == r:
+                    n += 1
+            return n
+
+        f = fw.get(col, 0)
+        if r < f:
+            return 0.0
+        if r == f:
+            b = 7.0
+        else:
+            b = (5.0 - r) * 0.8 / (r - f)
+            if b < 0.05:
+                b = 0.05
+
+        copies = rc[r] if r < len(rc) else 1
+        dc = cnt(disc, col, r)
+        pc = cnt(partner, col, r)
+        oc = other_known(i, col, r)
+
+        live_other = copies - dc - 1
+        if live_other <= 0:
+            b *= 2.5
+        elif live_other == 1:
+            b *= 1.5
+
+        if oc > 0:
+            b *= 0.5 if oc == 1 else 0.35
+        if pc > 0:
+            b *= 0.65 if pc == 1 else 0.45
+
+        return -b
+
+    def suggest(self, c, rows):
+        best = None
+        best_a = rows[0]["action"]
+        for idx, row in enumerate(rows):
+            if "rank" in row and row["rank"] is not None:
+                key = (row["rank"], idx)
+            else:
+                vals = row.get("values", {})
+                u = max(vals.values()) if vals else float("-inf")
+                key = (-u, idx)
+            if best is None or key < best:
+                best = key
+                best_a = row["action"]
+        return best_a

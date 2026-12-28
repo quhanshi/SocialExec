@@ -1,0 +1,13 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "        counts = {}\n        for col in colors:\n            counts[col] = {}\n            for r in ranks:\n                counts[col][r] = 1 if r == 0 else 2",
+        "new_string": "        rank_copies = view.get('rank_copies') or [3, 2, 2, 2, 1]\n        try:\n            rank_copies = [int(x) for x in rank_copies]\n            if len(rank_copies) < 5:\n                raise ValueError\n        except Exception:\n            rank_copies = [3, 2, 2, 2, 1]\n        counts = {}\n        for col in colors:\n            counts[col] = {}\n            for r in ranks:\n                counts[col][r] = max(0, rank_copies[r])"
+      }
+    ],
+    "check": "原实现将每个颜色的各 rank 初始张数写死为 rank0=1、其余=2，与 view.rank_copies=[3,2,2,2,1] 不一致，会扭曲_remaining_counts及安全概率/弃牌损失权重；已改为读取 rank_copies 并保留默认值。"
+  }
+]

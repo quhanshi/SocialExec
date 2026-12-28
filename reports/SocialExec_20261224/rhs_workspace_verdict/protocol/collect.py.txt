@@ -1,0 +1,73 @@
+"""Read a bound run without releasing request text, credentials, wallet balances or error messages."""
+from audit import *
+from contextlib import closing
+import meter as met
+from route import estimated_drop,RESERVE,UNIT,BUDGET
+
+def snapshot(db):
+    games=[json.loads(r[0])for r in db.execute("select payload from jobs where wave!='probe' order by c")]
+    copies=[json.loads(r[0])for r in db.execute("select payload from jobs where wave='probe' order by c")]
+    receipts=[dict(r)for r in db.execute('select * from req order by id')]
+    return games,receipts,copies
+
+def release(complete=True):
+    with met.exclusive(),closing(met.reader())as db:
+        g,r,p=snapshot(db)
+        assert json.loads(db.execute("select v from config where k='design'").fetchone()[0])==json.loads(dump(met.manifest()))
+        result=validate(g,r,p,complete)
+        public=[]
+        for a in r:
+            out={k:a[k]for k in ('id','c','stage','sig','started','ended','state','http','model','finish','ni','no','hit','reason','usd')}
+            assert sha(a['body'])==a['sig']
+            if a['state']=='ok':
+                try:ans=parse('D',a['answer'])
+                except (ValueError,TypeError,RecursionError):ans=None
+                out['result_sha']=sha(dump(ans)) if ans is not None else None
+                out['expected_usd']=str(estimated_drop(a['usd'],a['model']))
+                out['empty']=not(a['answer']or'').strip()
+            elif a['state']=='unknown':
+                assert a['reserved']==RESERVE and a['answer']is None
+                out['transport']=a['code']
+                out['full_reserve']=RESERVE/UNIT
+            else:assert a['state'] in ('limit','denied')
+            public.append(out)
+        assert validate(g,public,p,complete)==result
+        held,parallel=db.execute('select max(held),max(n_active) from usage_log').fetchone()
+        assert held<=BUDGET and parallel<=12
+        summary=met.stats(db)
+        account=dict(receipt=summary['usd'],estimate=summary['estimated'],states=summary['states'],
+            max_active=parallel,protected_peak=held/UNIT,budget=BUDGET/UNIT,
+            previous=json.loads((OLD/'data/reconciled.json').read_bytes())['usd'],
+            seconds=round(max(t['ended']for t in r)-min(t['started']for t in r),1))
+        save(DATA/'manifest.json',met.manifest())
+        save(DATA/'audit.json',result)
+        save_lines(DATA/'games.jsonl',g)
+        save_lines(DATA/'copies.jsonl',p)
+        save_lines(DATA/'receipts.jsonl',public)
+        save(DATA/'billing.json',account)
+        save(HERE/'CLOSED',dict(sealed=True,pin=sha(dump(met.manifest()))))
+        print(dump([account,result]))
+def reconcile():
+    with closing(met.reader())as db:
+        assert (HERE/'CLOSED').exists()
+        b=json.loads((DATA/'billing.json').read_bytes())
+        stat=met.stats(db)
+        drop=Decimal(stat['drop'])
+        before=Decimal(b['previous'])
+        diff=drop-Decimal(b['estimate'])
+        assert 0<=drop<=Decimal('2.3') and drop+before<=3
+        unknown=stat['states'].get('unknown',0)
+        if abs(diff)>Decimal('0.00001')+unknown*Decimal('.10'):
+            print(dump(stat))
+            raise ValueError('balance pending')
+        bill=dict(actual_usd=str(drop),unassigned_usd=str(diff),two_batches_usd=str(drop+before))
+        save(DATA/'wallet.json',bill)
+        print(dump(bill))
+if __name__=='__main__':
+    if sys.argv[1:]==['freeze']:release()
+    elif sys.argv[1:]==['reconcile']:reconcile()
+    elif sys.argv[1:]==['status']:
+        with closing(met.reader())as db:
+            result=validate(*snapshot(db),strict=False)
+            print(dump({k:v for k,v in result.items()if k!='missing'}))
+    else:raise SystemExit('freeze, reconcile, status')

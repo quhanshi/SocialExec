@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>花火 · 搭档预测与误出复核</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f5f2;color:#18333d;margin:0;font:15px/1.65 system-ui,"Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1060px;margin:35px auto;padding:0 24px 40px}section{background:white;padding:24px;border:1px solid #dbe4df;border-radius:14px;margin-top:22px}h1,h2,p{margin:0 0 8px}h1{font-size:clamp(26px,4vw,36px)}h2{font-size:21px}p,small,footer{color:#526970}.label{font-size:13px;color:#076753;letter-spacing:1px;font-weight:600}
+fieldset{padding:0;border:0;margin:14px 0;display:flex;flex-wrap:wrap;gap:6px}button{background:#f1f5f5;border:1px solid #d3dfdd;color:#214656;cursor:pointer;padding:7px 12px;border-radius:7px;font:inherit}button[aria-pressed=true]{background:#146757;color:#fff}button:focus-visible{outline:3px solid #c47835;outline-offset:2px}
+#compare{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:18px 0}strong{font-size:25px;font-weight:600;display:block}.bar{width:100%;height:17px;border-radius:4px;background:#f2f5f5;overflow:hidden;display:flex}.bar i{height:100%;display:block}.row{display:grid;grid-template-columns:42px 1fr 80px;gap:8px;align-items:center;margin:8px 0}.row span:last-child{text-align:right}#desc,.intro{padding:13px;background:#eaf4ef;border-radius:8px;color:#185345}
+.scroll{overflow-x:auto;max-height:420px}table{border-spacing:0;width:100%;text-align:right;white-space:nowrap}th,td{border-bottom:1px solid #e0e6e4;padding:7px 11px}td:first-child,th:first-child{text-align:left}th{background:#edf4f2;position:sticky;top:0}small{display:block;margin-top:10px}.yes{color:#006552}.no{color:#9b432b}.hint{display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin-bottom:8px;flex-wrap:wrap}footer{margin:18px 0}a{color:#076753}
+@media(max-width:730px){main{padding:0 13px}section{padding:14px}#compare{grid-template-columns:1fr}th,td{padding:7px}body{font-size:14px}}
+</style></head><body><main><div class="label">SocialExec　/　花火开发实验　·　离线复核</div>
+<h1>搭档会不会出牌？这张牌能不能出？</h1><p>第一问决定何时交还，第二问决定是否需要重新确认出牌。两项都只用本席当时可见的信息。</p>
+<section><h2>1　预测搭档下一手是否出牌</h2><p>同一局面、同一动作，只换预测依据。新种子组共 8 个发牌种子，每组 32 局。</p><fieldset id="groups" aria-label="选择搭档和数据组"></fieldset>
+<div id="compare"></div><div id="desc"></div>
+<small>方向错误率越低越好，只比较新旧规则都给出明确判断的手数。Brier 误差越低越好，包含报 0.5 的预测，横条按 0 至 0.25 等比例显示。实验中每次交还都重新授权原程序，所以交还次数不能直接换算成模型得分。</small></section>
+<section><h2>2　查看 18 次手动改出牌的后果</h2>
+<p>复现历史前缀，一边执行当时的手动出牌，另一边执行初始程序建议。此后两边全部由同一个初始程序完成对局。差值取后者减前者。</p>
+<fieldset id="choices" aria-label="选择牌位风险"><button data-v="True">确定会误出</button><button data-v="False">仍可能成功</button></fieldset>
+<div class="hint"><strong id="delta"></strong><p id="counts"></p></div><div class="scroll"><table><thead><tr><th>局面</th><th>成功估计</th><th>手动动作</th><th>初始建议</th><th>实际误出</th><th>手动后续</th><th>程序后续</th><th>差值</th></tr></thead><tbody id="cases"></tbody></table></div>
+<small>序号和牌位从 0 开始。概率只考虑公开计数与提示约束。新版会在明确必错时暂停，提醒模型重新选择，不会自动替模型改走另一手。同一局可以贡献多个局面，不能将它们的分差相加。</small></section>
+<footer>120 局脚本检验 · 18 对同局面分支 · 模型调用 0 次 · 尚无新版模型整局成绩　<a href="README.md">方法与完整结果</a></footer></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const {summary,branches}=JSON.parse(document.getElementById('data').textContent),$=i=>document.getElementById(i);
+const groups=summary.groups,order=['fresh_regular','fresh_stress','history','previous','other_seats','other_decks','stress'];
+const fill=(r,n,d)=>'<div class="row"><span>'+r+'</span><div class="bar"><i style="width:'+Math.min(100,100*n)+'%;background:'+(r==='旧版'?'#8199a6':'#007961')+'"></i></div><span>'+d+'</span></div>';
+function group(k){const t=groups[k],a=t.old,b=t.new;
+$('groups').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.group===k));
+$('compare').innerHTML='<div>共同可判定的 '+t.common+' 手<strong>错 '+a.common_errors+' 次 → 错 '+b.common_errors+' 次</strong>'+[a,b].map((r,j)=>fill(j?'新版':'旧版',r.common_errors/t.common,(100*r.common_errors/t.common).toFixed(1)+'%')).join('')+'</div><div>有回应的 '+t.n+' 手<strong>概率预测误差</strong>'+[a,b].map((r,j)=>fill(j?'新版':'旧版',4*r.brier,r.brier.toFixed(4))).join('')+'</div>';
+$('desc').textContent='旧版有方向 '+a.directional+' 手，新版有方向 '+b.directional+' 手。'+(k==='history'?'仅复算此前程序实际执行的动作。':'连错两次触发交还 '+a.two_misses+' → '+b.two_misses+' 次，总交还 '+a.total+' → '+b.total+' 次。')+'在共同有方向的局面中，始终猜搭档不出牌会错 '+t.always_no_errors+' 次。';}
+for(const k of order){const x=document.createElement('button');x.textContent=groups[k].label;x.dataset.group=k;x.onclick=()=>group(k);$('groups').appendChild(x)}
+function move(raw){const m=JSON.parse(raw);return ({PLAY:'出牌 ',DISCARD:'弃牌 ',REVEAL_COLOR:'提示颜色 ',REVEAL_RANK:'提示点数 '})[m.action_type]+(m.card_index??m.color??m.rank)}
+function forks(v){const t=summary.branches[v==='True'?'impossible':'uncertain_or_safe'],rows=branches.filter(x=>x.blocked===v);$('choices').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===v));
+$('delta').textContent='改用程序建议平均 '+(t.mean>0?'+':'')+t.mean.toFixed(2)+' 分';$('counts').textContent=t.better+' 提高 · '+t.same+' 持平 · '+t.worse+' 降低';
+$('cases').innerHTML=rows.map(r=>'<tr><td>'+r.case+' 第 '+r.turn+' 手</td><td>'+(100*r.success_chance).toFixed(1)+'%</td><td>'+move(r.played)+'</td><td>'+move(r.offered)+'</td><td>'+(r.misfire==='True'?'是':'否')+'</td><td>'+Number(r.play_then_program)+'</td><td>'+Number(r.program)+'</td><td class="'+(r.delta<0?'no':'yes')+'">'+(r.delta>0?'+':'')+Number(r.delta)+'</td></tr>').join('')}
+$('choices').querySelectorAll('button').forEach(x=>x.onclick=()=>forks(x.dataset.v));group('fresh_regular');forks('True');
+</script></body></html>

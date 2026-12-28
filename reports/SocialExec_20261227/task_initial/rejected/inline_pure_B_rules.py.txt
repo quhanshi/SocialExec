@@ -1,0 +1,309 @@
+class Rules(Program):
+    def _get(self, obj, key, default=None):
+        if obj is None:
+            return default
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    def _view(self, c):
+        return self._get(c, 'view', {}) or {}
+
+    def _action_type(self, a):
+        return self._get(a, 'action_type', None)
+
+    def _row_action(self, row):
+        if row is None:
+            return None
+        a = self._get(row, 'action', None)
+        if a is not None:
+            return a
+        if isinstance(row, dict) and 'action_type' in row:
+            return row
+        if self._get(row, 'action_type', None) is not None:
+            return row
+        return None
+
+    def _collect_actions(self, c, rows):
+        acts = []
+        for r in rows or []:
+            a = self._row_action(r)
+            if a is not None:
+                acts.append(a)
+        if acts:
+            return acts
+        view = self._view(c)
+        lm = self._get(view, 'legal_moves', None) or []
+        for a in lm:
+            if a is not None:
+                acts.append(a)
+        if acts:
+            return acts
+        sp = self._get(c, 'space', None)
+        if isinstance(sp, dict):
+            lm2 = sp.get('legal_moves', None) or []
+            for a in lm2:
+                if a is not None:
+                    acts.append(a)
+        elif sp:
+            for x in sp:
+                a = self._row_action(x)
+                if a is not None:
+                    acts.append(a)
+                elif isinstance(x, dict) and 'action_type' in x:
+                    acts.append(x)
+        return acts
+
+    def _colors(self, view):
+        fw = self._get(view, 'fireworks', {}) or {}
+        if fw:
+            return list(fw.keys())
+        return ['R', 'Y', 'G', 'W', 'B']
+
+    def _remaining(self, view):
+        fw = self._get(view, 'fireworks', {}) or {}
+        copies = self._get(view, 'rank_copies', [3, 2, 2, 2, 1]) or [3, 2, 2, 2, 1]
+        colors = self._colors(view)
+        used = {}
+        for col in colors:
+            n = fw.get(col, 0) or 0
+            for r in range(int(n)):
+                used[(col, r)] = used.get((col, r), 0) + 1
+        for name in ('discard_pile', 'partner_hand'):
+            pile = self._get(view, name, []) or []
+            for card in pile:
+                col = self._get(card, 'color', None)
+                r = self._get(card, 'rank', None)
+                if col is not None and r is not None:
+                    used[(col, r)] = used.get((col, r), 0) + 1
+        rem = {}
+        for col in colors:
+            for r in range(5):
+                total = copies[r] if isinstance(copies, list) and r < len(copies) else 0
+                v = total - used.get((col, r), 0)
+                rem[(col, r)] = v if v > 0 else 0
+        return rem
+
+    def _possible(self, k, rem):
+        if k is None:
+            return []
+        col_known = self._get(k, 'color', None)
+        rank_known = self._get(k, 'rank', None)
+        pc = self._get(k, 'plausible_colors', None) or []
+        pr = self._get(k, 'plausible_ranks', None) or []
+        if col_known:
+            cols = [col_known]
+        else:
+            cols = list(pc)
+        if rank_known is not None:
+            ranks = [rank_known]
+        else:
+            ranks = list(pr)
+        if not cols:
+            cols = ['R', 'Y', 'G', 'W', 'B']
+        if not ranks:
+            ranks = [0, 1, 2, 3, 4]
+        out = []
+        for col in cols:
+            for r in ranks:
+                if rem is None or rem.get((col, r), 0) > 0:
+                    out.append((col, r))
+        if not out and rem is not None:
+            for col in cols:
+                for r in ranks:
+                    out.append((col, r))
+        return out
+
+    def _is_safe_play(self, idx, own, fw, rem):
+        if idx is None or idx < 0 or idx >= len(own):
+            return False
+        poss = self._possible(own[idx], rem)
+        if not poss:
+            return False
+        for col, r in poss:
+            if r != fw.get(col, 0):
+                return False
+        return True
+
+    def _discard_cost(self, idx, own, fw, rem):
+        if idx is None or idx < 0 or idx >= len(own):
+            return 50.0
+        poss = self._possible(own[idx], rem)
+        if not poss:
+            return 50.0
+        total = 0.0
+        for col, r in poss:
+            f = fw.get(col, 0)
+            if r < f:
+                cost = 0.0
+            elif r == f:
+                cost = 100.0
+            else:
+                cost = 20.0 + (r - f)
+            total += cost
+        return total / len(poss)
+
+    def _choose_fallback(self, c, rows):
+        try:
+            return choose_fallback(self.fallback, c, rows)
+        except NameError:
+            return self.fallback(c, rows)
+
+    def fallback(self, c, rows):
+        acts = []
+        for x in rows or []:
+            a = self._row_action(x)
+            if a is not None:
+                acts.append(a)
+        if not acts:
+            return None
+        order = ['DISCARD', 'REVEAL_COLOR', 'REVEAL_RANK', 'PLAY']
+        for typ in order:
+            for a in acts:
+                if self._action_type(a) == typ:
+                    return a
+        return acts[0]
+
+    def suggest(self, c, rows):
+        acts = self._collect_actions(c, rows)
+        if not acts:
+            return None
+        view = self._view(c)
+        fw = self._get(view, 'fireworks', {}) or {}
+        life = self._get(view, 'life_tokens', 3)
+        tokens = self._get(view, 'information_tokens', 8)
+        rem = self._remaining(view)
+        own = self._get(view, 'own_card_knowledge', []) or []
+        partner = self._get(view, 'partner_hand', []) or []
+
+        safe_candidates = []
+        for a in acts:
+            if self._action_type(a) != 'PLAY':
+                continue
+            idx = self._get(a, 'card_index', None)
+            if self._is_safe_play(idx, own, fw, rem):
+                poss = self._possible(own[idx], rem)
+                pr = max([fw.get(col, 0) for col, r in poss] or [0])
+                safe_candidates.append((pr, -int(idx), a))
+        if safe_candidates:
+            safe_candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            return safe_candidates[0][2]
+
+        best_hint = None
+        best_score = -1000000000
+        if tokens > 0:
+            for a in acts:
+                at = self._action_type(a)
+                if at not in ('REVEAL_COLOR', 'REVEAL_RANK'):
+                    continue
+                if at == 'REVEAL_COLOR':
+                    prop = self._get(a, 'color', None)
+                    key = 'color'
+                else:
+                    prop = self._get(a, 'rank', None)
+                    key = 'rank'
+                total = 0
+                playable = 0
+                for card in partner:
+                    ccol = self._get(card, 'color', None)
+                    cr = self._get(card, 'rank', None)
+                    match = (ccol == prop) if key == 'color' else (cr == prop)
+                    if match:
+                        total += 1
+                        if ccol is not None and cr is not None and cr == fw.get(ccol, 0):
+                            playable += 1
+                if playable > 0:
+                    score = playable * 100 - (total - playable) * 5
+                    if total == 1 and playable == 1:
+                        score += 80
+                    if score > best_score:
+                        best_score = score
+                        best_hint = a
+        if best_hint is not None:
+            return best_hint
+
+        discards = [a for a in acts if self._action_type(a) == 'DISCARD']
+        if discards:
+            best = None
+            best_cost = 1000000000.0
+            for a in discards:
+                idx = self._get(a, 'card_index', None)
+                cost = self._discard_cost(idx, own, fw, rem)
+                if cost < best_cost:
+                    best_cost = cost
+                    best = a
+            if best is not None:
+                return best
+
+        rem_rows = []
+        for a in acts:
+            at = self._action_type(a)
+            if life <= 1 and at == 'PLAY':
+                idx = self._get(a, 'card_index', None)
+                if not self._is_safe_play(idx, own, fw, rem):
+                    continue
+            rem_rows.append({'action': a})
+        if not rem_rows:
+            rem_rows = [{'action': a} for a in acts]
+        return self._choose_fallback(c, rem_rows)
+
+    def selftest(self):
+        class O:
+            def __init__(self, **kw):
+                for k, v in kw.items():
+                    setattr(self, k, v)
+
+        def unk():
+            return O(color=None, rank=None,
+                     plausible_colors=['R', 'Y', 'G', 'W', 'B'],
+                     plausible_ranks=[0, 1, 2, 3, 4])
+
+        def mk(own, partner, fw, legal, life=3, tokens=3):
+            view = O(fireworks=fw, own_card_knowledge=own,
+                     partner_hand=partner, partner_card_knowledge=[],
+                     discard_pile=[], rank_copies=[3, 2, 2, 2, 1],
+                     legal_moves=legal, life_tokens=life,
+                     information_tokens=tokens, deck_size=10, round=1,
+                     people=['P0', 'P1'], seat='P0')
+            c = O(view=view, history=[], space=legal)
+            return c, [O(action=a) for a in legal]
+
+        fw0 = {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0}
+
+        own = [O(color='R', rank=0, plausible_colors=['R'], plausible_ranks=[0])]
+        own += [unk() for _ in range(4)]
+        legal = [{'action_type': 'PLAY', 'card_index': 0},
+                 {'action_type': 'DISCARD', 'card_index': 1}]
+        c, rows = mk(own, [], fw0, legal)
+        a = self.suggest(c, rows)
+        assert a['action_type'] == 'PLAY' and a['card_index'] == 0
+
+        own = [unk() for _ in range(5)]
+        partner = [{'color': 'G', 'rank': 0}, {'color': 'W', 'rank': 2},
+                   {'color': 'G', 'rank': 4}, {'color': 'R', 'rank': 1},
+                   {'color': 'Y', 'rank': 4}]
+        legal = [{'action_type': 'REVEAL_RANK', 'rank': 0, 'target_offset': 1},
+                 {'action_type': 'REVEAL_COLOR', 'color': 'G', 'target_offset': 1},
+                 {'action_type': 'DISCARD', 'card_index': 0}]
+        c, rows = mk(own, partner, fw0, legal, tokens=5)
+        a = self.suggest(c, rows)
+        assert a['action_type'] == 'REVEAL_RANK' and a['rank'] == 0
+
+        partner2 = [{'color': 'W', 'rank': 2}, {'color': 'B', 'rank': 3}]
+        legal = [{'action_type': 'REVEAL_COLOR', 'color': 'W', 'target_offset': 1},
+                 {'action_type': 'DISCARD', 'card_index': 0}]
+        c, rows = mk([unk() for _ in range(5)], partner2, fw0, legal)
+        a = self.suggest(c, rows)
+        assert a['action_type'] == 'DISCARD'
+
+        legal = [{'action_type': 'REVEAL_COLOR', 'color': 'W', 'target_offset': 1}]
+        c, rows = mk([unk() for _ in range(5)], partner2, fw0, legal, life=1)
+        a = self.suggest(c, rows)
+        assert a['action_type'] == 'REVEAL_COLOR' and a['color'] == 'W'
+
+        c = O(view=O(fireworks=fw0, own_card_knowledge=[], partner_hand=[],
+                     partner_card_knowledge=[], discard_pile=[],
+                     rank_copies=[3, 2, 2, 2, 1], legal_moves=[],
+                     life_tokens=3, information_tokens=8, deck_size=0),
+              history=[], space=[])
+        assert self.suggest(c, []) is None

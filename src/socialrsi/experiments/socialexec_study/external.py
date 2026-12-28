@@ -38,6 +38,7 @@ class NativePrompt:
     tag: str
     fixture: object
     kind: str = "game_adapter"
+    allow_python: bool = False
 
     def messages(self):
         return [{"role": "system", "content": self.system}, *self.history]
@@ -75,8 +76,8 @@ def run(task, ask, image):
     ):
         nonlocal calls
         require(
-            model == MODEL
-            and reasoning_effort == EFFORT
+            model == task.model
+            and reasoning_effort == task.effort
             and max_tokens == MAX_TOKENS
             and not tools
             and _role == "evaluated"
@@ -84,7 +85,8 @@ def run(task, ask, image):
             "external method budget mismatch",
         )
         calls += 1
-        prompt = NativePrompt(system, stable_messages(messages), tag, fixture)
+        prompt = NativePrompt(system, stable_messages(messages), tag, fixture,
+                              allow_python=arm in ("CodeAct", "CodeActMemory"))
         answer = ask(f"turn/{turn}/{calls}", prompt, lambda r: bool(r["text"].strip()), turn=turn)
         if answer is None:
             raise NoResponse
@@ -95,8 +97,8 @@ def run(task, ask, image):
         benchmark=name,
         episode_key="private",
         seat_name=seat,
-        model=MODEL,
-        reasoning_effort=EFFORT,
+        model=task.model,
+        reasoning_effort=task.effort,
         call_model=chat,
         docker_image=image,
         budget_policy=task.budget_policy,

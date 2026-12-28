@@ -1,0 +1,79 @@
+
+    def evaluate_action(self, c, move):
+        view = c.view
+        board = view.get('board')
+        own_goal = tuple(view.get('own_goal'))
+        pool = list(view.get('total_chip_pool'))
+        own_init = tuple(view.get('own_initial_chips'))
+        opp_init = tuple(view.get('opponent_initial_chips'))
+        rules = view.get('rules', {})
+        start = rules.get('start', [2, 2])
+        if not isinstance(start, tuple):
+            start = tuple(start)
+        can_accept = bool(view.get('can_accept', False))
+        incoming = view.get('incoming_offer_for_me')
+        states = self._build_states(board, start, pool)
+        own_init_util = self._utility(own_init, own_goal, states, start, rules)
+        facts = {
+            'action': move.get('action') if isinstance(move, dict) else None,
+            'legal': None,
+            'own_initial_utility': own_init_util,
+            'own_goal': list(own_goal),
+            'start': list(start),
+            'can_accept': can_accept,
+            'incoming_offer_for_me': list(incoming) if incoming is not None else None
+        }
+        outcomes = []
+        assumptions = ['Utility uses visible board, goal, rules and pool; opponent goal and future replies are unknown.']
+        legal_err = self.check_candidate(view, move) if isinstance(move, dict) else 'move must be an action object'
+        facts['legal'] = legal_err is None
+        if legal_err is not None:
+            facts['illegal_reason'] = legal_err
+            return {'facts': facts, 'outcomes': outcomes, 'assumptions': assumptions}
+        a = move.get('action')
+        if a == 'withdraw':
+            facts['holdings_after'] = list(own_init)
+            facts['own_utility_after'] = own_init_util
+            facts['own_gain_before_costs'] = 0.0
+            outcomes.append({
+                'condition': 'immediate withdrawal; initial holdings kept',
+                'gain': 0.0,
+                'cost': 1.0
+            })
+        elif a == 'accept':
+            inc = tuple(incoming) if incoming is not None else None
+            if inc is None:
+                facts['incoming_offer_for_me'] = None
+                outcomes.append({'condition': 'accept requested but no incoming offer visible', 'gain': None, 'cost': None})
+            else:
+                u = self._utility(inc, own_goal, states, start, rules)
+                facts['holdings_after'] = list(inc)
+                facts['own_utility_after'] = u
+                facts['own_gain_before_costs'] = u - own_init_util
+                outcomes.append({
+                    'condition': 'immediate accept of incoming offer',
+                    'gain': u - own_init_util,
+                    'cost': 1.0
+                })
+        elif a == 'propose':
+            offer = tuple(move.get('offer'))
+            opp_h = tuple(pool[i] - offer[i] for i in range(5))
+            u = self._utility(offer, own_goal, states, start, rules)
+            gain = u - own_init_util
+            facts['offer'] = list(offer)
+            facts['opponent_holdings_if_accepted'] = list(opp_h)
+            facts['own_utility_after_if_accepted'] = u
+            facts['own_gain_before_costs'] = gain
+            outcomes.append({
+                'condition': 'other player accepts proposed allocation on immediate reply',
+                'gain': gain,
+                'cost': 2.0
+            })
+            outcomes.append({
+                'condition': 'other player does not accept on immediate reply; counter, withdraw or timeout determines final allocation',
+                'gain': None,
+                'cost': None
+            })
+        else:
+            outcomes.append({'condition': 'unknown action', 'gain': None, 'cost': None})
+        return {'facts': facts, 'outcomes': outcomes, 'assumptions': assumptions}

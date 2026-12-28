@@ -1,0 +1,33 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "class Rules(Program):\n    def _k(self,v,i):",
+        "new_string": "class Rules(Program):\n    def _act(self,row):\n        if isinstance(row,dict):\n            a=row.get('action')\n            if a is not None: return a\n            if 'action_type' in row: return row\n            return None\n        return row\n    def _k(self,v,i):"
+      },
+      {
+        "old_string": "    def _pp(self,v,k):\n        fw=v.get('fireworks') or {}\n        c=k.get('color'); r=k.get('rank')\n        pcs=k.get('plausible_colors') or ([c] if c else list(fw))\n        prs=k.get('plausible_ranks') or ([r] if r is not None else [0,1,2,3,4])\n        if c is not None and r is not None: return 1.0 if fw.get(c,0)==r else 0.0\n        g=t=0\n        for cc in pcs:\n            for rr in prs:\n                t+=1\n                if fw.get(cc,0)==rr: g+=1\n        return g/t if t else 0.0",
+        "new_string": "    def _copies(self,v,rr):\n        rc=v.get('rank_copies') or [3,2,2,2,1]\n        if isinstance(rr,int) and 0<=rr<len(rc):\n            try: return int(rc[rr])\n            except Exception: return 1\n        return 1\n    def _used(self,v):\n        u={}\n        def add(cc,rr):\n            if cc is None or rr is None: return\n            u[(cc,rr)]=u.get((cc,rr),0)+1\n        for d in (v.get('discard_pile') or []):\n            if isinstance(d,dict): add(d.get('color'),d.get('rank'))\n            elif isinstance(d,(list,tuple)) and len(d)>1: add(d[0],d[1])\n        for card in (v.get('partner_hand') or []):\n            if isinstance(card,dict): add(card.get('color'),card.get('rank'))\n        for cc,n in (v.get('fireworks') or {}).items():\n            try: n=int(n)\n            except Exception: n=0\n            for rr in range(0,n): add(cc,rr)\n        return u\n    def _pp(self,v,k):\n        fw=v.get('fireworks') or {}\n        c=k.get('color'); r=k.get('rank')\n        if c is not None and r is not None: return 1.0 if fw.get(c,0)==r else 0.0\n        pcs=k.get('plausible_colors') or ([c] if c else list(fw))\n        prs=k.get('plausible_ranks') or ([r] if r is not None else [0,1,2,3,4])\n        u=self._used(v); g=t=0\n        for cc in pcs:\n            cur=fw.get(cc,0)\n            for rr in prs:\n                rem=self._copies(v,rr)-u.get((cc,rr),0)\n                if rem<=0: continue\n                t+=rem\n                if cur==rr: g+=rem\n        if t<=0:\n            g=t=0\n            for cc in pcs:\n                for rr in prs:\n                    t+=1\n                    if fw.get(cc,0)==rr: g+=1\n        return g/t if t else 0.0"
+      },
+      {
+        "old_string": "        if t=='DISCARD':\n            k=self._k(v,a.get('card_index',0)); c=k.get('color'); r=k.get('rank')\n            s=1.0+(2.0 if info<8 else .2)\n            if c is not None and r is not None:\n                cur=fw.get(c,0)\n                if r<cur or cur>=5: s+=4.0\n                elif r==cur: s-=10.0\n                else:\n                    s-=3.0\n                    seen=0\n                    for d in (v.get('discard_pile') or []):\n                        if isinstance(d,dict): dc=d.get('color'); dr=d.get('rank')\n                        elif isinstance(d,(list,tuple)) and len(d)>1: dc=d[0]; dr=d[1]\n                        else: dc=None; dr=None\n                        if dc==c and dr==r: seen+=1\n                    s-=min(seen,2)*.8\n            else: s-=.5\n            if life<=1: s+=1.0\n            if deck==0: s-=.8\n            return s",
+        "new_string": "        if t=='DISCARD':\n            k=self._k(v,a.get('card_index',0)); c=k.get('color'); r=k.get('rank')\n            s=1.0+(2.0 if info<8 else .2)\n            u=self._used(v)\n            if c is not None and r is not None:\n                cur=fw.get(c,0); rem=self._copies(v,r)-u.get((c,r),0)\n                if r<cur or cur>=5: s+=4.0\n                elif r==cur: s-= 16.0 if rem<=1 else 10.0\n                else: s-= 4.0*(5-r) if rem<=1 else 3.0\n            else:\n                pcs=k.get('plausible_colors') or ([c] if c else list(fw))\n                prs=k.get('plausible_ranks') or ([r] if r is not None else [0,1,2,3,4])\n                tot=0.0; dead=0.0; play=0.0; fatal=0.0\n                for cc in pcs:\n                    cur=fw.get(cc,0)\n                    for rr in prs:\n                        rem=self._copies(v,rr)-u.get((cc,rr),0)\n                        if rem<=0: continue\n                        w=float(rem); tot+=w\n                        if rr<cur or cur>=5: dead+=w\n                        elif rr==cur:\n                            play+=w\n                            if rem<=1: fatal+=w*(5-rr)\n                        elif rem<=1: fatal+=w*(5-rr)\n                if tot>0: s+=4.0*dead/tot-5.0*play/tot-1.2*fatal/tot\n                else: s-=.5\n            if life<=1: s+=1.0\n            if deck==0: s-=.8\n            return s"
+      },
+      {
+        "old_string": "        for row in rows:\n            a=row.get('action') if isinstance(row,dict) else row\n            if a is not None: scored.append((self._score(v,a),row,a))",
+        "new_string": "        for row in rows:\n            a=self._act(row)\n            if a is not None: scored.append((self._score(v,a),row,a))"
+      },
+      {
+        "old_string": "        for row in rows:\n            a=row.get('action') if isinstance(row,dict) else row\n            if a is None: continue",
+        "new_string": "        for row in rows:\n            a=self._act(row)\n            if a is None: continue"
+      },
+      {
+        "old_string": "        row=rows[0]\n        return row.get('action') if isinstance(row,dict) else row",
+        "new_string": "        return self._act(rows[0])"
+      }
+    ],
+    "check": "主要问题：_pp 与弃牌评估忽略了 rank_copies 与已用牌（已播放、弃牌堆、队友手牌），把未知牌当作颜色×点数均匀分布且弃牌安全性只用常数 -0.5；现已按剩余副本加权估计安全播放概率，并以“该牌是否为某色未完成点数的最后一张”计算弃牌致命损失，同时保留已知牌与自测路径的行为。"
+  }
+]

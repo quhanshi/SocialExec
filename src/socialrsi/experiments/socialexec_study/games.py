@@ -16,11 +16,21 @@ from .guest import Workspace
 @contextmanager
 def opening(task):
     game, seat = ADAPTERS[task.benchmark](), task.evaluated_seat
-    state = game.initialize({**task.item_payload, **task.manifest_entry()}, seed=task.env_seed)
+    params = {**task.item_payload, **task.manifest_entry()}
+    expected = "screen"
+    if task.run_mode == "qwen4_full_development":
+        from .qwen4_full import units
+
+        allowed = {(unit, seed): source.split for source, unit, seed, _ in units(task.benchmark)}
+        expected = allowed.get((task.item_id, task.env_seed))
+        require(expected is not None and expected == task.split, "not a full development opening")
+        if expected == "custom":
+            params.pop("item_id")  # Native adapters look up named items in frozen splits only.
+    state = game.initialize(params, seed=task.env_seed)
     try:
         source = getattr(state, {"ct": "board_spec", "rhs": "seed_spec", "hanabi": "deck_spec"}[game.name])
         require(
-            source.split == "screen"
+            source.split == expected
             and source.opening_sha256() == task.opening_sha256
             and game.evaluated_seat(state) == seat,
             "native opening mismatch",

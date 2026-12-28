@@ -1,0 +1,20 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "    def _is_safe_play(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors or not ranks:\n            return False\n        for col in colors:\n            for rank in ranks:\n                if fw.get(col, 0) != rank:\n                    return False\n        return True",
+        "new_string": "    def _all_colors(self, fw):\n        cols = list(fw.keys()) if fw else []\n        return cols or ['R', 'Y', 'G', 'W', 'B']\n\n    def _is_safe_play(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not ranks:\n            return False\n        if not colors:\n            colors = self._all_colors(fw)\n        for col in colors:\n            for rank in ranks:\n                if fw.get(col, 0) != rank:\n                    return False\n        return True"
+      },
+      {
+        "old_string": "    def _play_probability(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = ['R', 'Y', 'G', 'W', 'B']\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]",
+        "new_string": "    def _play_probability(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = self._all_colors(fw)\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]"
+      },
+      {
+        "old_string": "    def _is_safe_discard(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors or not ranks:\n            return False\n        for col in colors:\n            fc = fw.get(col, 0)\n            for rank in ranks:\n                if not (rank < fc):\n                    return False\n        return True\n\n    def _discard_risk(self, k, fw):\n        if not k:\n            return 0.5\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = ['R', 'Y', 'G', 'W', 'B']\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]",
+        "new_string": "    def _is_safe_discard(self, k, fw):\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = self._all_colors(fw)\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]\n        for col in colors:\n            fc = fw.get(col, 0)\n            for rank in ranks:\n                if not (rank < fc):\n                    return False\n        return True\n\n    def _discard_risk(self, k, fw):\n        if not k:\n            return 0.5\n        colors, ranks = self._known_sets(k)\n        if not colors:\n            colors = self._all_colors(fw)\n        if not ranks:\n            ranks = [0, 1, 2, 3, 4]"
+      }
+    ]
+  }
+]

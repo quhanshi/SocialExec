@@ -1,0 +1,83 @@
+"""Seal a finished pilot and release only receipts, literal patches and game evidence."""
+from offline import *
+import meter as met
+from route import estimated_drop,UNIT,RESERVE,BUDGET
+from contextlib import closing
+from datetime import datetime,timezone
+
+def read(db):
+    games=[json.loads(r[0])for r in db.execute('select payload from jobs order by c')]
+    raw=[dict(r)for r in db.execute('select * from req order by id')]
+    return games,raw
+
+def check(games,raw,final):
+    if final:
+        missing=[r for r in raw if r['state'] not in ('ok','limit','denied')]
+        assert len(games)==88 and len(missing)==1
+        original=missing[0]
+        assert original['id']==250 and original['reserved']==RESERVE and original['state']=='unknown'
+        assert original['code']=='RemoteProtocolError' and original['answer'] is None
+        assert original['body']==raw[309]['body'] and original['c']==raw[309]['c']=='fixed/p03/C'
+        assert any(r['state']=='ok'and r['sig']==original['sig']for r in raw[309:])
+    audit=validate(games,raw,complete=final)
+    if not final:
+        print(dump({k:v for k,v in audit.items()if k!='missing'}))
+        return
+    receipts=[]
+    sums=defaultdict(Decimal)
+    for r in raw:
+        safe={k:r[k]for k in ('id','c','stage','sig','started','ended','state','http','model','finish','ni','no','hit','reason','usd')}
+        assert sha(r['body'])==r['sig']
+        if r['state']=='ok':
+            safe['empty']=not(r['answer'] or '').strip()
+            try:parsed=parse(r['c'].split('/')[-1],r['answer'])
+            except (TypeError,ValueError,RecursionError):parsed=None
+            safe['reply_sig']=sha(dump(parsed)) if parsed is not None else None
+            safe['expected_usd']=str(estimated_drop(r['usd'],r['model']))
+            sums['receipt']+=Decimal(r['usd'])
+            sums['expected']+=Decimal(safe['expected_usd'])
+        if r['id']==250:safe.update(transport=r['code'],reservation=RESERVE/UNIT)
+        receipts.append(safe)
+    assert validate(games,receipts,complete=final)==audit
+    return audit,receipts,{k:str(v)for k,v in sums.items()}
+
+def snapshot():
+    with met.exclusive(),closing(met.reader()) as db:
+        assert db.execute("select v from config where k='design'").fetchone()[0]==dump(met.manifest())
+        games,raw=read(db)
+        checked=check(games,raw,True)
+        audit,receipts,sums=checked
+        peak,parallel=db.execute("select max(held),max(n_active) from usage_log").fetchone()
+        assert peak<=BUDGET and parallel<=met.CONCURRENCY
+        plan=met.manifest()
+        save(HERE/'CLOSED',dict(sealed=True,pin=sha(dump(plan))))
+        amendment=json.loads(db.execute("select v from config where k='one_transport_recovery'").fetchone()[0])
+        assert amendment['version']==sha((HERE/'resume_transport.py').read_bytes())
+        assert amendment['pin']==sha(dump(plan))
+        save(DATA/'amendment.json',amendment)
+        save(DATA/'manifest.json',plan)
+        save(DATA/'audit.json',audit)
+        save_lines(DATA/'games.jsonl',games)
+        save_lines(DATA/'receipts.jsonl',receipts)
+        save_lines(DATA/'baseline.jsonl',lines(DEFAULT))
+        save(DATA/'meter.json',dict(**sums,cap=BUDGET/UNIT,peak_reservation=peak/UNIT,
+            max_active=parallel,seconds=round(max(r['ended']for r in raw)-min(r['started']for r in raw),1),
+            original_baseline_sha=sha(DEFAULT.read_bytes())))
+        print(dump(dict(audit=audit,sums=sums,peak=peak,parallel=parallel)))
+def wallet():
+    assert (HERE/'CLOSED').exists()
+    with closing(met.reader()) as db:
+        stats=met.stats(db)
+        print(dump(stats))
+        expect=Decimal(stats['estimated']);d=Decimal(stats['drop'])
+        amendment=json.loads((DATA/'amendment.json').read_bytes())
+        prior=Decimal(amendment['prior_difference'])
+        assert 0<=d<=3 and abs(d-expect-prior)<Decimal('.00001')
+        save(DATA/'reconciled.json',dict(usd=str(d),estimated=str(expect),difference=str(d-expect),prior_difference=str(prior),
+            seconds_after_completion=db.execute("select round((select max(t)from wallet)-max(ended),1)from req").fetchone()[0]))
+if __name__=='__main__':
+    if sys.argv[1:]==['freeze']:snapshot()
+    elif sys.argv[1:]==['wallet']:wallet()
+    elif sys.argv[1:]==['partial']:
+        with closing(met.reader())as db:check(*read(db),False)
+    else:raise SystemExit("expected freeze, wallet or partial")

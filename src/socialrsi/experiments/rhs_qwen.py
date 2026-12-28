@@ -16,7 +16,9 @@ def completion_kwargs(row: dict, *, model: str | None = None, reasoning_effort: 
     if row.get("response_format", response_format) != response_format:
         raise ValueError("RHS Qwen requires response_format.type=json_object")
 
-    body = {key: row[key] for key in ("model", "messages", "temperature", "max_tokens")}
+    body = {key: row[key] for key in ("model", "messages", "max_tokens")}
+    if row.get("temperature") is not None:
+        body["temperature"] = row["temperature"]
     body["response_format"] = response_format
     if model is not None:
         body["model"] = model

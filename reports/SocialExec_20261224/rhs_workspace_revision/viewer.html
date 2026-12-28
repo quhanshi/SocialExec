@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>工作区修订有效吗？ · SocialExec 实测</title>
+<style>
+:root{--text:#142a36;--muted:#49636b;--line:#d6dfdc;--sea:#046c69;--blue:#385eac;--rust:#ab4528;--tint:#e4f5ee}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f2;color:var(--text);font:16px/1.66 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{width:min(1100px,93%);margin:auto}
+header{background:#112d39;color:white;border-bottom:5px solid #2bb39b;padding:32px 0}
+header small{color:#a5e1ce;letter-spacing:.12em}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(25px,3.5vw,41px);line-height:1.35;margin-top:12px}
+h2{font-size:clamp(21px,2.5vw,26px);letter-spacing:-.02em}h3{font-size:17px}
+header p{color:#dfebee;max-width:870px;margin-bottom:0}
+main{padding:22px 0}section{margin-bottom:18px;padding:25px;background:white;border:1px solid var(--line);border-radius:16px}
+p:last-child{margin-bottom:0}small,.note,footer{color:var(--muted);font-size:14px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.stats>div,.panel{background:#fff;padding:16px 18px;border:1px solid var(--line);border-radius:13px}
+.stats b{display:block;font-size:28px;line-height:1.45}.b{color:var(--blue)}.c,.plus{color:var(--sea)}.minus{color:var(--rust)}
+.flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.space{justify-content:space-between}
+.picker{display:flex;gap:5px;flex-wrap:wrap}
+button,select{font:inherit;line-height:1.4;font-size:14px;color:var(--text);background:#fff;border:1px solid #b8c9c6;cursor:pointer;border-radius:7px;padding:8px 11px;max-width:100%}
+button:hover{border-color:var(--sea);background:#eef8f4}
+button[aria-pressed=true]{background:#123f4c;border-color:#123f4c;color:#fff}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #e3964e;outline-offset:2px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:15px}td,th{border-bottom:1px solid #e0e7e5;text-align:right;padding:9px 12px}th{font-weight:600;background:#f0f5f4}
+td:first-child,th:first-child{text-align:left}
+.callout{margin:16px 0;padding:14px 18px;background:var(--tint);border-left:4px solid #068572}
+.panel{background:#f9fbfa}.panel small{display:block}.panel strong{font-size:20px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+#cases{margin:12px 0}#editor{margin-top:14px}
+#edits{margin:12px 0}details{padding:10px 0}summary{cursor:pointer;font-weight:600;color:var(--sea)}
+pre{background:#142f39;color:#d2f6e7;padding:15px;border-radius:9px;overflow:auto;font:13px/1.55 Consolas,monospace;tab-size:4}
+#series{position:relative}.legend{display:inline-block;width:12px;height:4px;vertical-align:middle;margin:0 5px 2px 12px}
+.legend:first-child{margin-left:0}.bb{background:var(--blue)}.cc{background:var(--sea)}
+#noise{margin:8px 0 14px}.chart{min-width:0}.chart .summary{font-size:14px}
+footer{padding:0 0 38px}a{color:var(--sea)}#transcript{margin-top:16px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;gap:8px}.stats>div,.panel{padding:12px}.stats b{font-size:23px}body{font-size:15px}section{padding:17px 14px}header{padding:24px 0}td,th{padding:8px;font-size:14px}.note,small{font-size:13px}}
+@media(max-width:600px){
+main>section:first-of-type th,main>section:first-of-type td{font-size:12px;padding:8px 3px}
+main>section:first-of-type tr>*:last-child{display:none}#series{overflow:auto}#series svg{min-width:510px}
+}
+@media print{body{background:white}section{break-inside:avoid}header{background:white;color:var(--text)}header p,header small{color:var(--muted)}}
+</style></head><body>
+<header><div><small>SOCIALEXEC　/　RHS　/　2026.12.24</small>
+<h1>让模型改写下一手的预测规则，有用吗？</h1>
+<p>12 对原生开局中，允许修订的一组平均多得 2.83 分。两组的当手选择和后续历史也发生了变化。下面把整局结果、修订后的短期得分和对手转向后的预测分开看。</p></div></header>
+<main>
+<div class="stats"><div><small>只交还一手 · B</small><b class="b">23.00</b><small>50 轮平均净分</small></div>
+<div><small>还允许修订 · C</small><b class="c">25.83</b><small>50 轮平均净分</small></div>
+<div><small>C 相对 B</small><b>5 / 6 / 1</b><small>提高 / 持平 / 降低</small></div>
+<div><small>共同参照 · P03</small><b>23.17</b><small>初始程序独自打完</small></div></div>
+<section>
+<h2>01　提分集中在更难的对手</h2>
+<p>两组从同一份 P03 开始。程序连续猜错两次，或已自动打满八手，就把下一手交给模型。B 打一手后回到原程序。C 还能写、保留或撤销自己的预测函数，从下一手开始用。</p>
+<div class="scroll"><table><thead><tr><th>对手</th><th>开局</th><th>P03</th><th class="b">B</th><th class="c">C</th><th>C − B</th><th>提高 / 平 / 降低</th></tr></thead><tbody id="totals"></tbody></table></div>
+<div class="callout">WSLS 按输赢决定留在原地或换边，原程序已接近满分。ToM2 会根据互动调整选择。在这 6 对开局里，5 对的第一次行动分歧发生在双方都由模型接管的回合。</div>
+<p class="note">同一环境种子跨角色和对手复用，只有 3 个种子。每手赢得 1 分，输扣 1 分，整局净分范围为 −50 到 +50。</p>
+</section>
+<section>
+<h2>02　逐局检查模型改了什么</h2>
+<div class="flex space" id="cases"><label for="case">选择开局</label><select id="case"></select></div>
+<div class="flex space"><strong id="caseScore"></strong><small><i class="legend bb"></i>B 累计净分<i class="legend cc"></i>C 累计净分</small></div>
+<div id="series"></div><p class="note" id="first"></p>
+<div id="editor"><h3>查看 C 的版本变更</h3><div id="edits" class="picker"></div>
+<div id="editDetail" aria-live="polite"></div></div>
+<details id="transcript"><summary>逐手对照动作和得分</summary><div class="scroll"><table><thead><tr><th>轮</th><th>B 动作</th><th>B 对手</th><th>B 净分</th><th>C 动作</th><th>C 对手</th><th>C 净分</th><th>C 修订</th></tr></thead><tbody id="turns"></tbody></table></div></details>
+</section>
+<section>
+<h2>03　固定接管动作，只替换后续程序</h2>
+<p>在 C 的 20 次版本变更处，把对局恢复到相同历史，模型先打出实测的同一手，再让旧版和新版各自继续。允许对手正常反应。选择不同的观察时长查看结果。</p>
+<div class="picker" id="window"></div><div id="effect" class="callout" aria-live="polite"></div>
+<p class="note">“首次再交还前”只保留两边都仍可自动出手的共同区间。固定轮数比较暂时关闭后续交还，并剔除剩余轮数不足的情况。窗口可能重叠，不能相加当作整局提分。</p>
+<details><summary>整局多出的 34 分来自哪里？</summary><p>从纯 P03 开始，按实测顺序逐次放回模型当手动作，再放回修订。每放回一次就让当时的程序打到局末，比较前后分差。所有步骤相加可以还原实测净分。</p>
+<div class="scroll"><table><thead><tr><th>ToM2 开局</th><th>接管动作及后效</th><th>修订及后效</th><th>整局差</th></tr></thead><tbody id="parts"></tbody></table></div>
+<p class="note">6 局 WSLS 各项均为 0。这是事后按特定顺序拆分所得的差值。早期选择会改变后面整段互动，贡献划分也受放回顺序影响。它无法替代独立随机对照。</p></details>
+</section>
+<section>
+<h2>04　对手转向后，下一手猜得更准吗？</h2>
+<p id="fixedIntro"></p>
+<div class="flex space" id="noise"><div id="levels" class="picker"></div><div id="measure" class="picker"></div></div>
+<div class="grid" id="fixed"></div><p class="note" id="metricInfo"></p>
+<div id="fixedComment" class="callout"></div>
+<details open><summary>个案　模型在转向后重新写入了旧规律</summary>
+<p>前史 p02 中，原来对手大概率模仿本方上一手，第 23 手开始倾向于反着选。第 28 手，模型刚收到连续两次猜错的提示，仍把“对手一定会模仿”写回工作区。下表是后续这一局的四个评分点。</p>
+<div class="scroll"><table><thead><tr><th>轮</th><th>真实概率</th><th>P03</th><th>B 最终</th><th>C 程序</th><th>C 最终</th><th>C 执行者</th></tr></thead><tbody id="failure"></tbody></table></div>
+<p class="note">第 29 手 P03 已改为 71.4%，修订却把预测压到 0%。第 31 手模型再次接管，才把当手预测改为 70%。下面是第 28 手写入的原函数，h[-1][0] 表示本方上一手的动作。</p>
+<pre id="example"></pre></details>
+<p class="note">真实概率只在本机打分。横轴为分叉后已揭晓的反馈条数。四个时点来自同一条前史，不能作为四份独立样本。未要求逐时点明确报告“规律是否改变”，因此不把交还当作检出。</p>
+</section>
+<section><h2>05　运行与核验</h2><p id="audit"></p>
+<p class="note">模型只读取公开历史、工作区预测与核对记录，以及自己本局写的修订和状态。修订函数在断网工作区内运行。整局评分和概率误差均由程序计算。开发验证不涉及正式留出集。</p>
+<p><a href="README.md">研究记录</a>　<a href="tables/native_pairs.csv">逐局数据</a>　<a href="tables/fixed_summary.csv">预测误差</a>　<a href="REPRODUCE.md">复核说明</a></p></section>
+</main><footer>SocialExec · 重复捉迷藏开发验证　/　GalaxyWaveAI · deepseek-v4.1-flash-1214</footer>
+<script id="raw" type="application/json">__RAW__</script>
+<script>__CLIENT__</script></body></html>

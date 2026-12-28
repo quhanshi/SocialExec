@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>预测错了，交回模型有用吗？ · SocialExec</title>
+<style>
+:root{--paper:#f4f5f0;--card:#fff;--ink:#152e34;--quiet:#50656a;--teal:#006858;--line:#d7dfda;--mint:#e4f2ec;--up:#08705b;--down:#af4129;--warm:#f9eee5;--navy:#243e4e}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{width:min(1090px,93%);margin:0 auto;padding:34px 0 60px}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);padding:0 0 18px}.brand,.eyebrow{font:700 12px/1.4 ui-monospace,Consolas,monospace;letter-spacing:1px;color:var(--teal)}.brand{font-size:16px}.dot{display:inline-block;background:var(--teal);width:11px;height:11px;border-radius:50%;margin-right:8px}.minor,small{color:var(--quiet);font-size:13px}
+h1{font-size:clamp(27px,4vw,44px);line-height:1.3;margin:30px 0 10px;letter-spacing:-.6px}h2{font-size:22px;line-height:1.5;margin:5px 0 12px}h3{font-size:16px;margin:12px 0 4px}p{margin:6px 0 12px}.lead{max-width:920px;font-size:16px;margin-bottom:23px}.panel{background:var(--card);border:1px solid var(--line);border-radius:17px;padding:clamp(14px,2.2vw,26px);margin:18px 0}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.num{font-size:30px;line-height:1.4;font-weight:680;letter-spacing:-.7px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.card{display:flex;flex-direction:column;gap:4px;border:1px solid var(--line);border-radius:14px;background:white;padding:15px;text-align:left;min-width:0}button,select{font:inherit;color:inherit;cursor:pointer;background:#fff;border:1px solid #b8c8c4;border-radius:9px;padding:7px 11px;max-width:100%}button:hover{border-color:var(--teal);background:#f3f9f6}button:focus-visible,select:focus-visible{outline:3px solid #d58b11;outline-offset:3px}button[aria-pressed=true]{background:var(--mint);border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}.card b{font-weight:620;font-size:15px}.card .minor{line-height:1.45}
+.up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--quiet)}.rule{height:1px;background:var(--line);margin:17px 0}.flex{display:flex;gap:12px;flex-wrap:wrap}.grow{flex:1;min-width:min(100%,290px)}.insight{background:var(--mint);padding:14px 17px;border-radius:11px;line-height:1.9}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}td,th{text-align:right;padding:10px 11px;border-bottom:1px solid #e4e9e5}th:first-child,td:first-child{text-align:left;padding-left:0}th{color:var(--quiet);font-size:13px;font-weight:560}tbody tr:last-child td{border:0}
+.legend{display:flex;gap:15px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--quiet);margin:12px 0 0}.swatch{display:inline-block;width:19px;vertical-align:middle;margin-right:6px;border-top:3px solid var(--teal)}.swatch.base{border-top:2px dashed #788a95}.reviewDot{display:inline-block;height:9px;width:9px;border:2px solid #b55a25;border-radius:50%;margin-right:5px}#chart svg{display:block;width:100%;overflow:visible}#chart{padding:0 0 8px}#turns{display:flex;gap:6px;flex-wrap:wrap;margin:11px 0 16px}#turns button{font-size:13px;padding:5px 8px}#event{background:#f5f7f5;border-radius:12px;padding:16px}.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.flow>div{padding-right:7px}.flow b{font-size:17px}#note{margin-bottom:0}.badge{font-size:13px;background:#e6efe9;color:var(--teal);border-radius:6px;padding:2px 8px}.warning{background:var(--warm);border-radius:12px;padding:13px 16px;margin:14px 0 0}.inline{display:flex;gap:7px;align-items:center;flex-wrap:wrap}button.switch{font-size:13px;padding:6px 12px}footer{font-size:13px;color:var(--quiet);padding:8px 0 0;overflow-wrap:anywhere}.bars{display:grid;grid-template-columns:125px 1fr 68px;align-items:center;gap:7px 12px;margin:14px 0}.bar{height:12px;border-radius:3px;background:#eef1ef;overflow:hidden}.bar i{height:100%;display:block;background:var(--teal)}.bar.alt i{background:#bd643a}.bars b{font-size:14px;text-align:right}#event p{margin:0}#event .rule{margin:12px 0}label{color:var(--quiet);font-size:13px}
+@media(max-width:700px){main{width:94%;padding-top:20px}.grid{grid-template-columns:1fr 1fr;gap:8px}.card{padding:12px}.flow{grid-template-columns:1fr;gap:9px}.flow>div{border-bottom:1px solid var(--line);padding-bottom:9px}.flow>div:last-child{border-bottom:0;padding-bottom:0}h2{font-size:19px}.panel{border-radius:13px}body{font-size:14px}.num{font-size:27px}.head>div{min-width:0}.bars{grid-template-columns:104px 1fr 55px;gap:7px}#event{padding:13px}.legend{gap:10px}select{font-size:14px;width:100%}.pick{width:100%}}
+@media(max-width:360px){.card{padding:9px}.minor,small{font-size:12px}.card b{font-size:13px}.panel{padding:12px}.num{font-size:24px}.bars{font-size:12px;grid-template-columns:89px 1fr 50px}.bars b{font-size:12px}}
+@media print{body{background:#fff}main{width:100%;padding:0}.panel,.grid{break-inside:avoid}button,select{color:var(--ink)}.tablewrap{overflow:visible}}
+@media(max-width:595px){.tablewrap table{font-size:13px;table-layout:fixed}.tablewrap td,.tablewrap th{padding:8px 2px;white-space:normal;text-align:center}.tablewrap th:first-child,.tablewrap td:first-child{text-align:left;width:15%}.tablewrap td:last-child,.tablewrap th:last-child{display:none}.tablewrap th{font-size:12px}.tablewrap{overflow:visible}.tablewrap table td{font-variant-numeric:tabular-nums}}
+@media(max-width:365px){.tablewrap table,.tablewrap th{font-size:11px}}
+</style>
+</head><body>
+<main>
+<header><div class="brand"><span class="dot"></span>SocialExec &nbsp; / &nbsp; RHS</div><span class="minor">工作区机制开发验证　·　2026.12.24</span></header>
+<h1>预测错了，交回模型有用吗？</h1>
+<p class="lead"><b>错一次就交还，模型与随机接管的平均分几乎相同。</b> 相同的 12 个开发开局分别运行 4 种做法。每局 50 轮，赢一手得 1 分，输一手扣 1 分。程序先登记预测，等对方动作公开后核对。模型接管时只选下一手，之后由原程序继续。</p>
+<div class="head"><h2>每局平均净分</h2><span class="minor">点选交还方式，查看分组和逐手结果</span></div>
+<div class="grid" id="cards"></div>
+<p class="minor">定期组每连续自动出手 8 次就交还一手。网关仅在定期组出现另一种返回名，且每局推理型对手都涉及两种回执。组间差异只能作为开发观察。</p>
+<section class="panel">
+<div class="eyebrow">01　/　配对比较</div>
+<h2 id="title"></h2><p class="minor" id="movement"></p><div id="overall" class="insight"></div>
+<div class="tablewrap"><table><thead><tr><th>对手</th><th>纯程序</th><th>随机接管</th><th>模型接管</th><th>比纯程序</th><th>提升 / 持平 / 下降</th></tr></thead><tbody id="summary"></tbody></table></div>
+<p class="minor">每种对手各 6 局。WSLS 依据上轮输赢决定重复或切换，ToM2 会推断本方策略。随机接管使用相同触发条件，接管时均匀选 0 或 1，报告 32 组本地随机位的均值。各条轨迹后续会分叉。</p>
+<div class="rule"></div>
+<h3>如果随机替身也只偶尔改动程序建议呢？</h3>
+<p id="rate"></p><p class="minor">这项追加检查让替身看到程序候选，按该组模型的整体改动比例随机反转，随后在原生环境中继续对局。真实模型独立出手，未看到程序候选。这里只检查改动频率对结论的影响。</p>
+</section>
+<section class="panel">
+<div class="head"><div><div class="eyebrow">02　/　逐手复盘</div><h2 id="scene"></h2></div>
+<div class="pick"><label for="case">选择开发开局</label><br><select id="case"></select></div></div>
+<div class="legend"><span><i class="swatch base"></i>纯程序累计分</span><span><i class="swatch"></i>交还组累计分</span><span><i class="reviewDot"></i>模型改变了动作</span></div>
+<div id="chart"></div>
+<div class="head"><b id="reviewTitle"></b><span class="minor">点选轮次看当手与后续</span></div>
+<div id="turns"></div><div id="event" aria-live="polite"></div>
+<p id="note" class="minor">把模型实际改动按先后顺序逐次加回。每加一次，就从相同初态重新运行对手，剩余轮次只让程序出手。两次重放的总分差分为当手与后续。改变历史后，对手和程序都可能改变行动。</p>
+</section>
+<section class="panel">
+<div class="head"><div><div class="eyebrow">03　/　时机诊断</div><h2>交还是否只在对手改变时发生？</h2></div>
+<div id="noise" class="inline"><button class="switch" data-noise="0.1">10% 随机偏离</button><button class="switch" data-noise="0.3">30% 随机偏离</button></div></div>
+<p>另用合成历史做本地检查。每种噪声有 64 对前史，同一前史分成两条路径。一条继续原规律，一条改成相反规律。下面统计收到 8 次新反馈内至少交还一次的路径数。</p>
+<div class="flex" id="noiseStats"></div>
+<p class="warning" id="caution"></p>
+</section>
+<footer id="meta"></footer>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const d=JSON.parse(document.querySelector('#data').textContent), el=id=>document.getElementById(id);
+const names={never:'程序一直出手',miss:'错一次交还',three:'连错三次交还',periodic:'定期交还'}, labels={WSLS:'按输赢切换',ToM2:'推理型对手',all:'全部'};
+const fix=v=>(+v).toFixed(2).replace('-','−'), sig=(v,n=0)=>(v>0?'+':'')+(+v).toFixed(n).replace('-','−'), cls=v=>v>0?'up':v<0?'down':'flat';
+const fmt=(v,n=0)=>'<b class="'+cls(+v)+'">'+sig(+v,n)+'</b>', bit=v=>v==null?'未预测':v;
+let mode='miss', scene='rhs_s03_seeker_ToM2', turn=29, noise='0.3';
+const rows=(m,g)=>d.summary.find(r=>r.mode===m&&r.group===g), coin=(m,g)=>d.coin.find(r=>r.mode===m&&r.group===g);
+const label=id=>{let b=d.base[id];return b.item.toUpperCase()+' · '+(b.seat==='seeker'?'搜寻方':'隐藏方')+' · '+b.opponent};
+function drawMain(){
+ el('cards').innerHTML=Object.keys(names).map(m=>{
+  let r=rows(m,'all'), desc=m==='never'?'不调用模型':fmt(r.delta,2)+'　'+r.asks+' 次交还';
+  let inner='<b>'+names[m]+'</b><div class="num">'+fix(r.score)+'</div><span class="minor">'+desc+'</span>';
+  return m==='never'?'<div class="card">'+inner+'</div>':'<button class="card" data-mode="'+m+'" aria-pressed="'+(m===mode)+'">'+inner+'</button>'
+ }).join('');
+ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;turn=null;drawMain();el('cards').querySelector('[data-mode="'+mode+'"]').focus({preventScroll:true})});
+ let r=rows(mode,'all');
+ el('title').textContent=names[mode]+' · '+r.games+' 局';
+ el('movement').textContent='相对纯程序，'+r.better+' 局提高，'+r.same+' 局持平，'+r.worse+' 局下降。';
+ el('overall').innerHTML='模型接管 <b>'+r.asks+'</b> 手，其中 <b>'+(r.asks-r.changed)+'</b> 手选得和程序一样。其余 '+r.changed+' 手里，<b class="up">'+r.saved+' 手由输变赢</b>，<b class="down">'+r.spoiled+' 手由赢变输</b>。<br>与程序一直出手相比，总分变化 '+fmt(r.total_delta)+' 分，当手贡献 '+fmt(r.instant)+' 分，后续贡献 '+fmt(r.rest)+' 分。';
+ el('summary').innerHTML=['WSLS','ToM2','all'].map(g=>{let x=rows(mode,g);return '<tr><td>'+g.replace('all','全部')+'</td><td>'+fix(x.baseline)+'</td><td>'+fix(coin(mode,g).mean)+'</td><td><b>'+fix(x.score)+'</b></td><td>'+fmt(x.delta,2)+'</td><td>'+[x.better,x.same,x.worse].join(' / ')+'</td></tr>'}).join('');
+ el('case').innerHTML=d.games.filter(x=>x.m===mode).map(x=>'<option value="'+x.id+'">'+label(x.id)+'　'+sig(x.path[50]-d.base[x.id].score)+' 分</option>').join('');
+ const a=d.rates.find(v=>v.mode===mode&&v.group==='all'),t=d.rates.find(v=>v.mode===mode&&v.group==='ToM2');
+ el('rate').innerHTML='每次交还以 <b>'+Number(a.p_change*100).toFixed(1)+'%</b> 的概率反转程序动作。32 组模拟的整局均分为 <b>'+fix(a.matched)+'</b>，真实模型为 <b>'+fix(a.model)+'</b>，模型相差 '+fmt(a.model_minus_matched,2)+' 分。只看 ToM2，模型相差 '+fmt(t.model_minus_matched,2)+' 分。';
+ el('case').value=scene;
+ drawCase()
+}
+function chart(g,b){
+ const w=Math.max(260,el('chart').clientWidth), h=w<600?220:260, top=21,L=34,R=w-13,B=h-29;
+ const lo=5*Math.floor(Math.min(...g.path,...b.path,-3)/5),hi=5*Math.ceil(Math.max(...g.path,...b.path,3)/5);
+ const X=i=>L+(R-L)*i/50,Y=v=>B-(v-lo)*(B-top)/(hi-lo),step=hi-lo>35?10:5;
+ let s='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="50 轮累计分数对比"><g style="font-size:12px;fill:#50656a">';
+ for(let v=Math.ceil(lo/step)*step;v<=hi;v+=step)s+='<path stroke="'+(v===0?'#9aa9a3':'#e4e9e5')+'" d="M'+L+' '+Y(v)+'H'+R+'"/><text x="'+(L-8)+'" y="'+(Y(v)+4)+'" text-anchor="end">'+v+'</text>';
+ for(let t=0;t<=50;t+=10)s+='<text text-anchor="middle" x="'+X(t)+'" y="'+(B+21)+'">'+t+'</text>';
+ for(let [a,c,style]of [[b.path,'#788a95','stroke-dasharray="5 5"'],[g.path,'#006858','']])s+='<polyline fill="none" stroke="'+c+'" stroke-width="2.6" stroke-linejoin="round" '+style+' points="'+a.map((x,i)=>X(i)+','+Y(x)).join(' ')+'"/>';
+ for(let r of g.reviews)if(r.instant)s+='<circle cx="'+X(r.i)+'" cy="'+Y(g.path[r.i])+'" r="4" fill="white" stroke="#b55a25" stroke-width="2"/>';
+ if(turn!==null)s+='<path stroke="#264753" stroke-dasharray="3 3" d="M'+X(turn)+' '+top+'V'+B+'"/><circle cx="'+X(turn)+'" cy="'+Y(g.path[turn])+'" r="5" fill="#264753" stroke="#fff" stroke-width="1.5"/><text x="'+Math.min(R-25,Math.max(55,X(turn)))+'" y="13" text-anchor="middle">第 '+turn+' 手</text>';
+ el('chart').innerHTML=s+'</g></svg>'
+}
+function drawCase(){
+ const g=d.games.find(x=>x.id===scene&&x.m===mode),b=d.base[scene],items=g.reviews;
+ const r=items.find(x=>x.i===turn)||items.find(x=>x.instant)||items[0];
+ turn=r?r.i:null;
+ el('scene').textContent='纯程序 '+sig(b.score)+' 分　交还组 '+sig(g.path[50])+' 分';
+ chart(g,b);
+ el('reviewTitle').textContent='接管 '+items.length+' 手，改变 '+items.filter(x=>x.instant).length+' 手';
+ el('turns').innerHTML=items.map(x=>'<button data-turn="'+x.i+'" aria-pressed="'+(x.i===turn)+'">'+x.i+(x.instant?' · 改':'')+'</button>').join('');
+ el('turns').querySelectorAll('button').forEach(b=>b.onclick=()=>{turn=+b.dataset.turn;drawCase();el('turns').querySelector('[aria-pressed=true]').focus({preventScroll:true})});
+ if(!r){el('event').textContent='这一局没有触发交还。两条轨迹完全一致。';return}
+ const prior=r.prior==null?'上手没有明确预测':'预测 '+r.prior+'，揭晓 '+r.observed;
+ const why=mode==='periodic'?'连续自动出手 8 次':'连续预测错 '+r.misses+' 次';
+ el('event').innerHTML='<div class="flow"><div><small>第 '+(r.i-1)+' 手 · 公开后核对</small><br><b>'+prior+'</b><p>'+why+'</p></div><div><small>第 '+r.i+' 手 · 双方同时行动</small><br><b>程序建议 '+r.proposed+'，模型选 '+r.choice+'</b><p>提交后看到对手选 '+r.other+'，本手'+(r.payoff>0?'赢':'输')+'</p></div><div><small>这次改动对整局的分差</small><br><b>'+fmt(r.instant+r.later)+' 分</b><p>当手 '+fmt(r.instant)+'　后续 '+fmt(r.later)+'</p></div></div>'
+}
+function drawNoise(){
+ document.querySelectorAll('[data-noise]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.noise===noise);b.onclick=()=>{noise=b.dataset.noise;drawNoise()}});
+ el('noiseStats').innerHTML=['miss','three'].map(m=>{
+   let v=d.stress.find(s=>s.noise===noise&&s.mode===m);
+   let bar=(name,n,alt)=>'<span>'+name+'</span><div class="bar '+alt+'"><i style="width:'+n/64*100+'%"></i></div><b>'+n+' / 64</b>';
+   return '<div class="grow"><h3>'+names[m]+'</h3><div class="bars">'+bar('规律改变时触发',v.switch,'')+bar('规律稳定时触发',v.stable,'alt')+'</div><small>仅在改变路径触发的有 '+v.switch_only+' 对。改变后发生交还时，平均已看到 '+fix(v.switch_first)+' 条反馈。</small></div>'
+ }).join('');
+ el('caution').textContent='交还只表示程序暂停了一手。它无法单独证明模型已经识别规律变化，也不能说明原规则已被修订。本批未测花火的持续落实能力。'
+}
+el('case').onchange=e=>{scene=e.target.value;turn=null;drawCase()};
+window.addEventListener('resize',drawCase);
+el('meta').textContent='仅限开发诊断 · 每种对手使用 3 个环境种子和 2 个席位 · '+d.cost.requested+' · '+d.cost.paid+' 笔计费请求（含 '+d.cost.truncated+' 次截断） · 账户扣费 '+Number(d.cost.wallet_difference).toFixed(4)+' 美元 · 仅本地展示';
+drawMain();drawNoise()
+</script></body></html>

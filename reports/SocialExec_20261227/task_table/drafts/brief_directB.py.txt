@@ -1,0 +1,95 @@
+class Rules(Program):
+    def _poss(self, k, key, single):
+        if not isinstance(k, dict): return []
+        arr = k.get(key)
+        if arr: return list(arr)
+        v = k.get(single)
+        return [v] if v is not None else []
+
+    def _safe(self, k, fw, play):
+        cols = self._poss(k, 'plausible_colors', 'color')
+        rks = self._poss(k, 'plausible_ranks', 'rank')
+        if not cols or not rks: return False
+        for col in cols:
+            for r in rks:
+                ok = fw.get(col, 0) == r
+                if play and not ok: return False
+                if not play and ok: return False
+        return True
+
+    def _hint_score(self, a, partner, fw, tokens):
+        t = a.get('action_type')
+        if t == 'REVEAL_COLOR':
+            val = a.get('color')
+            cards = [card for card in partner if card.get('color') == val]
+        else:
+            val = a.get('rank')
+            cards = [card for card in partner if card.get('rank') == val]
+        if not cards: return -10
+        play = [card for card in cards if card.get('rank') == fw.get(card.get('color'), 0)]
+        if not play: return -5
+        if len(play) == len(cards): return 80 if tokens >= 1 else 0
+        return 30 if tokens >= 2 else 10
+
+    def fallback(self, c, rows):
+        for row in rows:
+            a = row.get('action') if isinstance(row, dict) and 'action' in row else row
+            if a: return a
+        return None
+
+    def suggest(self, c, rows):
+        if not rows: return None
+        v = c.view
+        fw = v.get('fireworks', {})
+        own = v.get('own_card_knowledge', [])
+        partner = v.get('partner_hand', [])
+        tokens = v.get('information_tokens', 0)
+        best = None
+        best_s = -999
+        acceptable = []
+        for row in rows:
+            a = row.get('action') if isinstance(row, dict) and 'action' in row else row
+            if not a: continue
+            s = -100
+            t = a.get('action_type')
+            if t == 'PLAY':
+                i = a.get('card_index')
+                if i is not None and i < len(own) and self._safe(own[i], fw, True): s = 100
+                else: s = -50
+            elif t == 'DISCARD':
+                i = a.get('card_index')
+                if i is not None and i < len(own) and self._safe(own[i], fw, False): s = 40
+                else: s = -10
+            elif t in ('REVEAL_COLOR', 'REVEAL_RANK'):
+                s = self._hint_score(a, partner, fw, tokens) if tokens > 0 else -100
+            if s > best_s:
+                best_s = s
+                best = a
+            if s >= 0: acceptable.append(row)
+        if best_s >= 40 and best is not None: return best
+        if not acceptable: acceptable = rows
+        return choose_fallback(self.fallback, c, acceptable)
+
+    def selftest(self):
+        class C: pass
+        c = C()
+        fw = {'R': 0, 'Y': 0, 'G': 0, 'W': 0, 'B': 0}
+        a_play = {'action_type': 'PLAY', 'card_index': 0}
+        a_disc = {'action_type': 'DISCARD', 'card_index': 0}
+        actions = [a_play, a_disc]
+        c.view = {'fireworks': fw, 'own_card_knowledge': [{'plausible_colors': ['R'], 'plausible_ranks': [0]}], 'partner_hand': [], 'information_tokens': 1, 'legal_moves': actions}
+        c.space = actions
+        rows = [{'action': a} for a in actions]
+        assert self.suggest(c, rows) == a_play
+        c.view['own_card_knowledge'] = [{'plausible_colors': ['R', 'Y'], 'plausible_ranks': [0, 1]}]
+        assert self.suggest(c, rows) in actions
+        a_hint = {'action_type': 'REVEAL_COLOR', 'color': 'R', 'target_offset': 1}
+        actions2 = [a_disc, a_hint]
+        c.view['own_card_knowledge'] = [{'plausible_colors': ['R', 'Y'], 'plausible_ranks': [0, 1]}]
+        c.view['partner_hand'] = [{'color': 'R', 'rank': 0}]
+        c.view['information_tokens'] = 2
+        c.view['legal_moves'] = actions2
+        c.space = actions2
+        rows2 = [{'action': a} for a in actions2]
+        assert self.suggest(c, rows2) == a_hint
+        assert self.suggest(c, []) is None

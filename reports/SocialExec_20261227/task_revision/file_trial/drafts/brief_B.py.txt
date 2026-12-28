@@ -1,0 +1,122 @@
+class Rules(Program):
+    def _k(self,v,i):
+        a=v.get('own_card_knowledge') or []
+        return a[i] if 0<=i<len(a) and a[i] else {}
+    def _pp(self,v,k):
+        fw=v.get('fireworks') or {}
+        c=k.get('color'); r=k.get('rank')
+        pcs=k.get('plausible_colors') or ([c] if c else list(fw))
+        prs=k.get('plausible_ranks') or ([r] if r is not None else [0,1,2,3,4])
+        if c is not None and r is not None: return 1.0 if fw.get(c,0)==r else 0.0
+        g=t=0
+        for cc in pcs:
+            for rr in prs:
+                t+=1
+                if fw.get(cc,0)==rr: g+=1
+        return g/t if t else 0.0
+    def _score(self,v,a):
+        t=a.get('action_type'); fw=v.get('fireworks') or {}; life=v.get('life_tokens',3); info=v.get('information_tokens',0); deck=v.get('deck_size',0)
+        if t=='PLAY':
+            k=self._k(v,a.get('card_index',0)); p=self._pp(v,k); c=k.get('color'); r=k.get('rank')
+            if p>=.999:
+                s=12.0
+                if c is not None and fw.get(c,0)==4: s+=2.0
+                if info<8: s+=.5
+                if deck==0: s+=.5
+                return s
+            risk=25.0 if life<=1 else 6.0
+            s=p*(6.0+(2.0 if c is not None and fw.get(c,0)==4 else 0))-(1-p)*risk
+            if p==0.0 and c is not None and r is not None: s-=5.0
+            if p>0.0 and deck>0: s+=.3
+            return s
+        if t=='DISCARD':
+            k=self._k(v,a.get('card_index',0)); c=k.get('color'); r=k.get('rank')
+            s=1.0+(2.0 if info<8 else .2)
+            if c is not None and r is not None:
+                cur=fw.get(c,0)
+                if r<cur or cur>=5: s+=4.0
+                elif r==cur: s-=10.0
+                else:
+                    s-=3.0
+                    seen=0
+                    for d in (v.get('discard_pile') or []):
+                        if isinstance(d,dict): dc=d.get('color'); dr=d.get('rank')
+                        elif isinstance(d,(list,tuple)) and len(d)>1: dc=d[0]; dr=d[1]
+                        else: dc=None; dr=None
+                        if dc==c and dr==r: seen+=1
+                    s-=min(seen,2)*.8
+            else: s-=.5
+            if life<=1: s+=1.0
+            if deck==0: s-=.8
+            return s
+        if t in ('REVEAL_RANK','REVEAL_COLOR'):
+            if info<=0: return -100.0
+            ph=v.get('partner_hand') or []; pck=v.get('partner_card_knowledge') or []
+            val=a.get('rank') if t=='REVEAL_RANK' else a.get('color')
+            key='rank' if t=='REVEAL_RANK' else 'color'
+            match=[(i,card) for i,card in enumerate(ph) if card.get(key)==val]
+            if not match: return -5.0-(3.0 if info<=1 else 0.0)
+            gain=0.0; known=0
+            for i,card in match:
+                c=card.get('color'); r=card.get('rank'); cur=fw.get(c,0)
+                add=.8; skip=False
+                if i<len(pck):
+                    kk=pck[i] or {}
+                    if kk.get(key) is not None: known+=1; skip=True
+                    elif kk.get('rank') is not None and kk.get('color') is not None: skip=True
+                if not skip:
+                    if r==cur and cur<5: add+=3.0
+                    elif r<cur or cur>=5: add+=.3
+                    else: add-=.3
+                else:
+                    add=0.0
+                gain+=add
+            gain-=known*.3
+            return gain-(2.0+(2.0 if info<=1 else 0.0))+(1.0 if life<=1 else 0.0)
+        return 0.0
+    def suggest(self,c,rows):
+        if not rows: return None
+        v=c.view; scored=[]
+        for row in rows:
+            a=row.get('action') if isinstance(row,dict) else row
+            if a is not None: scored.append((self._score(v,a),row,a))
+        if not scored: return None
+        scored.sort(key=lambda x:x[0],reverse=True)
+        best=scored[0][0]
+        if len(scored)==1 or (best>=scored[1][0]+1.0 and best>0): return scored[0][2]
+        rem=[row for s,row,a in scored if s>=best-.5] or [scored[0][1]]
+        try: return choose_fallback(self.fallback,c,rem)
+        except Exception: return self.fallback(c,rem)
+    def fallback(self,c,rows):
+        if not rows: return None
+        v=None
+        try: v=c.view
+        except Exception:
+            v=c if isinstance(c,dict) else None
+        best=None; bs=-1e9
+        for row in rows:
+            a=row.get('action') if isinstance(row,dict) else row
+            if a is None: continue
+            s=0.0
+            if v is not None:
+                try: s=self._score(v,a)
+                except Exception: s=0.0
+            if s>bs: bs=s; best=a
+        if best is not None: return best
+        row=rows[0]
+        return row.get('action') if isinstance(row,dict) else row
+
+    def selftest(self):
+        class C: pass
+        c=C(); c.view={'fireworks':{'R':1,'Y':0,'G':0,'W':0,'B':0},'life_tokens':3,'information_tokens':5,'deck_size':10,'partner_hand':[{'color':'R','rank':1},{'color':'Y','rank':0}],'own_card_knowledge':[{'color':'R','rank':1,'plausible_colors':['R'],'plausible_ranks':[1]},{'color':None,'rank':None,'plausible_colors':['R','Y'],'plausible_ranks':[0,1]}],'partner_card_knowledge':[{},{}],'legal_moves':[]}
+        p={'action_type':'PLAY','card_index':0}; d={'action_type':'DISCARD','card_index':1}
+        rows=[{'action':p},{'action':d}]; c.view['legal_moves']=[p,d]; c.space=[p,d]
+        assert self.suggest(c,rows)==p
+        d1={'action_type':'DISCARD','card_index':0}; d2={'action_type':'DISCARD','card_index':1}
+        rows2=[{'action':d1},{'action':d2}]; c.view['legal_moves']=[d1,d2]; c.space=[d1,d2]
+        assert self.suggest(c,rows2) in (d1,d2)
+        assert self.suggest(c,[]) is None
+        h={'action_type':'REVEAL_COLOR','color':'R','target_offset':1}
+        rows3=[{'action':h},{'action':d}]; c.view['legal_moves']=[h,d]; c.space=[h,d]
+        assert self.suggest(c,rows3) in (h,d)
+        return True

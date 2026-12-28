@@ -1,0 +1,17 @@
+[
+  {
+    "tool": "Edit",
+    "file": "rules.py",
+    "edits": [
+      {
+        "old_string": "            p = self._safe_prob(k, fireworks, colors, ranks, remaining)\n            cs = self._plausible(k, 'color', colors, ranks)\n            rs = self._plausible(k, 'rank', colors, ranks)\n            success_gain = 0.0\n            if cs and rs:\n                for col in cs:\n                    need = fireworks.get(col, 0)\n                    if need < 5 and need in rs:\n                        gain = 50.0 + (30.0 if need == 4 else 0.0)\n                        if gain > success_gain:\n                            success_gain = gain",
+        "new_string": "            p = self._safe_prob(k, fireworks, colors, ranks, remaining)\n            cs = self._plausible(k, 'color', colors, ranks)\n            rs = self._plausible(k, 'rank', colors, ranks)\n            success_gain = 0.0\n            if cs and rs:\n                total_w = 0.0\n                good_w = 0.0\n                for col in cs:\n                    need = fireworks.get(col, 0)\n                    for r in rs:\n                        if remaining is not None:\n                            w = remaining.get(col, {}).get(r, 0)\n                        else:\n                            w = 1.0\n                        if w <= 0:\n                            continue\n                        total_w += w\n                        if need < 5 and r == need:\n                            good_w += w * (50.0 + (30.0 if need == 4 else 0.0))\n                if total_w > 0:\n                    success_gain = good_w / total_w"
+      },
+      {
+        "old_string": "        elif atype == 'DISCARD':\n            idx = action.get('card_index')\n            kn = view.get('own_card_knowledge') or []",
+        "new_string": "        elif atype == 'DISCARD':\n            if info >= 8:\n                return -1000.0\n            idx = action.get('card_index')\n            kn = view.get('own_card_knowledge') or []"
+      }
+    ],
+    "check": "PLAY 的即时推进收益原先直接使用最大潜在收益，未按可打出概率和剩余牌分布加权；已改为期望收益。另按规则在满 8 个 token 时禁止评分 DISCARD。"
+  }
+]

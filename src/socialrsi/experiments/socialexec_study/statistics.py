@@ -66,7 +66,19 @@ def detail(results):
     )
 
 
-def summarize(jobs, results):
+def history_detail(results):
+    turns = [t for game in results for t in game["turns"]]
+    attempts = [a for t in turns for a in t["attempts"]]
+    return dict(
+        endings=dict(Counter(r["termination"] for r in results)), decisions=len(turns),
+        model_calls=len(attempts), tools=sum("pytest" in a for a in attempts),
+        automatic_turns=sum(t["review"] is None for t in turns),
+        replay_shown=sum(bool(a.get("saw_replay")) for a in attempts),
+        installs=sum(t["edit"] == "install" for t in turns),
+    )
+
+
+def summarize(jobs, results, *, details=True):
     report = {}
     for name in sorted({j["benchmark"] for j in jobs}):
         specs = [j for j in jobs if j["benchmark"] == name]
@@ -76,8 +88,11 @@ def summarize(jobs, results):
             key = f"{row['condition']}/{row['arm']}"
             if key in results and results[key].get("score") is not None:
                 valid[row["arm"]][row["pair_key"]] = results[key]
-        common = set.intersection(*(set(valid[a]) for a in PILOT))
-        all_common = set.intersection(*(set(valid[j["arm"]]) for j in specs))
+        planned = {j["arm"] for j in specs}
+        primary = "HistoryReplay" if "HistoryReplay" in planned else "BothChecks"
+        core = ("Text", "Program", "Generic", primary) if primary == "HistoryReplay" else PILOT
+        common = set.intersection(*(set(valid[a]) for a in core))
+        all_common = set.intersection(*(set(valid[a]) for a in planned))
         for arm in sorted({j["arm"] for j in specs}):
             data = valid[arm]
             scores = [(base[k], g["score"]) for k, g in data.items()]
@@ -96,16 +111,16 @@ def summarize(jobs, results):
                 unfinished=sorted(keys - results.keys()),
                 coverage=ratio(len(scores), len(base)),
                 missing=sorted(set(base) - data.keys()),
-                **detail(data.values()),
+                **((history_detail if arm == "HistoryReplay" else detail)(data.values()) if details else {}),
             )
-        for other in sorted(set(arms) - {"BothChecks"}):
-            if "BothChecks" not in arms:
+        for other in sorted(set(arms) - {primary}):
+            if primary not in arms:
                 continue
-            complete = valid["BothChecks"]
+            complete = valid[primary]
             shared = set(complete) & set(valid[other])
             diffs = {k: complete[k]["score"] - valid[other][k]["score"] for k in sorted(shared)}
             pairs = [(base[k], v) for k, v in diffs.items()]
-            comparisons[f"BothChecks-{other}"] = {
+            comparisons[f"{primary}-{other}"] = {
                 **clustered(pairs),
                 "unpaired": sorted(set(base) - shared),
                 "per_condition": diffs,

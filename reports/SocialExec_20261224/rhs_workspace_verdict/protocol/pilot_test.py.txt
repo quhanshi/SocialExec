@@ -1,0 +1,58 @@
+"""No provider calls. Simulate genuine reviews, reversals, public prefix reuse and rejected edits."""
+from live import *
+from component.track import summarize
+from workspace import version
+import subprocess
+H='def predict(h,p):\n    return 0.95'
+L='def predict(h,p):\n    return 0.05'
+def tests():
+    preflight()
+    image=subprocess.check_output(['docker','image','inspect',IMAGE,'--format','{{.Id}}'],text=True).strip()
+    assert image=='sha256:13b17740058fba4900bcf2207822cc87f9bc14123887bf6b5b28c0ca56313e66'
+    g=[]
+    requests=[]
+    def fake(body,attempt):
+        msg=json.loads(json.loads(body)['messages'][1]['content'])
+        assert all(w not in body for w in ('WSLS','ToM2','rhs_s0','q_truth','def advise','seed','strategy.py'))
+        assert len(msg['history'])==msg['round']-1
+        requests.append(sha(body))
+        return dump(dict(action=1,p1=.7,patch=H if msg['previous_source'] is None else 'back')),'stop'
+    row=design.pairs()[0]
+    for arm in ARMS:
+        for branch in design.BRANCHES:
+            with Guest(arm)as b:
+                game=play(b,False,row,branch,fake)
+                g.append(game)
+    c=copies(g)
+    assert c and len(g)==4
+    for j in range(2):
+        for r,d in zip(g[j]['turns'],g[j+2]['turns']):
+            assert r['event']==d['event']
+            if r['packet']['comparison']:
+                assert r['attempts']!=d['attempts']
+            else:assert r==d
+    print('matched',len(c),len(requests),flush=True)
+    with Guest('D')as b:
+        uid=b.run("import os\nprint(json.dumps([os.listdir('/sys/class/net'),[x for x in open('/proc/self/status') if x.startswith('CapEff')],os.getuid()]))")
+        assert uid[0]==['lo'] and int(uid[1][0].split()[1],16)==0 and uid[2]==1000
+        hist=[];changed=[];auto=[]
+        for t in range(1,51):
+            x=b.step(public('seeker',hist))
+            if x['receipt']:
+                if x['comparison']:
+                    assert x['show'] and x['comparison']==summarize(auto)
+                    assert all(z[0]<t for z in x['comparison']['rounds'])
+                auto=[]
+                patch=([H,L,'back','reset','back','def predict(h,p):\n    import os\n    return 1']+['keep']*30)[len(changed)]
+                preview=b.preview(patch)
+                result=b.apply(patch)
+                assert result==preview
+                changed.append((result['result'],result['version'],result['backup']))
+            y=int(not x['forecast'])
+            if x['move'] is not None and x['other'] is not None:
+                auto.append((t,y,[x['candidate'],x['p1'],x['forecast'],x['status']],x['other']))
+            hist.append((x['candidate'],y))
+        assert [z[0]for z in changed[:6]]==['install','install','back','reset','back','reject:ValueError']
+        assert changed[2][1:]==(version(H),version(L)) and changed[4][1:]==(version(H),'base') and changed[5][1:]==changed[4][1:]
+        print('OK',uid,flush=True)
+if __name__=='__main__':tests()
